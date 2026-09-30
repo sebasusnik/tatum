@@ -1,15 +1,21 @@
-# set: bars=16 phase=05-gancho energy=5
-# set-note: La tensión del gancho, por ausencia: ocho compases sin bombo ni bajo, el pluck repitiendo la tónica cada vez más rápido. Después el bombo vuelve de a un golpe, el bajo en octavas, el pluck trepa en arpegios hablando por su filtro de vocal y tirado al eco, el acorde dub rebota, el redoble, un tiempo de silencio.
+# set: bars=8 phase=05-gancho energy=6
+# set-note: La subida del gancho, primera mitad: el bombo sigue pero finito, sin graves, sin clap ni bajo; los hats en semicorcheas crecen y el pluck repite la tónica, primero en corcheas y después en semicorcheas, hablando por su filtro de vocal.
 use "_rig.synth"
 tempo 127
 module fm pluck { mod_index 40% }
 module keys warmth { cutoff 2.2khz }
 module beats kit { kick_decay 28% kick_pitch 0.82x kick_click 38% hihat_level 70% hihat_decay 28% }
-track beat   { play kick_return16 level 1.2 }
-track hats   { play hat_tension16 level 1.9 }
-track bass   { play bs_rise16 level 1.0 }
+drums {
+    in > compressor(-14, ratio=2.8, attack=15, release=150, makeup=2db)
+       > saturate(0.35)
+       > highpass(250hz, 0.1)
+       > lowpass(9khz, 0.1)
+       > master
+}
+track beat   { play kick_thin8 level 1.2 }
+track hats   { play hat_16rise8 level 2.2 }
 track pluck  {
-    play pluck_ratchet16 level 0.15 delay_send 0.45
+    play pluck_ratchet_a8 level 0.18 delay_send 0.4
     out > highpass(220hz, 0.05)
         > vowel(a, e, bars=1, wet=0.7) as talk
         > panenv(0.45, release=250)

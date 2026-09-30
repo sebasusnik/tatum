@@ -1,13 +1,13 @@
 # set: bars=32 phase=05-gancho energy=8
-# set-note: La explosión del gancho: crash, la frase entera del pluck brillante, los hats en semicorcheas con el abierto, remates cada ocho compases el metal contestando, el shaker que se guardó hasta acá y los acordes abiertos.
+# set-note: La explosión del gancho: crash, clap y rim juntos en el 2 y el 4, el bombo más gordo, un bajo que rueda en las semicorcheas libres, la frase entera del pluck brillante, los hats en semicorcheas con el abierto, remates cada ocho compases el metal contestando, el shaker que se guardó hasta acá y los acordes abiertos.
 use "_rig.synth"
 tempo 128
 module keys warmth { cutoff 2.4khz }
 module fm pluck { mod_index 50% }
-module beats kit { kick_decay 28% kick_pitch 0.82x kick_click 38% hihat_level 70% hihat_decay 28% }
-track beat   { play kick_drop16 level 1.2 }
+module beats kit { kick_decay 34% kick_pitch 0.82x kick_click 45% kick_drive 55% hihat_level 70% hihat_decay 28% }
+track beat   { play kick_bang16 level 1.2 }
 track hats   { play hat_drop16 level 1.1 }
-track bass   { play bs_ab16 level 1.068 }
+track roll   { play roll_gancho16 level 0.7 }
 track shaker { play shake_b level 0.08 }
 track pluck  { play pluck_a8 level 0.16 }
 track mstab  { play mstab_a level 0.149 }
