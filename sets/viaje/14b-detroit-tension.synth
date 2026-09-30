@@ -1,5 +1,5 @@
 # set: bars=16 phase=04-detroit energy=5
-# set-note: La primera tensión: se van los acordes y el bajo sigue caminando y a los ocho compases sube una octava. A los ocho compases los hats se vuelven semicorcheas; en el trece se van el bombo y el bajo, un redoble de rim que se duplica dos veces y un tiempo de silencio.
+# set-note: La primera tensión: se van los acordes y el bajo sigue caminando y a los ocho compases sube una octava. A los ocho compases aparecen semicorcheas fantasma en los hats; en el trece se van el bombo y el bajo, un rim suave en corcheas y un tiempo de silencio.
 use "_rig.synth"
 tempo 126
 module beats kit { kick_decay 30% kick_pitch 0.8x kick_click 30% hihat_level 70% hihat_decay 28% }

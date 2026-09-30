@@ -1,20 +1,13 @@
 # set: bars=8 phase=05-gancho energy=6
-# set-note: La subida del gancho, ocho compases: el bombo sigue, el bajo trepa de F1 a F3, cada vez más rápido, el pluck sube en arpegios hasta el F de arriba, el rim pasa de corcheas a fusas, y dos tiempos de silencio.
+# set-note: La subida del gancho, ocho compases: el bombo sigue, el bajo trepa a contratiempo de F1 a F3, el pluck sube en quintas un escalón por compás, un rim suave de corcheas a semicorcheas, y dos tiempos de silencio.
 use "_rig.synth"
 tempo 127
-module fm pluck { mod_index 44% }
+module fm pluck { mod_index 38% }
 module keys warmth { cutoff 2.2khz }
 module beats kit { kick_decay 28% kick_pitch 0.82x kick_click 38% hihat_level 70% hihat_decay 28% }
 track beat   { play kick_roll8 level 1.2 }
 track hats   { play hat_16out8 level 1.6 }
 track bass   { play bs_climb8 level 1.0 }
-track pluck  {
-    play pluck_climb_b8 level 0.15 delay_send 0.12 gate 0.5
-    out > highpass(220hz, 0.05)
-        > vowel(a, e, bars=1, wet=0.7) as talk
-        > panenv(0.45, release=250)
-        > lowpass(9khz, 0.05)
-        > master
-}
+track pluck  { play pluck_climb_b8 level 0.14 delay_send 0.1 gate 0.5 }
 track under  { play ch_drone level 0.08 }
 track chords { play ch_a level 0.17 reverb_send 0.08 }
