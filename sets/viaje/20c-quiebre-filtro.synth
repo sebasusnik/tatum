@@ -1,0 +1,22 @@
+# set: bars=8 phase=06-noche energy=6
+# set-note: Segunda mitad: el bombo en negras, el rim de fantasmas a redoble, los toms, el bajo en octavas; y a toda la mezcla se le va el grave, como un filtro de DJ, con la estática arriba. En la caída vuelve de golpe.
+use "_rig.synth"
+tempo 128
+module fm pluck { mod_index 46% }
+module keys warmth { cutoff 1.8khz }
+module beats kit { kick_decay 34% kick_pitch 0.76x kick_click 30% kick_drive 40% hihat_level 70% }
+track beat   { play kick_climb_b8 level 1.05 }
+track hats   { play hat_tension_b8 level 1.6 }
+track bass   { play bs_rise_b8 level 0.95 }
+track chords { play ch_b level 0.18 }
+track pluck  { play pluck_b level 0.14 }
+track static { play static_bed level 0.07 }
+master {
+    in > tilt(-0.1)
+       > eq(low=1.6, mid=-0.8, high=-1.0)
+       > compressor(-8, ratio=1.6, attack=30, release=280, makeup=1db)
+       > saturate(0.25)
+       > lowpass(20khz, 0.1) as dj
+       > highpass(380hz, 0.1) as hp
+       > out
+}
