@@ -9,11 +9,11 @@ track beat   { play kick_bang16 level 1.2 }
 track hats   { play hat_drop16 level 1.1 }
 track roll   { play roll_gancho16 level 0.9 }
 track shaker { play shake_b level 0.08 }
-track pluck  { play pluck_a8 level 0.18 }
+track pluck  { play pluck_a8 level 0.18 gate 0.5 delay_send 0.1 }
 track mstab  { play mstab_a level 0.149 }
 track perc   { play perc_detroit8 level 0.7 delay_send 0.15 reverb_send 0.12 }
 track chords { play ch_a level 0.2 }
-track stabs  { play st_ab16 level 0.3 }
+track stabs  { play st_ab16 level 0.3 delay_send 0.05 reverb_send 0.05 }
 master {
     in > tilt(-0.05)
        > eq(low=1.8, mid=-0.6, high=-0.4)
