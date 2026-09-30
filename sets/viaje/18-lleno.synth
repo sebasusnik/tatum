@@ -1,15 +1,25 @@
 # set: bars=32 phase=05-gancho energy=8
-# set-note: La explosión del gancho: crash, clap y rim juntos en el 2 y el 4, el bombo más gordo, un bajo que rueda en las semicorcheas libres, la frase entera del pluck brillante, los hats en semicorcheas con el abierto, remates cada ocho compases el metal contestando, el shaker que se guardó hasta acá y los acordes abiertos.
+# set-note: La explosión del gancho: crash, clap y rim juntos en el 2 y el 4, el bombo más gordo, un bajo que rueda en las semicorcheas libres, la frase entera del pluck brillante, los hats en semicorcheas con el abierto, remates cada ocho compases el metal contestando, el shaker que se guardó hasta acá, los acordes abiertos, los stabs a contratiempo, y el master más saturado.
 use "_rig.synth"
 tempo 128
 module keys warmth { cutoff 2.4khz }
-module fm pluck { mod_index 50% }
+module fm pluck { mod_index 60% }
 module beats kit { kick_decay 34% kick_pitch 0.82x kick_click 45% kick_drive 55% hihat_level 70% hihat_decay 28% }
 track beat   { play kick_bang16 level 1.2 }
 track hats   { play hat_drop16 level 1.1 }
-track roll   { play roll_gancho16 level 0.7 }
+track roll   { play roll_gancho16 level 0.9 }
 track shaker { play shake_b level 0.08 }
-track pluck  { play pluck_a8 level 0.16 }
+track pluck  { play pluck_a8 level 0.18 }
 track mstab  { play mstab_a level 0.149 }
 track perc   { play perc_detroit8 level 0.7 delay_send 0.15 reverb_send 0.12 }
 track chords { play ch_a level 0.2 }
+track stabs  { play st_ab16 level 0.3 }
+master {
+    in > tilt(-0.05)
+       > eq(low=1.8, mid=-0.6, high=-0.4)
+       > compressor(-8, ratio=1.6, attack=30, release=280, makeup=1db)
+       > saturate(0.55)
+       > lowpass(20khz, 0.1) as dj
+       > highpass(20hz, 0.1) as hp
+       > out
+}

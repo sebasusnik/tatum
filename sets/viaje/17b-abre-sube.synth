@@ -1,5 +1,5 @@
 # set: bars=8 phase=05-gancho energy=7
-# set-note: Segunda mitad: el bombo vuelve con todo su peso, el bajo trepa un compás por nota (F, Ab, Bb, C, Eb), el pluck sube en arpegios hasta el F de arriba, el rim pasa de corcheas a fusas, y dos tiempos de silencio.
+# set-note: Segunda mitad: el bombo vuelve con todo su peso, el bajo trepa de F1 a F3, cada vez más rápido, el pluck sube en arpegios hasta el F de arriba, el rim pasa de corcheas a fusas, y dos tiempos de silencio.
 use "_rig.synth"
 tempo 127
 module fm pluck { mod_index 44% }

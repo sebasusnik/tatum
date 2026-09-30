@@ -1,8 +1,8 @@
 # set: bars=32 phase=06-noche energy=9
-# set-note: La explosión de la noche: crash, clap y rim juntos en el 2 y el 4, el bombo más gordo, el pluck en semicorcheas y brillante, los stabs, los hats con el abierto y la segunda línea de bajo; y vuelve la primera armonía de Detroit, que no sonaba desde el gancho.
+# set-note: La explosión de la noche: crash, clap y rim juntos en el 2 y el 4, el bombo más gordo, el pluck en semicorcheas y brillante, los stabs, los hats con el abierto y la segunda línea de bajo; y vuelve la primera armonía de Detroit, que no sonaba desde el gancho. El master más saturado.
 use "_rig.synth"
 tempo 128
-module fm pluck { mod_index 55% }
+module fm pluck { mod_index 62% }
 module keys warmth { cutoff 2.4khz }
 module beats kit { kick_decay 38% kick_pitch 0.76x kick_click 42% kick_drive 55% hihat_level 70% }
 track beat    { play kick_bang16 level 1.11 }
@@ -15,3 +15,12 @@ track pluck   { play pluck_c level 0.11 }
 track mstab   { play mstab_b level 0.13 }
 track ride    { play ride_off level 0.045 }
 track tick    { play tick_5 level 0.08 }
+master {
+    in > tilt(-0.05)
+       > eq(low=1.8, mid=-0.6, high=-0.4)
+       > compressor(-8, ratio=1.6, attack=30, release=280, makeup=1db)
+       > saturate(0.55)
+       > lowpass(20khz, 0.1) as dj
+       > highpass(20hz, 0.1) as hp
+       > out
+}
