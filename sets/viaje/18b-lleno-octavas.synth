@@ -1,0 +1,12 @@
+# set: bars=32 phase=05-gancho energy=7
+# set-note: El gancho sigue arriba y cambia de forma: repiques y saltos de octava. Los acordes de Detroit vuelven debajo y el groove se asienta.
+use "_rig.synth"
+tempo 128
+module fm pluck { mod_index 46% }
+module beats kit { kick_decay 28% kick_pitch 0.82x kick_click 38% hihat_level 70% hihat_decay 28% }
+track beat   { play kick_gancho8 level 1.24 }
+track hats   { play hat_gancho8 level 1.493 }
+track bass   { play bs_ab16 level 1.0 }
+track shaker { play shake_b level 0.08 }
+track pluck  { play pluck_b level 0.14 }
+track chords { play ch_a level 0.16 }

@@ -1,14 +1,13 @@
-# set: bars=64 phase=04-detroit energy=6
-# set-note: El bombo se vuelve 909 y los acordes se abren. El bajo contesta cada dieciséis compases, entra la percusión de Detroit y cada frase cierra con un remate.
+# set: bars=32 phase=04-detroit energy=6
+# set-note: El bombo se vuelve 909 y entran los acordes de Detroit, todavía cerrados, como detrás de una puerta. El bajo camina, la percusión de Detroit contesta y los hats quedan cerrados: lo abierto se guarda.
 use "_rig.synth"
 tempo 126
-
+module keys warmth { cutoff 750hz }
 module beats kit { kick_decay 30% kick_pitch 0.8x kick_click 30% hihat_level 70% hihat_decay 28% }
-
 track stab   { play rest level 0 }
-track beat   { play kick_clap8 level 1.07 }
-track hats   { play hat_off8 level 2 }
 track sub    { play rest level 0 }
+track beat   { play kick_clap8 level 1.07 }
+track hats   { play hat_closed8 level 2 }
 track perc   { play perc_detroit8 level 0.84 delay_send 0.15 reverb_send 0.12 }
 track under  { play ch_low level 0.08 }
 track bass   { play bs_ab16 level 0.95 }

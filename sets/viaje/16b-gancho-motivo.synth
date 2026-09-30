@@ -1,0 +1,12 @@
+# set: bars=16 phase=05-gancho energy=6
+# set-note: El motivo entero: dos compases sobre la tónica, su octava, Eb y C. Un poco más abierto.
+use "_rig.synth"
+tempo 127
+module keys warmth { cutoff 900hz }
+module beats kit { kick_decay 28% kick_pitch 0.82x kick_click 38% hihat_level 70% hihat_decay 28% }
+track beat   { play kick_gancho8 level 1.24 }
+track hats   { play hat_closed8 level 1.9 }
+track perc   { play perc_detroit8 level 0.804 delay_send 0.15 reverb_send 0.12 }
+track bass   { play bs_ab16 level 1.091 }
+module fm pluck { mod_index 30% }
+track pluck  { play pluck_a level 0.165 }

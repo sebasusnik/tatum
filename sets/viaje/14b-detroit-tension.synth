@@ -1,0 +1,11 @@
+# set: bars=16 phase=04-detroit energy=5
+# set-note: La primera tensión: se van los acordes y el bajo queda clavado en F a contratiempo. A los ocho compases los hats se vuelven semicorcheas y sube el aire; en el trece se van el bombo y el bajo, un redoble de rim que se duplica dos veces y un tiempo de silencio.
+use "_rig.synth"
+tempo 126
+module beats kit { kick_decay 30% kick_pitch 0.8x kick_click 30% hihat_level 70% hihat_decay 28% }
+track beat   { play kick_tension16 level 1.07 }
+track hats   { play hat_tension16 level 2 }
+track perc   { play perc_detroit8 level 0.6 delay_send 0.2 reverb_send 0.12 }
+track under  { play ch_drone level 0.1 }
+track bass   { play bs_pedal16 level 0.9 }
+track air    { play air_rise16 level 0.8 }

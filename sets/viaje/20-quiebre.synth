@@ -1,15 +1,10 @@
-# set: bars=16 phase=06-noche energy=6
-# set-note: El corte de Detroit: ocho compases sin bombo, el clap y el bajo empujando, el pluck con repiques y saltos de octava. El bombo vuelve de a poco, un redoble, un tiempo de silencio.
+# set: bars=16 phase=06-noche energy=3
+# set-note: El quiebre: se va toda la batería y el bajo. Quedan los acordes con su reverb, el acorde grave, el soplido y el pluck apagado tirado al eco.
 use "_rig.synth"
 tempo 128
-
-module fm pluck { mod_index 46% }
-
-module beats kit { kick_decay 34% kick_pitch 0.76x kick_click 30% kick_drive 40% hihat_level 70% }
-
-track beat    { play kick_break16 level 1.0 }
-track hats    { play hat_off8 level 1.6 }
-track under   { play ch_low level 0.05 }
-track bass    { play bs_ab16 level 0.9 }
-track chords { play ch_a level 0.18 }
-track pluck  { play pluck_b level 0.144 }
+module fm pluck { mod_index 24% }
+module keys warmth { cutoff 1.4khz }
+track bed    { play hiss_swell level 0.3 }
+track under  { play ch_low level 0.1 }
+track chords { play ch_b level 0.22 reverb_send 0.3 }
+track pluck  { play pluck_d level 0.13 delay_send 0.45 }

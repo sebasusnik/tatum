@@ -1,0 +1,13 @@
+# set: bars=32 phase=06-noche energy=7
+# set-note: Después de la explosión, de a poco hacia el respiro: se van los stabs y el metal, el pluck vuelve a su frase y los hats a lo de antes.
+use "_rig.synth"
+tempo 128
+module fm pluck { mod_index 42% }
+module keys warmth { cutoff 1.6khz }
+module beats kit { kick_decay 34% kick_pitch 0.76x kick_click 30% kick_drive 40% hihat_level 70% }
+track beat    { play kick_full16 level 1.08 }
+track hats    { play hat_open8 level 1.3 }
+track bass    { play bs_c16 level 0.85 }
+track chords  { play ch_a level 0.18 }
+track pluck   { play pluck_a8 level 0.13 }
+track tick    { play tick_5 level 0.07 }
