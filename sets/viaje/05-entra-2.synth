@@ -1,5 +1,5 @@
 # set: bars=16 phase=02-profundo energy=3
-# set-note: El acorde cambia de ritmo: una figura con puntillo que va contra el bombo. El filtro se abre un poco y aparecen los tiros al eco.
+# set-note: The chord changes rhythm: a dotted figure that pulls against the kick. The filter opens a little and the throws to the echo appear.
 use "_rig.synth"
 
 module keys chord { cutoff 2khz }

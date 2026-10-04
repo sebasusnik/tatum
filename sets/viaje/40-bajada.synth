@@ -1,5 +1,5 @@
 # set: bars=32 phase=13-regreso energy=6 blend=16
-# set-note: La bajada: el tempo empieza a aflojar, el groove sigue firme pero sin clap, y el 303 se va cerrando y apagando mientras el acorde dub vuelve a asomar en sus ecos.
+# set-note: The way down: the tempo starts to ease, the groove stays firm but without the clap, and the 303 closes and fades while the dub chord shows again in its echoes.
 use "_rig.synth"
 tempo 132
 

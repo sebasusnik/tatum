@@ -1,5 +1,5 @@
 # set: bars=64 phase=10-tunel energy=8 blend=16
-# set-note: Túnel, en Si bemol menor: el 303 en una sola nota con el acento cada tres semicorcheas, que se corre contra el compás; un bombo corto y clickeado; la estática debajo.
+# set-note: Tunnel, in B-flat minor: the 303 on a single note with the accent every three sixteenths, drifting against the bar; a short, clicky kick; the static underneath.
 use "_rig.synth"
 tempo 133
 

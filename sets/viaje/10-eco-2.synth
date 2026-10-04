@@ -1,5 +1,5 @@
 # set: bars=32 phase=03-eco energy=5
-# set-note: Eco a medio tiempo: el bombo en 1 y 3, el acorde casi no toca y suena su eco, los toms cayendo en el eco.
+# set-note: Eco at half time: the kick on 1 and 3, the chord barely plays and its echo sounds, the toms falling into the echo.
 use "_rig.synth"
 tempo 124
 

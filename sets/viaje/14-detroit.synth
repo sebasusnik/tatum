@@ -1,5 +1,5 @@
 # set: bars=32 phase=04-detroit energy=6
-# set-note: El bombo se vuelve 909 y entran los acordes de Detroit, todavía cerrados, como detrás de una puerta. El bajo camina, la percusión de Detroit contesta y los hats quedan cerrados: lo abierto se guarda.
+# set-note: The kick becomes a 909 and the Detroit chords come in, still closed, as if behind a door. The bass walks, the Detroit percussion answers and the hats stay closed: what is open is kept for later.
 use "_rig.synth"
 tempo 126
 module keys warmth { cutoff 750hz }

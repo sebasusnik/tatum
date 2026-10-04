@@ -1,5 +1,5 @@
 # set: bars=16 phase=05-gancho energy=5 blend=16
-# set-note: Aparece el protagonista, a pedazos: tres notas del pluck FM por compás, cerradas, tiradas al eco. Todavía no es un motivo.
+# set-note: The lead appears, in pieces: three notes of the FM pluck a bar, closed, thrown to the echo. Not a motif yet.
 use "_rig.synth"
 tempo 127
 module keys warmth { cutoff 900hz }

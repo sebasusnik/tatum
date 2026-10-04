@@ -1,5 +1,5 @@
 # set: bars=32 phase=06-noche energy=7
-# set-note: Sobre la misma armonía entran el metal con dos acordes, el ride a contratiempo, el tick y el hat abierto.
+# set-note: Over the same harmony the metal comes in with two chords, the ride on the off-beat, the tick and the open hat.
 use "_rig.synth"
 tempo 128
 module keys warmth { cutoff 1.2khz }

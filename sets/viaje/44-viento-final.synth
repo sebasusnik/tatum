@@ -1,5 +1,5 @@
 # set: bars=32 phase=13-regreso energy=1
-# set-note: Vuelve el viento del principio. El último acorde se deshace en sus ecos y queda el viento solo, hasta apagarse.
+# set-note: The wind from the start returns. The last chord comes apart into its echoes and the wind is left alone, until it dies away.
 use "_rig.synth"
 tempo 122
 

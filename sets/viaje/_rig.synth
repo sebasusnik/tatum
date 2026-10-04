@@ -1386,7 +1386,7 @@ pattern ride_off {
 # The air: one note held, the static breathing under a groove.
 pattern static_bed { F4:0.6 ..*63 }
 
-# ── Other keys: C minor for Eco, Bb minor for Túnel ──
+# ── Other keys: C minor for Eco, Bb minor for Tunnel ──
 
 # stab_half8 in C minor, for Eco.
 pattern stab_half8_c {
@@ -1474,7 +1474,7 @@ pattern sub_move16_c {
     Bb0:0.7 .. .. ..  - - - -  G0:0.6 .. .. ..  - - - -
 }
 
-# acid_tunnel32 in Bb minor, for Túnel.
+# acid_tunnel32 in Bb minor, for Tunnel.
 pattern acid_tunnel32_bb {
     Bb3:0.95(edepth=0.60) Bb3:0.42(edepth=0.60) Bb3:0.42(edepth=0.60) Bb3:0.95(edepth=0.60)  Bb3:0.42(edepth=0.60) Bb3:0.42(edepth=0.60) Bb3:0.95(edepth=0.60) Bb3:0.42(edepth=0.60)  Bb3:0.42(edepth=0.60) Bb3:0.95(edepth=0.60) Bb3:0.42(edepth=0.60) Bb3:0.42(edepth=0.60)  Bb3:0.95(edepth=0.60) Bb3:0.42(edepth=0.60) Bb3:0.42(edepth=0.60) Bb3:0.95(edepth=0.60)
     Bb3:0.42(edepth=0.62) Bb3:0.42(edepth=0.62) Bb3:0.95(edepth=0.62) Bb3:0.42(edepth=0.62)  Bb3:0.42(edepth=0.62) Bb4:0.95(edepth=0.62) Bb3:0.42(edepth=0.62) Bb3:0.42(edepth=0.62)  Bb3:0.95(edepth=0.62) Bb3:0.42(edepth=0.62) Bb3:0.42(edepth=0.62) Bb3:0.95(edepth=0.62)  Bb3:0.42(edepth=0.62) Bb3:0.42(edepth=0.62) Bb3:0.95(edepth=0.62) Bb3:0.42(edepth=0.62)
@@ -1510,7 +1510,7 @@ pattern acid_tunnel32_bb {
     Bb3:0.42(edepth=0.86) Bb3:0.42(edepth=0.86) Bb3:0.95(edepth=0.86) Bb3:0.42(edepth=0.86)  Bb3:0.42(edepth=0.86) Bb4:0.95(edepth=0.86) Bb3:0.42(edepth=0.86) Bb3:0.42(edepth=0.86)  Bb3:0.95(edepth=0.86) Bb3:0.42(edepth=0.86) Bb3:0.42(edepth=0.86) Bb3:0.95(edepth=0.86)  Bb3:0.42(edepth=0.86) Bb3:0.42(edepth=0.86) Bb3:0.95(edepth=0.86) Bb3:0.42(edepth=0.86)
 }
 
-# acid_riff16 in Bb minor, for Túnel.
+# acid_riff16 in Bb minor, for Tunnel.
 pattern acid_riff16_bb {
     Bb3:0.95(edepth=0.74) ~Bb3:0.6 Bb4:0.8(edepth=0.74) -  Bb3:0.7(edepth=0.74) Ab4:0.75(edepth=0.74) - ~Bb4:0.7  Bb3:0.9(edepth=0.74) - F4:0.75(edepth=0.74) Bb3:0.5(edepth=0.74)  Db4:0.8(edepth=0.74) - ~Eb4:0.7 Bb3:0.6(edepth=0.74)
     Bb3:0.95(edepth=0.76) - Bb4:0.8(edepth=0.76) ~Ab4:0.7  - F4:0.75(edepth=0.76) Bb3:0.6(edepth=0.76) -  Gb4:0.8(edepth=0.76) - ~F4:0.7 Bb3:0.6(edepth=0.76)  Bb3:0.9(edepth=0.76) Db4:0.6(edepth=0.76) - ~F4:0.75
@@ -1530,7 +1530,7 @@ pattern acid_riff16_bb {
     Bb3:0.95(edepth=0.86) - Bb4:0.8(edepth=0.86) ~Ab4:0.7  - F4:0.75(edepth=0.86) Bb3:0.6(edepth=0.86) -  Gb4:0.8(edepth=0.86) - ~F4:0.7 Bb3:0.6(edepth=0.86)  Bb3:0.9(edepth=0.86) Db4:0.6(edepth=0.86) - ~F4:0.75
 }
 
-# acid_riff_b16 in Bb minor, for Túnel.
+# acid_riff_b16 in Bb minor, for Tunnel.
 pattern acid_riff_b16_bb {
     Bb3:0.95(edepth=0.74) Bb4:0.6(edepth=0.74) Bb3:0.5(edepth=0.74) Ab4:0.7(edepth=0.74)  Bb3:0.8(edepth=0.74) F4:0.6(edepth=0.74) Bb3:0.5(edepth=0.74) ~Gb4:0.7  Bb3:0.9(edepth=0.74) Bb4:0.6(edepth=0.74) Db4:0.5(edepth=0.74) F4:0.7(edepth=0.74)  Bb3:0.8(edepth=0.74) Ab4:0.6(edepth=0.74) ~Bb4:0.75 F4:0.5(edepth=0.74)
     Bb3:0.95(edepth=0.77) - Bb4:0.6(edepth=0.77) Ab4:0.7(edepth=0.77)  - F4:0.6(edepth=0.77) Bb3:0.5(edepth=0.77) -  Gb4:0.9(edepth=0.77) - F4:0.6(edepth=0.77) Db4:0.7(edepth=0.77)  Bb3:0.8(edepth=0.77) - Ab4:0.6(edepth=0.77) ~Bb4:0.75
@@ -1550,7 +1550,7 @@ pattern acid_riff_b16_bb {
     Db4:0.9(edepth=0.86) - F4:0.7(edepth=0.86) Ab4:0.7(edepth=0.86)  Bb4:0.85(edepth=0.86) - ~Ab4:0.6 F4:0.6(edepth=0.86)  Gb4:0.9(edepth=0.86) ~F4:0.7 Db4:0.6(edepth=0.86) Bb3:0.6(edepth=0.86)  Bb4:0.9(edepth=0.86)*2 - Ab4:0.7(edepth=0.86)*3 -
 }
 
-# acid_rise16 in Bb minor, for Túnel.
+# acid_rise16 in Bb minor, for Tunnel.
 pattern acid_rise16_bb {
     Bb3:0.95(edepth=0.72) ~Bb3:0.6 Bb4:0.8(edepth=0.72) -  Bb3:0.7(edepth=0.72) Ab4:0.75(edepth=0.72) - ~Bb4:0.7  Bb3:0.9(edepth=0.72) - F4:0.75(edepth=0.72) Bb3:0.5(edepth=0.72)  Db4:0.8(edepth=0.72) - ~Eb4:0.7 Bb3:0.6(edepth=0.72)
     Bb3:0.95(edepth=0.74) - Bb4:0.8(edepth=0.74) ~Ab4:0.7  - F4:0.75(edepth=0.74) Bb3:0.6(edepth=0.74) -  Gb4:0.8(edepth=0.74) - ~F4:0.7 Bb3:0.6(edepth=0.74)  Bb3:0.9(edepth=0.74) Db4:0.6(edepth=0.74) - ~F4:0.75
@@ -1569,12 +1569,12 @@ pattern acid_rise16_bb {
     Bb3:0.95(edepth=1.00) - Bb3:0.6(edepth=1.00) -  Bb4:0.9(edepth=1.00) - Bb3:0.6(edepth=1.00) -  - - - -  - - - -
 }
 
-# roll_f in Bb minor, for Túnel.
+# roll_f in Bb minor, for Tunnel.
 pattern roll_f_bb {
     -  Bb1:0.78  Bb1:0.5  Bb1:0.64    -  Bb1:0.78  Bb1:0.5  Bb1:0.64    -  Bb1:0.78  Bb1:0.5  Bb1:0.64    -  Bb1:0.78  Bb1:0.5  Bb1:0.64
 }
 
-# roll_stutter in Bb minor, for Túnel.
+# roll_stutter in Bb minor, for Tunnel.
 pattern roll_stutter_bb {
     -  Bb1:0.8  Bb1:0.8  -    -  Bb1:0.8  Bb1:0.8  -    -  Bb1:0.8  Bb1:0.8  -    -  Bb1:0.8  Bb1:0.8  Bb1:0.5
 }
@@ -1656,7 +1656,7 @@ pattern hat_acid8 {
     openhat: - - - -  - - - -  - - - -  - - x:0.4 -  - - - -  - - - -  - - - -  - - x:0.4 -  - - - -  - - - -  - - - -  - - x:0.4 -  - - - -  - - - -  - - - -  - - x:0.4 -  - - - -  - - - -  - - - -  - - x:0.4 -  - - - -  - - - -  - - - -  - - x:0.4 -  - - - -  - - - -  - - - -  - - x:0.4 -  - - - -  - - - -  - - - -  - - x:0.4 -
 }
 
-# Túnel's drums: a ticking hat, the last beat of the phrase given to two toms.
+# Tunnel's drums: a ticking hat, the last beat of the phrase given to two toms.
 pattern kick_tunel8 {
     kick: X - - -  X - - -  X - - -  X - - -  X - - -  X - - -  X - - -  X - - -  X - - -  X - - -  X - - -  X - - -  X - - -  X - - -  X - - -  X - - -  X - - -  X - - -  X - - -  X - - -  X - - -  X - - -  X - - -  X - - -  X - - -  X - - -  X - - -  X - - -  X - - -  X - - -  X - - -  - - - -
     hat:  o - x -  o - x -  o - x -  o - x o  o - x -  o - x -  o - x -  o - x o  o - x -  o - x -  o - x -  o - x o  o - x -  o - x -  o - x -  o - x o  o - x -  o - x -  o - x -  o - x o  o - x -  o - x -  o - x -  o - x o  o - x -  o - x -  o - x -  o - x o  o - x -  o - x -  o - x -  o - x o

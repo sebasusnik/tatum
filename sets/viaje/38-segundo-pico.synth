@@ -1,5 +1,5 @@
 # set: bars=64 phase=12-segundo energy=9
-# set-note: El segundo pico, todo junto: el 303, el bajo que camina, los acordes de Detroit y el acorde dub con su eco. Lo que se escuchó por separado en la hora, ahora de una vez.
+# set-note: The second peak, all together: the 303, the walking bass, the Detroit chords and the dub chord with its echo. What was heard apart over the hour, now at once.
 use "_rig.synth"
 tempo 135
 

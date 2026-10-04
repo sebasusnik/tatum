@@ -1,5 +1,5 @@
 # set: bars=64 phase=03-eco energy=5
-# set-note: Eco lleno: el cambio de acorde (Cm9 a Abmaj9), el sub que camina en Do menor, los hats ocupados, la capa de detalle entera y la estática debajo.
+# set-note: Eco in full: the chord change (Cm9 to Abmaj9), the sub walking in C minor, the busy hats, the whole detail layer and the static underneath.
 use "_rig.synth"
 tempo 124
 

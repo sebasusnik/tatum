@@ -1,5 +1,5 @@
 # set: bars=32 phase=06-noche energy=9
-# set-note: La explosión de la noche: crash, clap y rim juntos en el 2 y el 4, el bombo más gordo, el pluck en semicorcheas y brillante, los stabs, los hats con el abierto y la segunda línea de bajo; y vuelve la primera armonía de Detroit, que no sonaba desde el gancho. El master más saturado.
+# set-note: The night's explosion: crash, clap and rim together on 2 and 4, a fatter kick, the pluck in bright sixteenths, the stabs, the hats with the open one and the second bass line; and the first Detroit harmony returns, unheard since the hook. The master more saturated.
 use "_rig.synth"
 tempo 128
 module fm pluck { mod_index 62% }

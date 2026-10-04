@@ -1,5 +1,5 @@
 # set: bars=48 phase=13-regreso energy=5
-# set-note: El último dub, a 124: el sub que camina, los hats ocupados, el acorde un poco más abierto y la capa de detalle, que se va a ir antes que el bombo.
+# set-note: The last dub, at 124: the walking sub, the busy hats, the chord a little more open and the detail layer, which will leave before the kick.
 use "_rig.synth"
 tempo 124
 

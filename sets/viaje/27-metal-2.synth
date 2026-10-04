@@ -1,5 +1,5 @@
 # set: bars=64 phase=08-metal energy=5
-# set-note: Metal a fondo: el pluck hecho robot, con un filtro de vocales que habla y un bitcrush, en semicorcheas; el metal contestando, el bombo largo y tonal.
+# set-note: Metal all the way: the pluck turned robot, with a talking vowel filter and a bitcrush, in sixteenths; the metal answering, the kick long and tonal.
 use "_rig.synth"
 tempo 131
 

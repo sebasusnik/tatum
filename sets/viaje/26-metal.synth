@@ -1,5 +1,5 @@
 # set: bars=48 phase=08-metal energy=7 blend=16
-# set-note: Se calla el 303 y vuelve el protagonista de Detroit, oscurecido: el pluck con repiques y saltos de octava, el metal contestando, el bajo rodante y el rim fantasma entre los claps. Un descanso del 303 sin bajar la energía.
+# set-note: The 303 falls silent and the Detroit lead returns, darkened: the pluck with ratchets and octave jumps, the metal answering, the rolling bass and the ghost rim between the claps. A rest from the 303 without dropping the energy.
 use "_rig.synth"
 tempo 131
 

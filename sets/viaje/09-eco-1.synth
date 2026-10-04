@@ -1,5 +1,5 @@
 # set: bars=48 phase=03-eco energy=5 blend=16
-# set-note: Eco, en Do menor: el acorde dub transportado, a medio tiempo y oscuro; el bombo más seco; el shaker, el tick en 3-3-2 y el ride marcando la grilla.
+# set-note: Eco, in C minor: the dub chord transposed, at half time and dark; a drier kick; the shaker, the tick on a 3-3-2 and the ride marking the grid.
 use "_rig.synth"
 tempo 124
 

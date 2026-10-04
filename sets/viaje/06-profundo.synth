@@ -1,5 +1,5 @@
 # set: bars=48 phase=02-profundo energy=4
-# set-note: El groove dub entero en frases de ocho: el rim contesta, un acorde se corre, un acorde tirado al eco al final de cada frase. Aparece un tick metálico en 3-3-2, bajito.
+# set-note: The whole dub groove in eight-bar phrases: the rim answers, a chord slips, a chord thrown to the echo at the end of each phrase. A quiet metal tick on a 3-3-2 appears.
 use "_rig.synth"
 
 track stab  { play stab_full8 level 0.25 delay_send 0.4 }

@@ -1,5 +1,5 @@
 # set: bars=8 phase=05-gancho energy=6
-# set-note: La subida del gancho, ocho compases: el bombo sigue, el bajo trepa a contratiempo de F1 a F3, el pluck sube en quintas un escalón por compás, un rim suave de corcheas a semicorcheas, y dos tiempos de silencio.
+# set-note: The hook's build, eight bars: the kick keeps going, the bass climbs on the off-beats from F1 to F3, the pluck rises in fifths one step a bar, a soft rim from eighths to sixteenths, and two beats of silence.
 use "_rig.synth"
 tempo 127
 module fm pluck { mod_index 38% }

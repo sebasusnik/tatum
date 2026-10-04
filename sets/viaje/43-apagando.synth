@@ -1,5 +1,5 @@
 # set: bars=16 phase=13-regreso energy=3
-# set-note: Se apaga: el bombo pasa de cuatro golpes a dos, a uno, a ninguno; los hats y el sub se van con él; quedan el acorde dub y sus ecos.
+# set-note: It fades: the kick goes from four hits to two, to one, to none; the hats and the sub leave with it; the dub chord and its echoes remain.
 use "_rig.synth"
 tempo 122
 

@@ -1,5 +1,5 @@
 # set: bars=32 phase=04-detroit energy=6
-# set-note: Detroit se oscurece después de abrirse: el bajo pasa a su segunda línea, sincopada y con saltos de octava; los acordes vuelven a cerrarse y los hats a contratiempo. El metal y el ride quedan arriba.
+# set-note: Detroit darkens after opening: the bass moves to its second line, syncopated with octave jumps; the chords close again and the hats go back to the off-beat. The metal and the ride stay on top.
 use "_rig.synth"
 tempo 126
 module keys warmth { cutoff 950hz }

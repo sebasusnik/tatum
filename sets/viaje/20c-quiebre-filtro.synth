@@ -1,5 +1,5 @@
 # set: bars=8 phase=06-noche energy=6
-# set-note: Segunda mitad: el bombo en negras, el rim más agudo y en fusas al final, los toms, el bajo trepando por la armonía (Bb, C, Db, Eb, F); y a toda la mezcla se le va el grave, como un filtro de DJ, con la estática arriba. Dos tiempos de silencio y en la caída vuelve de golpe.
+# set-note: Second half: the kick on quarters, the rim higher and in thirty-seconds at the end, the toms, the bass climbing through the harmony (Bb, C, Db, Eb, F); and the whole mix loses its low end, like a DJ filter, with the static on top. Two beats of silence and on the drop it all comes back at once.
 use "_rig.synth"
 tempo 128
 module fm pluck { mod_index 46% }

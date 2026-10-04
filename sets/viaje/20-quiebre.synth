@@ -1,5 +1,5 @@
 # set: bars=16 phase=06-noche energy=3
-# set-note: El quiebre: se va toda la batería y el bajo. Quedan los acordes con su reverb, el acorde grave, el soplido y el pluck apagado tirado al eco.
+# set-note: The break: the whole kit and the bass go. The chords with their reverb, the low chord, the breath and the muted pluck thrown to the echo remain.
 use "_rig.synth"
 tempo 128
 module fm pluck { mod_index 24% }

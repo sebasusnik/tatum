@@ -1,5 +1,5 @@
 # set: bars=8 phase=06-noche energy=6
-# set-note: La subida más larga del bloque, primera mitad: el bombo vuelve un golpe por compás, después dos; el pluck repica sobre los acordes.
+# set-note: The longest build of the block, first half: the kick comes back one hit a bar, then two; the pluck ratchets over the chords.
 use "_rig.synth"
 tempo 128
 module fm pluck { mod_index 46% }

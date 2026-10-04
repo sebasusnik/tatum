@@ -1,5 +1,5 @@
 # set: bars=32 phase=06-noche energy=7
-# set-note: Después de la explosión, de a poco hacia el respiro: se van los stabs y el metal, el pluck vuelve a su frase y los hats a lo de antes.
+# set-note: After the explosion, step by step towards the breather: the stabs and the metal go, the pluck returns to its phrase and the hats to what they were.
 use "_rig.synth"
 tempo 128
 module fm pluck { mod_index 42% }

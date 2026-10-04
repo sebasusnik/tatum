@@ -1,5 +1,5 @@
 # set: bars=32 phase=04-detroit energy=7
-# set-note: La liberación: un crash suave, el bombo con un remate corto cada ocho compases, los hats en semicorcheas suaves con el abierto en el 2 y el 4, por primera vez, y los acordes de Detroit abiertos del todo. El metal contesta.
+# set-note: The release: a soft crash, the kick with a short fill every eight bars, the hats in soft sixteenths with the open one on 2 and 4 for the first time, and the Detroit chords fully open. The metal answers.
 use "_rig.synth"
 tempo 126
 module keys warmth { cutoff 2.4khz }

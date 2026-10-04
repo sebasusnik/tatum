@@ -1,5 +1,5 @@
 # set: bars=64 phase=09-maquina energy=8
-# set-note: El segundo riff del 303, más denso y saltando de octava; un rim fantasma entre los claps; el bajo rodante recorre la F y sube a Ab y C al final de cada frase.
+# set-note: The 303's second riff, denser and jumping octaves; a ghost rim between the claps; the rolling bass runs through F and climbs to Ab and C at the end of each phrase.
 use "_rig.synth"
 tempo 132
 

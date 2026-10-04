@@ -1,5 +1,5 @@
 # set: bars=16 phase=05-gancho energy=6
-# set-note: El motivo entero: dos compases sobre la tónica, su octava, Eb y C. Un poco más abierto.
+# set-note: The whole motif: two bars on the tonic, its octave, Eb and C. A little more open.
 use "_rig.synth"
 tempo 127
 module keys warmth { cutoff 900hz }

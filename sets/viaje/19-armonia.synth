@@ -1,5 +1,5 @@
 # set: bars=32 phase=06-noche energy=6 blend=16
-# set-note: Detroit cambia de armonía (Cm9, Fm9, Bbm9, Ebm9) con su propia línea de bajo. Sólo el bombo, los hats a contratiempo, el bajo y los acordes: poco, para que haya dónde crecer.
+# set-note: Detroit changes harmony (Cm9, Fm9, Bbm9, Ebm9) with its own bass line. Only the kick, the off-beat hats, the bass and the chords: little, so there is room to grow.
 use "_rig.synth"
 tempo 128
 module keys warmth { cutoff 1khz }

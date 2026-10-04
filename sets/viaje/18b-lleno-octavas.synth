@@ -1,5 +1,5 @@
 # set: bars=32 phase=05-gancho energy=7
-# set-note: El gancho sigue arriba y cambia de forma: repiques y saltos de octava. Los acordes de Detroit vuelven debajo y el groove se asienta.
+# set-note: The hook stays on top and changes shape: ratchets and octave jumps. The Detroit chords come back underneath and the groove settles.
 use "_rig.synth"
 tempo 128
 module fm pluck { mod_index 46% }

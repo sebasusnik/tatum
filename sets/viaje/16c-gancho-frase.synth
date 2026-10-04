@@ -1,5 +1,5 @@
 # set: bars=32 phase=05-gancho energy=6
-# set-note: El motivo se vuelve una frase de ocho compases: se dice, se contesta hacia arriba, se muda a Bb y vuelve corriendo.
+# set-note: The motif becomes an eight-bar phrase: said, answered upwards, moved to Bb and back at a run.
 use "_rig.synth"
 tempo 127
 module keys warmth { cutoff 900hz }

@@ -1,5 +1,5 @@
 # set: bars=48 phase=11-pico energy=3
-# set-note: El respiro largo después del pico: sin batería, los acordes con su reverb, el viento y la estática, y lo que queda del pluck: tres notas por compás, apagadas, tiradas al eco.
+# set-note: The long breather after the peak: no drums, the chords with their reverb, the wind and the static, and what is left of the pluck: three notes a bar, muted, thrown to the echo.
 use "_rig.synth"
 tempo 135
 

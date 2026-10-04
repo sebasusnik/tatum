@@ -1,5 +1,5 @@
 # set: bars=64 phase=12-segundo energy=9
-# set-note: El segundo pico sigue y vuelve el protagonista de Detroit: el pluck en semicorcheas sobre el 303 y el bajo rodante, el metal contestando, el acorde dub tirado al eco.
+# set-note: The second peak carries on and the Detroit lead returns: the pluck in sixteenths over the 303 and the rolling bass, the metal answering, the dub chord thrown to the echo.
 use "_rig.synth"
 tempo 135
 

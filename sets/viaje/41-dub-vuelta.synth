@@ -1,5 +1,5 @@
 # set: bars=64 phase=13-regreso energy=6
-# set-note: De vuelta al dub, a 128: el bombo profundo y el rim, el acorde dub con su cambio a Dbmaj9, los toms en el eco. El viaje empieza a cerrar el círculo.
+# set-note: Back to dub, at 128: the deep kick and the rim, the dub chord with its change to Dbmaj9, the toms in the echo. The journey starts to close the circle.
 use "_rig.synth"
 tempo 128
 

@@ -1,5 +1,5 @@
 # set: bars=32 phase=09-maquina energy=7
-# set-note: El segundo momento raro: un enjambre que zumba a ráfagas, sobre el bajo rodante y el 303 bajito. Tres compases zumbando, uno quieto, una figura que sube.
+# set-note: The second strange moment: a swarm buzzing in bursts, over the rolling bass and a quiet 303. Three bars buzzing, one still, a figure that rises.
 use "_rig.synth"
 tempo 132
 

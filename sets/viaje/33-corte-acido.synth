@@ -1,5 +1,5 @@
 # set: bars=16 phase=10-tunel energy=6
-# set-note: El corte antes de la subida: se van el bombo y el bajo, queda el 303 solo con su segundo riff, el tick y el shaker marcando la grilla. Después, la subida.
+# set-note: The cut before the build: the kick and the bass go, leaving the 303 alone with its second riff, the tick and the shaker marking the grid. Then the build.
 use "_rig.synth"
 tempo 133
 

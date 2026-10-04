@@ -1,5 +1,5 @@
 # set: bars=16 phase=01-viento energy=2
-# set-note: Aparece el rim en el contratiempo del 2, con fantasmas que van y vienen. El acorde lejano se acerca un poco y sus ecos se estiran.
+# set-note: The rim appears on the off-beat of 2, with ghosts that come and go. The distant chord comes a little closer and its echoes stretch.
 use "_rig.synth"
 
 track bed  { play hiss_swell level 0.48 }

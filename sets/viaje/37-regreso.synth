@@ -1,5 +1,5 @@
 # set: bars=16 phase=11-pico energy=5
-# set-note: El bombo vuelve de a poco, un golpe por compás, después dos, después cuatro; el 303 asoma cerrado y el acorde dub vuelve a tirar al eco.
+# set-note: The kick comes back gradually, one hit a bar, then two, then four; the 303 shows closed and the dub chord throws to the echo again.
 use "_rig.synth"
 tempo 135
 

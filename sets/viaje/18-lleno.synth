@@ -1,5 +1,5 @@
 # set: bars=32 phase=05-gancho energy=8
-# set-note: La explosión del gancho, limpia: un crash suave, el bombo y el clap, hats en semicorcheas suaves, un bajo que rueda en las semicorcheas libres, la frase del pluck brillante, los stabs a contratiempo y el shaker. Nada más.
+# set-note: The hook's explosion, clean: a soft crash, the kick and the clap, soft sixteenth hats, a bass rolling in the free sixteenths, the pluck's phrase bright, the stabs on the off-beat and the shaker. Nothing else.
 use "_rig.synth"
 tempo 128
 module fm pluck { mod_index 55% }
