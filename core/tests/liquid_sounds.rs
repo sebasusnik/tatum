@@ -231,22 +231,26 @@ fn the_bubbles_are_as_many_as_uneven_as_long_and_as_wide_as_measured() {
 // -3.5 / 0 / +3.0 st with 31% falling and 30% rising, levels 5.1 dB apart.
 // The second were swells of a resonance over a held saw (5.37 a second,
 // CV 0.92, 46 / 67 / 118 ms, 538 / 1012 / 1475 Hz over 6.6 st, levels
-// 5.7 dB), with the saw sounding between them. These are struck again, by
-// an impulse rounded into a few milliseconds of tone and rung through two
-// narrow resonances in a row: each rings twice as long as the first ones,
-// so the pings measure longer (55 / 84 / 164 ms); the pitch is drawn round
-// 880 Hz instead of 950, so fewer pings ring above the band and are read
-// faintly at its edge, which is the narrower spread of levels (4.4 dB).
-const RATE: f32 = 5.55;
-const GAP: [f32; 3] = [0.058, 0.138, 0.357];
+// 5.7 dB), with the saw sounding between them. The third were struck
+// again, by an impulse rounded into a few milliseconds of tone and rung
+// through two narrow resonances in a row (5.55 a second, gaps of 0.058 /
+// 0.138 / 0.357 s, 55 / 84 / 164 ms, 441 / 947 / 1572 Hz over 8.3 st,
+// bends up to +5.0 st, levels 4.4 dB apart), and were heard as squashed
+// and dull. These ring one resonance, a little wider, struck through a
+// lowpass at 1100 Hz instead of 400: each ring is shorter again (52 / 75 /
+// 128 ms), and the measure reads their starts in a narrower spread (506 /
+// 937 / 1464 Hz over 7.4 st), smaller rises (+2.8 st) and levels closer
+// together (3.0 dB) than the two resonances gave.
+const RATE: f32 = 5.63;
+const GAP: [f32; 3] = [0.055, 0.138, 0.338];
 const CV: f32 = 0.79;
-const LENGTH: [f32; 3] = [55.0, 84.0, 164.0];
-const START: [f32; 3] = [441.0, 947.0, 1572.0];
-const WIDTH: f32 = 8.3;
-const BEND: [f32; 3] = [-2.6, 0.0, 5.0];
-const FALLING: f32 = 0.26;
-const RISING: f32 = 0.31;
-const LEVELS: f32 = 4.4;
+const LENGTH: [f32; 3] = [52.0, 75.0, 128.0];
+const START: [f32; 3] = [506.0, 937.0, 1464.0];
+const WIDTH: f32 = 7.4;
+const BEND: [f32; 3] = [-2.6, 0.0, 2.8];
+const FALLING: f32 = 0.25;
+const RISING: f32 = 0.30;
+const LEVELS: f32 = 3.0;
 
 /// The level in dB of `f` Hz in `buf` over a Hann window of 4096 samples
 /// (at 44.1 kHz) from `at` seconds.
