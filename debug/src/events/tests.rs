@@ -747,7 +747,7 @@ fn a_tail_is_what_is_left_beyond_the_decay_and_a_dry_event_has_none() {
             assert!((v - truth).abs() < 1.5, "wet {wet_gain}: tail {v} dB for {truth}");
             // The ping's own decay is read under the tail, not the tail's.
             let rate = val(e.inside.decay_db_ms, "decay");
-            assert!((rate / (8.686 / tau) - 1.0).abs() < 0.1, "wet {wet_gain}: decay {rate}");
+            assert!((rate / (8.686 / tau) - 1.0).abs() < 0.03, "wet {wet_gain}: decay {rate}");
         }
     }
 }
@@ -1440,4 +1440,101 @@ fn a_bound_against_a_value_is_a_difference_when_the_bound_decides_it() {
     assert!(lines.iter().any(|l| l.starts_with("burst over the resonance") && l.contains("at least")), "{lines:?}");
     // Two bounds on the same side decide nothing: a file against itself.
     assert!(advice_of(&dry, &make(0.0, 0.0)).is_empty(), "{:?}", advice_of(&dry, &make(0.0, 0.0)));
+}
+
+/// `count` strikes of `hz` whose envelope is `env(t)`, `gap` s apart, in silence.
+fn struck(hz: f32, count: usize, gap: f32, env: impl Fn(f32) -> f32) -> Vec<f32> {
+    let mut x = vec![0.0f32; at(0.7 + count as f32 * gap + 0.6)];
+    for k in 0..count {
+        let s0 = at(0.7 + gap * k as f32);
+        for i in 0..at((gap * 0.97).min(1.2)) {
+            let t = i as f32 / SR;
+            x[s0 + i] += env(t) * (TAU * (hz * t).fract()).sin();
+        }
+    }
+    x
+}
+
+#[test]
+fn a_fall_in_two_stages_gives_both_stages_and_the_first_within_three_percent() {
+    // A first stage tau1 and a slower one (300 ms) 20, 30 or 40 dB under
+    // it, as a reverb or a second envelope stage puts there; and none.
+    for (hz, tau1) in [(400.0f32, 20.0f32), (1000.0, 20.0), (1000.0, 10.0), (3000.0, 10.0)] {
+        for level in [-20.0f32, -30.0, -40.0, -200.0] {
+            let a2 = 10f32.powf(level / 20.0);
+            let env = |t: f32| 0.3 * ((1.0 - a2) * (-t * 1000.0 / tau1).exp() + a2 * (-t / 0.3).exp());
+            let first = |t: f32| 0.3 * (1.0 - a2) * (-t * 1000.0 / tau1).exp();
+            let fall =
+                |to: f32| (0..at(1.2)).find(|&i| env(i as f32 / SR) <= to * env(0.0)).unwrap() as f32 * 1000.0 / SR;
+            let r = run(struck(hz, 4, 1.3, env));
+            assert_eq!(r.events.len(), 4, "{hz} Hz, tau {tau1}, second {level}");
+            let what = |m: &str| format!("{hz} Hz, tau {tau1}, second stage {level} dB: {m}");
+            // The tail's truth: what the second stage leaves from 50 to
+            // 400 ms after the first is 20 dB down, against the event to there.
+            let d = tau1 * 10f32.ln() * 0.001;
+            let energy = |a: f32, b: f32, f: &dyn Fn(f32) -> f32| {
+                (at(a)..at(b)).map(|i| f(i as f32 / SR).powi(2)).sum::<f32>() / SR
+            };
+            let tail_truth = 10.0
+                * ((energy(d + 0.05, d + 0.4, &env) - energy(d + 0.05, d + 0.4, &first)) / energy(0.0, d, &env))
+                    .log10();
+            for e in &r.events {
+                let i = &e.inside;
+                let rate = val(i.decay_db_ms, &what("decay"));
+                assert!((rate / (8.686 / tau1) - 1.0).abs() < 0.03, "{}: {rate}", what("decay"));
+                let ring = val(i.ring_q, &what("ring Q"));
+                assert!(
+                    (ring / (std::f32::consts::PI * hz * tau1 / 1000.0) - 1.0).abs() < 0.03,
+                    "{}: {ring}",
+                    what("ring Q")
+                );
+                if level > -100.0 {
+                    let s2 = val(i.stage2_db, &what("second stage"));
+                    assert!((s2 - level).abs() < 1.5, "{}: {s2}", what("second stage"));
+                    let r2 = val(i.stage2_decay_db_ms, &what("second stage's decay"));
+                    assert!((r2 / (8.686 / 300.0) - 1.0).abs() < 0.05, "{}: {r2}", what("second stage's decay"));
+                    // The width of two stages is neither's: no Q from it.
+                    assert!(matches!(i.q, Fig::No(_)), "{}: {:?}", what("Q"), i.q);
+                    let tail = val(i.tail_db, &what("tail"));
+                    assert!((tail - tail_truth).abs() < 1.5, "{}: {tail} for {tail_truth}", what("tail"));
+                } else {
+                    assert!(matches!(i.stage2_db, Fig::AtMost(v) if v < -40.0), "{}: {:?}", what("none"), i.stage2_db);
+                    assert!(i.q.value().is_some(), "{}: {:?}", what("Q"), i.q);
+                }
+                // The falls are the curve's, from its own peak, or not given:
+                // within 5% on one stage, 8% with a second under it.
+                let tol = if level > -100.0 { 0.08 } else { 0.05 };
+                for (fig, to, m) in [(i.t20_ms, 0.1f32, "t20"), (i.t40_ms, 0.01, "t40")] {
+                    match fig {
+                        Fig::Value(v) => {
+                            assert!((v / fall(to) - 1.0).abs() < tol, "{}: {v} for {}", what(m), fall(to))
+                        }
+                        Fig::No(why) => assert!(level > -100.0 && why.starts_with("two stages"), "{}: {why}", what(m)),
+                        other => panic!("{}: {other:?}", what(m)),
+                    }
+                }
+            }
+            // Where the crossing is on the first stage, the fall is a value.
+            if level <= -30.0 {
+                assert!(r.events.iter().all(|e| e.inside.t20_ms.value().is_some()), "{}", what("t20 is a value"));
+            }
+        }
+    }
+    // Faster than the band follows at 1 kHz: no figure, whatever is under it.
+    let a2 = 0.1;
+    let r = run(struck(1000.0, 4, 1.3, |t| 0.3 * ((1.0 - a2) * (-t / 0.005).exp() + a2 * (-t / 0.15).exp())));
+    for e in &r.events {
+        assert!(e.inside.decay_db_ms.value().is_none() && e.inside.t20_ms.value().is_none(), "{:?}", e.inside.t20_ms);
+    }
+}
+
+#[test]
+fn a_second_stage_is_advised_as_a_second_stage_not_as_resonance() {
+    // One stage against the same with a slower one 20 dB under it: the
+    // first stages are the same, and no line says resonance or decay.
+    let one = run(struck(1000.0, 6, 1.3, |t| 0.3 * (-t / 0.02).exp()));
+    let two = run(struck(1000.0, 6, 1.3, |t| 0.3 * (0.9 * (-t / 0.02).exp() + 0.1 * (-t / 0.3).exp())));
+    let lines = advice_of(&one, &two);
+    assert!(lines.iter().any(|l| l.starts_with("second stage, at the peak")), "{lines:?}");
+    assert!(!lines.iter().any(|l| l.contains("resonance") || l.starts_with("decay")), "{lines:?}");
 }

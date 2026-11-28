@@ -115,6 +115,11 @@ pub struct Inside {
     /// straight that fall is in dB (r squared): 1 is an exponential.
     pub decay_db_ms: Fig,
     pub decay_r2: Fig,
+    /// A slower stage under the first (a reverb, a second envelope stage):
+    /// its level at the peak against the peak, dB, and how fast it falls,
+    /// dB/ms. With none found, the level is a bound: none over it.
+    pub stage2_db: Fig,
+    pub stage2_decay_db_ms: Fig,
     /// The pitch as read, for the sheet and the other checks.
     pub start_hz: f32,
     pub end_hz: f32,
@@ -637,18 +642,96 @@ pub(crate) fn read(c: &Ctx, ridge: &Ridge, over_floor_db: f32, onsets: &[(usize,
     };
     let fit = line(&points).filter(|f| points.len() >= 6 && f.slope < 0.0);
     let fastest = fastest_decay(f_mid);
+    // The whole fall, as far as it stands over the bed (to -60 dB), up to
+    // the next event near its pitch: a slower stage under the first, even
+    // 40 dB down, bends the line through the first 30 dB by a tenth, and
+    // only the whole fall shows it. Two exponentials are fitted to it and
+    // held against one line.
+    let deep_lim = if cut_short {
+        fall_end
+    } else {
+        rel(next_near.map_or(to - 1, |n| n.saturating_sub(smear)), level.len()).max(pk_i + 1)
+    };
+    let deep_stop =
+        (pk_i..=deep_lim).find(|&i| level[i] < (pk * 1e-3).max(bed * 5.0)).unwrap_or(deep_lim).max(pk_i + 1);
+    let top_i = (pk_i..deep_stop).find(|&i| level[i] < pk * 0.841).unwrap_or(pk_i);
+    let dstep = ((deep_stop - top_i) / 300).max(samples(0.25)).max(1);
+    let bed_share = ((bed / pk) as f64).powi(2);
+    let deep: Vec<(f64, f64)> = (top_i..deep_stop)
+        .step_by(dstep)
+        .map(|i| (to_ms(i - pk_i) as f64, (((level[i] / pk) as f64).powi(2) - bed_share).max(1e-14)))
+        .collect();
+    let stages = fit.and_then(|f| stages(&deep, -f.slope as f64));
+    let fit = match (&stages, fit) {
+        // The first stage is the two-stage fit's: a line through its first
+        // 30 dB, as one stage is read, is bent by the second.
+        (Some(st), Some(_)) => Some(Fit {
+            slope: -st.r1 as f32,
+            intercept: st.first_db() as f32,
+            r2: all_fit.map_or(1.0, |f| f.r2),
+            sxx: 1.0,
+        }),
+        (_, f) => f,
+    };
     let too_fast = fit.is_some_and(|f| -f.slope > 0.8 * fastest);
     // Under 10 dB of fall the line is mostly the rounded top of the peak.
     let fell = points.last().map_or(0.0, |p| -p.1);
     let decay_db_ms = match fit {
         None => Fig::No("no fall of 6 readings before the bed or the next event"),
         Some(_) if fell < 10.0 => Fig::No("it falls under 10 dB before the bed or the next event"),
-        // Its first 30 dB nothing like one line: no decay to speak of.
-        Some(_) if all_fit.is_some_and(|f| f.r2 < 0.5) => Fig::No("its level does not fall as one decay"),
         // Near what the band follows, the reading errs either way (a third
         // fast at 1 kHz, half slow at 110 Hz): no bound holds.
         Some(f) if -f.slope > 0.8 * fastest => Fig::No("its decay is faster than its band follows"),
+        Some(_) if stages.as_ref().is_some_and(|st| st.crossing_db() > -10.0) => {
+            Fig::No("two stages: the second takes over before the first has fallen 10 dB")
+        }
+        // Its first 30 dB nothing like one line: no decay to speak of.
+        Some(_) if stages.is_none() && all_fit.is_some_and(|f| f.r2 < 0.5) => {
+            Fig::No("its level does not fall as one decay")
+        }
         Some(f) => Fig::Value(-f.slope),
+    };
+    let deepest = deep.last().map_or(0.0, |p| 10.0 * p.1.log10()) as f32;
+    // Struck with no rise the band can follow, the peak is the start: the
+    // band's smear puts its own peak a few ms on, where a fast first stage
+    // has already fallen. Levels are held against the peak there.
+    let true_peak = if matches!(attack_ms, Fig::Value(_)) { pk_i } else { begin.min(pk_i) };
+    let back_ms = to_ms(pk_i - true_peak) as f64;
+    // Both stages at that peak, dB against the band's own peak: the first
+    // as its line gives it, the second as fitted (as if there from the start).
+    let peak_stages = match (&stages, fit) {
+        (Some(st), Some(f)) => {
+            let first = (f.intercept - f.slope * back_ms as f32) as f64;
+            let second = st.db(st.a2) + st.r2 * back_ms;
+            let both = if st.coherent {
+                20.0 * (10f64.powf(first / 20.0) + 10f64.powf(second / 20.0)).log10()
+            } else {
+                10.0 * (10f64.powf(first / 10.0) + 10f64.powf(second / 10.0)).log10()
+            };
+            Some((both, second - both))
+        }
+        _ => None,
+    };
+    let (stage2_db, stage2_decay_db_ms) = match &stages {
+        _ if too_fast => {
+            let no = Fig::No("its decay is faster than its band follows");
+            (no, no)
+        }
+        _ if !matches!(decay_db_ms, Fig::Value(_)) && stages.is_none() => {
+            let no = Fig::No("its decay is not read, so what lies under it cannot be told");
+            (no, no)
+        }
+        Some(st) => (
+            Fig::Value(peak_stages.map_or(st.second_db(-back_ms), |p| p.1) as f32),
+            if st.second_fall_db(deep.last().map_or(0.0, |p| p.0)) >= 6.0 {
+                Fig::Value(st.r2 as f32)
+            } else {
+                Fig::No("the second stage is not read over 6 dB of its own fall")
+            },
+        ),
+        // None found down to where the fall was read: none over a few dB
+        // above that.
+        None => (Fig::AtMost(deepest + 3.0), Fig::No("no second stage")),
     };
     let decay_r2 = match (decay_db_ms, fit) {
         (Fig::Value(_), Some(_)) => Fig::Value(all_fit.map_or(1.0, |f| f.r2)),
@@ -660,13 +743,35 @@ pub(crate) fn read(c: &Ctx, ridge: &Ridge, over_floor_db: f32, onsets: &[(usize,
         }
         // From the decay's own line at the peak: the band's low-pass puts a
         // ripple of a dB or so on the peak itself.
-        let top =
-            fit.filter(|_| decay_db_ms.value().is_some()).map_or(pk, |f| (pk * 10f32.powf(f.intercept / 20.0)).min(pk));
-        match (pk_i..=end).find(|&i| level[i] < top * ratio) {
+        // From the peak the decay itself had: the band's low-pass rounds
+        // the peak it shows, and moves it a few ms on.
+        let top = match &stages {
+            Some(st) => pk * 10f32.powf(peak_stages.map_or(st.at_db(-back_ms), |p| p.0) as f32 / 20.0),
+            None => fit.filter(|_| decay_db_ms.value().is_some()).map_or(pk, |f| {
+                if true_peak < pk_i {
+                    pk * 10f32.powf((f.intercept - f.slope * back_ms as f32) / 20.0)
+                } else {
+                    (pk * 10f32.powf(f.intercept / 20.0)).min(pk)
+                }
+            }),
+        };
+        let reach = if stages.is_some() { deep_lim } else { end };
+        match (pk_i..=reach).find(|&i| level[i] < top * ratio) {
             None if cut_short => Fig::No("the next event near its pitch comes first"),
             None => Fig::No("it does not fall that far before it ends"),
             Some(_) if too_fast => Fig::No("its decay is faster than its band follows"),
-            Some(i) => Fig::Value(to_ms(i - pk_i)),
+            // Crossing on a slow second stage, the fall hovers: a tenth of a
+            // dB there is milliseconds, and no time read holds.
+            Some(i)
+                if stages.as_ref().is_some_and(|st| {
+                    let d = samples(2.0).min(i - pk_i).max(1);
+                    let (a, b) = (level[i - d].max(1e-12), level[(i + d).min(level.len() - 1)].max(1e-12));
+                    20.0 * (a / b).log10() / (to_ms(i + d - (i - d)) as f32) < 0.5 * st.r1 as f32
+                }) =>
+            {
+                Fig::No("two stages: it gets there on the slow second stage, where a tenth of a dB is milliseconds")
+            }
+            Some(i) => Fig::Value(to_ms(i - true_peak)),
         }
     };
     let (t20_ms, t40_ms) = (fall_to(0.1), fall_to(0.01));
@@ -853,6 +958,12 @@ pub(crate) fn read(c: &Ctx, ridge: &Ridge, over_floor_db: f32, onsets: &[(usize,
     };
     // Both Qs are its frequency over something: with no pitch read, no Q.
     let no_pitch = |f: Fig| if let Fig::No(why) = start_fig { f.withhold(why) } else { f };
+    // The width of a partial that falls in two stages is neither stage's.
+    let bandwidth_hz = if stages.is_some() {
+        bandwidth_hz.withhold("two stages: the partial's width is neither stage's")
+    } else {
+        bandwidth_hz
+    };
     let q = no_pitch(bandwidth_hz.map_down(|w| f_peak / w.max(1e-3)));
     let ring_q = no_pitch(decay_db_ms.map_down(|r| std::f32::consts::PI * f_peak * 8.686 / (r * 1000.0)));
     let decay_db_ms =
@@ -956,7 +1067,8 @@ pub(crate) fn read(c: &Ctx, ridge: &Ridge, over_floor_db: f32, onsets: &[(usize,
     };
 
     // What is left after it, beyond what its own decay still leaves.
-    let tail_db = tail(&level, bed_part, begin, pk_i, pk, direct_end, fit, decay_db_ms, &points, cutoff, ramp);
+    let rate_se = stages.as_ref().map(|st| 0.01 * st.r1);
+    let tail_db = tail(&level, bed_part, begin, pk_i, pk, direct_end, fit, decay_db_ms, &points, rate_se, cutoff, ramp);
 
     let curve_from = begin.saturating_sub(samples(10.0));
     let curve: Vec<f32> = (curve_from..=end.max(curve_from))
@@ -1009,6 +1121,8 @@ pub(crate) fn read(c: &Ctx, ridge: &Ridge, over_floor_db: f32, onsets: &[(usize,
             t40_ms,
             decay_db_ms,
             decay_r2,
+            stage2_db,
+            stage2_decay_db_ms,
             start_hz,
             end_hz,
             bend_st,
@@ -1269,6 +1383,7 @@ fn tail(
     fit: Option<Fit>,
     decay: Fig,
     points: &[(f32, f32)],
+    rate_se: Option<f64>,
     cutoff: f32,
     ramp: f64,
 ) -> Fig {
@@ -1311,9 +1426,13 @@ fn tail(
     };
     let direct = model(fit.slope);
     let excess: f64 = (ta..tb).map(|i| (level[i] as f64).powi(2) - direct[i] - bed_mean).sum();
-    // How unsure the decay is: its slope three standard errors slower.
+    // How unsure the decay is: its slope three standard errors slower. A
+    // first stage read under a second is as sure as two stages are read
+    // (within 3%); one stage, as sure as its readings fall on its line.
     let n = points.len() as f64;
-    let se = if n > 2.0 {
+    let se = if let Some(se) = rate_se {
+        se
+    } else if n > 2.0 {
         let res: f64 =
             points.iter().map(|p| (p.1 as f64 - (fit.intercept + fit.slope * p.0) as f64).powi(2)).sum::<f64>()
                 / (n - 2.0);
@@ -1335,6 +1454,195 @@ fn tail(
         Fig::Value(v) => Fig::Value(v.max(-60.0)),
         other => other,
     }
+}
+
+/// A fall in two stages, each an exponential: in power against the peak,
+/// `a1 10^(-r1 t / 10) + a2 10^(-r2 t / 10)`, t in ms, r in dB/ms; or, when
+/// the stages add in amplitude (one partial, two envelopes), the same in
+/// amplitude.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Stages {
+    pub a1: f64,
+    pub r1: f64,
+    pub a2: f64,
+    pub r2: f64,
+    /// The second stage starts this many ms after the peak (a reverb's
+    /// pre-delay, its build-up); its level is taken back to the peak.
+    pub delay_ms: f64,
+    /// The stages add in amplitude, not in power.
+    pub coherent: bool,
+}
+
+impl Stages {
+    fn k(&self) -> f64 {
+        if self.coherent {
+            20.0
+        } else {
+            10.0
+        }
+    }
+
+    pub fn db(&self, a: f64) -> f64 {
+        self.k() * a.max(1e-30).log10()
+    }
+
+    /// The first stage at the peak, dB against the peak.
+    pub fn first_db(&self) -> f64 {
+        self.db(self.a1)
+    }
+
+    /// Both stages at `t` ms, dB against the peak; the second as if it were
+    /// there from the start.
+    pub fn at_db(&self, t: f64) -> f64 {
+        self.db(self.a1 * 10f64.powf(-self.r1 * t / self.k()) + self.a2 * 10f64.powf(-self.r2 * t / self.k()))
+    }
+
+    /// The second at `t` ms, against both, dB.
+    pub fn second_db(&self, t: f64) -> f64 {
+        self.db(self.a2) - self.r2 * t - self.at_db(t)
+    }
+
+    fn crossing_ms(&self) -> f64 {
+        ((self.db(self.a1) - self.db(self.a2)) / (self.r1 - self.r2)).max(self.delay_ms)
+    }
+
+    /// Where the first stage is when the second comes level with it, dB.
+    pub fn crossing_db(&self) -> f64 {
+        self.first_db() - self.r1 * self.crossing_ms()
+    }
+
+    /// How far the second stage falls from where it takes over to `t` ms, dB.
+    pub fn second_fall_db(&self, t: f64) -> f64 {
+        self.r2 * (t - self.crossing_ms()).max(0.0)
+    }
+}
+
+/// Two stages fitted to a fall, `(ms, power against the peak)`, when they
+/// explain it and one line does not: their misses (dB, rms) half or less of
+/// the line's and over half a dB less, the second stage slower and lifting
+/// the end of the fall by 2 dB or more. The second may start late and
+/// rise (a reverb's pre-delay and build-up). `r0` is the first 30 dB's own
+/// rate.
+pub(crate) fn stages(points: &[(f64, f64)], r0: f64) -> Option<Stages> {
+    if points.len() < 12 || r0 <= 0.0 {
+        return None;
+    }
+    let db: Vec<(f32, f32)> = points.iter().map(|p| (p.0 as f32, (10.0 * p.1.log10()) as f32)).collect();
+    let one = line(&db)?;
+    let miss_one = (db.iter().map(|p| ((p.1 - (one.intercept + one.slope * p.0)) as f64).powi(2)).sum::<f64>()
+        / db.len() as f64)
+        .sqrt();
+    if miss_one < 0.5 {
+        return None;
+    }
+    let t_end = points[points.len() - 1].0;
+    let steps = 24usize;
+    let grid = |lo: f64, hi: f64| -> Vec<f64> {
+        (0..=steps).map(|i| (lo + (hi - lo) * i as f64 / steps as f64).exp()).collect()
+    };
+    // The best rates for one shape of the second stage's start, and how far
+    // the fit misses.
+    let search = |coherent: bool, delay: f64, rise: f64| -> Option<(f64, Stages)> {
+        let k = if coherent { 20.0 } else { 10.0 };
+        let z: Vec<f64> = points.iter().map(|p| if coherent { p.1.sqrt() } else { p.1 }).collect();
+        // The second stage's start: nothing before `delay`, then a straight
+        // rise in amplitude over `rise` ms.
+        let onset: Vec<f64> = points
+            .iter()
+            .map(|p| {
+                let u = if rise > 0.0 { ((p.0 - delay) / rise).clamp(0.0, 1.0) } else { (p.0 >= delay) as u8 as f64 };
+                if coherent {
+                    u
+                } else {
+                    u * u
+                }
+            })
+            .collect();
+        let decay = |r: f64, gate: bool| -> Vec<f64> {
+            points
+                .iter()
+                .zip(&z)
+                .zip(&onset)
+                .map(|((p, z), o)| 10f64.powf(-r * p.0 / k) / z * if gate { *o } else { 1.0 })
+                .collect()
+        };
+        // For given rates the levels are a weighted least-squares fit, each
+        // miss counted against its reading (so in dB, nearly).
+        let fit = |h1: &[f64], h2: &[f64]| -> Option<(f64, f64, f64)> {
+            let (mut s11, mut s12, mut s22, mut b1, mut b2) = (0.0, 0.0, 0.0, 0.0, 0.0);
+            for (x, y) in h1.iter().zip(h2) {
+                s11 += x * x;
+                s12 += x * y;
+                s22 += y * y;
+                b1 += x;
+                b2 += y;
+            }
+            let det = s11 * s22 - s12 * s12;
+            if det.abs() < 1e-300 {
+                return None;
+            }
+            let (a1, a2) = ((b1 * s22 - b2 * s12) / det, (s11 * b2 - s12 * b1) / det);
+            if a1 <= 0.0 || a2 <= 0.0 {
+                return None;
+            }
+            let miss = h1.iter().zip(h2).map(|(x, y)| (k * (a1 * x + a2 * y).max(1e-30).log10()).powi(2)).sum::<f64>()
+                / h1.len() as f64;
+            Some((a1, a2, miss.sqrt()))
+        };
+        let (mut lo1, mut hi1) = ((0.4 * r0).ln(), (2.5 * r0).ln());
+        let (mut lo2, mut hi2) = ((0.001 * r0).ln(), (1.5 * r0).ln());
+        let mut mine: Option<(f64, f64, f64)> = None;
+        for _ in 0..4 {
+            let (g1, g2) = (grid(lo1, hi1), grid(lo2, hi2));
+            let h2s: Vec<Vec<f64>> = g2.iter().map(|&r| decay(r, true)).collect();
+            for &r1 in &g1 {
+                let h1 = decay(r1, false);
+                for (j, &r2) in g2.iter().enumerate() {
+                    if r2 >= 0.6 * r1 {
+                        continue;
+                    }
+                    if let Some((_, _, miss)) = fit(&h1, &h2s[j]) {
+                        if mine.is_none_or(|m| miss < m.0) {
+                            mine = Some((miss, r1, r2));
+                        }
+                    }
+                }
+            }
+            let (_, r1, r2) = mine?;
+            let (w1, w2) = ((hi1 - lo1) / 5.0, (hi2 - lo2) / 5.0);
+            (lo1, hi1) = (r1.ln() - w1, r1.ln() + w1);
+            (lo2, hi2) = (r2.ln() - w2, r2.ln() + w2);
+        }
+        let (miss, r1, r2) = mine?;
+        let (a1, a2, _) = fit(&decay(r1, false), &decay(r2, true))?;
+        Some((miss, Stages { a1, r1, a2, r2, delay_ms: delay, coherent }))
+    };
+    // A later or slower start is taken only where it fits clearly better.
+    let better = |a: &Option<(f64, Stages)>, b: Option<(f64, Stages)>| match (a, b) {
+        (Some(x), Some(y)) if y.0 < 0.97 * x.0 => Some(y),
+        (None, y) => y,
+        (x, _) => *x,
+    };
+    let mut best: Option<(f64, Stages)> = None;
+    for coherent in [true, false] {
+        for delay in [0.0f64, 2.0, 4.0, 7.0, 11.0, 16.0, 23.0, 32.0, 45.0, 64.0] {
+            if delay > 0.5 * t_end {
+                break;
+            }
+            best = better(&best, search(coherent, delay, 0.0));
+        }
+    }
+    if let Some((_, st)) = best {
+        for rise in [3.0f64, 6.0, 10.0, 15.0, 22.0] {
+            best = better(&best, search(st.coherent, st.delay_ms, rise));
+            if st.delay_ms > 2.0 {
+                best = better(&best, search(st.coherent, (st.delay_ms - rise * 0.5).max(0.0), rise));
+            }
+        }
+    }
+    let (miss, st) = best?;
+    let lift = st.at_db(t_end) - (st.first_db() - st.r1 * t_end);
+    (miss <= 0.5 * miss_one && miss_one - miss >= 0.5 && st.r2 < 0.6 * st.r1 && lift >= 2.0).then_some(st)
 }
 
 /// A straight line through points.
