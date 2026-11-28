@@ -28,13 +28,23 @@ pub struct Sustained {
     pub to_s: f32,
     /// (centre Hz, dB against the whole) per third octave.
     pub thirds: Vec<(f32, f32)>,
-    /// The partials' power against everything between them, dB.
-    pub hnr_db: f32,
+    /// The partials' power against everything between them, dB; `None`
+    /// when no partial stands over what lies between them.
+    pub hnr_db: Option<f32>,
     /// The level between the partials, per bin, under the strongest one, dB.
     pub noise_db: f32,
     pub partials: Vec<Partial>,
-    /// The note the partials are multiples of, when they are.
+    /// The note the partials are multiples of, when one harmonic series
+    /// explains them; `None` for a chord, a bell, noise.
     pub f0: Option<f32>,
+    /// The fundamentals of the harmonic series that together explain the
+    /// partials: one for a note, several for a chord or detuned voices or a
+    /// bell's inharmonic partials, none for noise.
+    pub notes: Vec<f32>,
+    /// Why the sound is not held material, when it is not: its level swings
+    /// or it is struck. Its partials' motion is then not read as a held
+    /// sound's, and it is not compared as one.
+    pub not_held: Option<String>,
     /// Beats: partials closer than 20 Hz, and levels that swing at one rate, Hz.
     pub beats: Vec<f32>,
     /// How much the spectrum changes from one 46 ms frame to the next:
@@ -145,6 +155,23 @@ pub fn measure(left: &[f32], right: &[f32]) -> Option<Sustained> {
     let score = |t: usize| (t..t + span).map(|u| if loud(u) { flux[u] } else { 1.0 }).sum::<f32>();
     let first = (0..frames.saturating_sub(span + 1)).min_by(|&a, &b| score(a).total_cmp(&score(b))).unwrap_or(0) * 2048;
     let first = first.min(mono.len() - long);
+    // Held, or struck: the level of each 46 ms frame over the stretch.
+    let mut levels: Vec<f32> = (first / 2048..((first + long) / 2048).min(frames))
+        .map(|t| db((1..s.bins).map(|b| s.at(t, b)).sum::<f32>()))
+        .collect();
+    levels.sort_by(f32::total_cmp);
+    let not_held = if levels.len() < 4 {
+        Some("under four frames of sound to tell whether it holds".to_string())
+    } else {
+        let (lo, hi) = (levels[levels.len() / 10], levels[levels.len() * 9 / 10]);
+        (hi - lo > HELD_SWING_DB).then(|| {
+            format!(
+                "its level swings {:.0} dB over its steadiest {:.1} s (a tenth of the frames to nine tenths): struck, gated or falling, not held",
+                hi - lo,
+                long as f32 / SR
+            )
+        })
+    };
     let (mut re, mut im) = (vec![0.0f64; long], vec![0.0f64; long]);
     for i in 0..long {
         re[i] = mono[first + i] as f64 * (0.5 - 0.5 * (std::f64::consts::TAU * i as f64 / long as f64).cos());
@@ -178,11 +205,14 @@ pub fn measure(left: &[f32], right: &[f32]) -> Option<Sustained> {
         if p > 30.0 * floor(b) && p > 1e-6 * strongest && (b - 3..=b + 3).all(|k| power[k] <= p) {
             let (l, c, r) = (power[b - 1].max(1e-20).ln(), p.ln(), power[b + 1].max(1e-20).ln());
             let d = if 2.0 * c - l - r > 1e-9 { (0.5 * (l - r) / (l - 2.0 * c + r)).clamp(-0.5, 0.5) } else { 0.0 };
-            peaks.push(((b as f32 + d) * fine_hz, p));
+            // The top of the parabola, not the bin: a partial between bins
+            // reads up to 1.4 dB low in a Hann window otherwise.
+            let top = (c - 0.25 * (l - r) * d).exp();
+            peaks.push(((b as f32 + d) * fine_hz, top.max(p)));
             in_peaks += (b - 3..=b + 3).map(|k| power[k] as f64).sum::<f64>();
         }
     }
-    let hnr_db = db((in_peaks / (total - in_peaks).max(in_peaks * 1e-9).max(1e-30)) as f32);
+    let hnr_db = (in_peaks > 0.0).then(|| db((in_peaks / (total - in_peaks).max(in_peaks * 1e-9).max(1e-30)) as f32));
     let mut quiet: Vec<f32> = ((100.0 / fine_hz) as usize..((10_000.0f32).min(0.45 * SR) / fine_hz) as usize)
         .step_by(stride)
         .map(floor)
@@ -191,9 +221,12 @@ pub fn measure(left: &[f32], right: &[f32]) -> Option<Sustained> {
     let noise_db = db(quiet.get(quiet.len() / 2).copied().unwrap_or(1e-20) / strongest);
 
     peaks.sort_by(|a, b| b.1.total_cmp(&a.1));
+    // The series are read from more partials than are listed: a chord of
+    // three saws has more than twelve that matter.
+    let notes = if hnr_db.is_some_and(|h| h > 0.0) { series(&peaks[..peaks.len().min(40)]) } else { Vec::new() };
+    let f0 = (notes.len() == 1).then(|| notes[0]);
     peaks.truncate(12);
     peaks.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let f0 = fundamental(&peaks);
 
     // Each partial brought to 0 Hz over the steady stretch and as much again
     // around it -- three seconds: a few cycles of a slow vibrato, and few
@@ -235,15 +268,33 @@ pub fn measure(left: &[f32], right: &[f32]) -> Option<Sustained> {
             }
             let (am_db, am_hz) = swing(&level, 200.0);
             let (fm_cents, fm_hz) = swing(&cents, 200.0);
-            if let Some(r) = am_hz.filter(|_| am_db >= 3.0) {
-                beats.push(r);
-            }
             Partial { hz, db: db(p / strongest), am_db, am_hz, fm_cents, fm_hz }
         })
         .collect();
-    for w in peaks.windows(2) {
-        if w[1].0 - w[0].0 < 20.0 {
-            beats.push(w[1].0 - w[0].0);
+    // A vibrato puts lines a rate or two either side of its partial: they
+    // are that partial's motion, not partials of their own, nor beats.
+    let side = |q: &Partial| {
+        partials.iter().any(|p| {
+            p.db > q.db + 3.0
+                && p.fm_hz
+                    .is_some_and(|r| (1..=3).any(|k| ((q.hz - p.hz).abs() - k as f32 * r).abs() < (0.15 * r).max(0.5)))
+        })
+    };
+    let keep: Vec<bool> = partials.iter().map(|q| !side(q)).collect();
+    let mut k = 0;
+    let mut partials = partials;
+    partials.retain(|_| {
+        k += 1;
+        keep[k - 1]
+    });
+    for p in &partials {
+        if let Some(r) = p.am_hz.filter(|_| p.am_db >= 3.0) {
+            beats.push(r);
+        }
+    }
+    for w in partials.windows(2) {
+        if w[1].hz - w[0].hz < 20.0 {
+            beats.push(w[1].hz - w[0].hz);
         }
     }
     beats.sort_by(f32::total_cmp);
@@ -257,6 +308,8 @@ pub fn measure(left: &[f32], right: &[f32]) -> Option<Sustained> {
         noise_db,
         partials,
         f0,
+        notes,
+        not_held,
         beats,
         flux: mean_flux,
         centroid_hz,
@@ -300,32 +353,51 @@ fn swing(v: &[f32], per_second: f32) -> (f32, Option<f32>) {
     (depth, (var > 1e-9 && 0.5 * best.1 * best.1 / var > 0.33).then_some(best.0))
 }
 
-/// The note most of the partials' power sits on multiples of, within 1.5%.
-/// `None` when under half of it does: a chord, a cluster, a bell.
-fn fundamental(peaks: &[(f32, f32)]) -> Option<f32> {
-    let total: f32 = peaks.iter().map(|p| p.1.sqrt()).sum();
-    let mut best: Option<(f32, f32)> = None;
-    for &(hz, _) in peaks {
-        for k in 1..=6 {
-            let f = hz / k as f32;
-            if f < 20.0 {
-                break;
-            }
-            let on: f32 = peaks
-                .iter()
-                .filter(|p| {
-                    let n = (p.0 / f).round();
-                    n >= 1.0 && (p.0 / (n * f) - 1.0).abs() < 0.015
-                })
-                .map(|p| p.1.sqrt())
-                .sum();
-            // The highest note that explains them: half of any note does too,
-            // and loses a little for each division.
-            let score = on / total - 0.02 * k as f32;
-            if on / total > 0.5 && best.is_none_or(|b| score > b.1 + 1e-6) {
-                best = Some((f, score));
+/// How far a held sound's level may swing between a tenth and nine tenths
+/// of its frames and still be read as held: a tremolo of 9 dB is held, a
+/// ping every second is not.
+pub const HELD_SWING_DB: f32 = 15.0;
+
+/// Partials within this of a multiple of a note are that note's, cents.
+const ON_SERIES_CENTS: f32 = 10.0;
+
+/// The fundamentals of the harmonic series that explain the partials,
+/// strongest first, each on a partial of its own (a series is never named
+/// from a fundamental that is not there: a triad is not a note two octaves
+/// under its root). A series is taken while it explains an eighth of what
+/// is left; a single sine is a series of one.
+pub fn series(peaks: &[(f32, f32)]) -> Vec<f32> {
+    let weight = |p: &(f32, f32)| p.1.max(0.0).sqrt();
+    let total: f32 = peaks.iter().map(weight).sum();
+    if total <= 0.0 {
+        return Vec::new();
+    }
+    let on = |hz: f32, f: f32| {
+        let n = (hz / f).round();
+        n >= 1.0 && (1200.0 * (hz / (n * f)).log2()).abs() < ON_SERIES_CENTS
+    };
+    let mut left: Vec<(f32, f32)> = peaks.to_vec();
+    let mut notes = Vec::new();
+    while notes.len() < 6 && !left.is_empty() {
+        // The candidate that explains the most of what is left; between two
+        // that explain as much, the lower.
+        let mut best: Option<(f32, f32)> = None;
+        for &(f, _) in &left {
+            let got: f32 = left.iter().filter(|p| on(p.0, f)).map(weight).sum();
+            if best.is_none_or(|b| got > b.1 * 1.0001 || (got >= b.1 * 0.9999 && f < b.0)) {
+                best = Some((f, got));
             }
         }
+        let Some((f, got)) = best else { break };
+        if got < 0.125 * total {
+            break;
+        }
+        // The fundamental from all its partials, each weighed by its level.
+        let members: Vec<(f32, f32)> = left.iter().filter(|p| on(p.0, f)).copied().collect();
+        let (num, den) =
+            members.iter().fold((0.0f32, 0.0f32), |(a, b), p| (a + weight(p) * p.0 / (p.0 / f).round(), b + weight(p)));
+        notes.push(if den > 0.0 { num / den } else { f });
+        left.retain(|p| !on(p.0, f));
     }
-    best.map(|b| b.0)
+    notes
 }

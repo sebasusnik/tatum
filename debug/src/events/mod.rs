@@ -312,6 +312,9 @@ pub fn measure(left: Vec<f32>, right: Vec<f32>, opts: &Options, native: bool) ->
     let mut events = kept;
     inside::tails(&mut events);
     let delay = inside::delay(&ctx, &events, band);
+    // What holds is read when asked for, or when there are few events to
+    // read instead; either way it is held against another file only when
+    // both hold (`report::comparable`).
     let sustained = (opts.sustained || events.len() < 3).then(|| sustained::measure(&left, &right)).flatten();
     let clean = clean::measure(&ctx, &events, sustained.as_ref(), native);
     Report {

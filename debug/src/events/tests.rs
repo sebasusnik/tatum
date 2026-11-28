@@ -1030,7 +1030,7 @@ fn sustained_material_gives_back_its_partials_and_how_they_move() {
     let top = s.thirds.iter().max_by(|a, b| a.1.total_cmp(&b.1)).unwrap();
     assert!((top.0 / 200.0).log2().abs() < 0.17, "{:?}", top);
     // Partials that move spread past the few bins counted as theirs.
-    assert!(s.hnr_db > 10.0, "{}", s.hnr_db);
+    assert!(s.hnr_db.is_some_and(|h| h > 10.0), "{:?}", s.hnr_db);
     // The same in both channels: no side at all.
     assert!(s.width.iter().all(|w| w.1 < -60.0 || w.2 > 0.99), "{:?}", s.width);
 
@@ -1039,7 +1039,7 @@ fn sustained_material_gives_back_its_partials_and_how_they_move() {
     let hiss: Vec<f32> = (0..at(3.0)).map(|_| 0.1 * n.next()).collect();
     let r = run(hiss);
     let s = r.sustained.as_ref().expect("sustained");
-    assert!(s.hnr_db < -5.0 && s.flux > 0.2, "{} {}", s.hnr_db, s.flux);
+    assert!(s.hnr_db.is_none_or(|h| h < -5.0) && s.flux > 0.2, "{:?} {}", s.hnr_db, s.flux);
     let held: Vec<f32> = (0..at(4.0))
         .map(|i| {
             let t = i as f32 / SR;
@@ -1050,7 +1050,7 @@ fn sustained_material_gives_back_its_partials_and_how_they_move() {
     let r = run(held);
     let s = r.sustained.as_ref().expect("sustained");
     assert!((s.f0.expect("a note") - 110.0).abs() < 0.5, "{:?}", s.f0);
-    assert!(s.flux < 0.02 && s.hnr_db > 30.0, "{} {}", s.flux, s.hnr_db);
+    assert!(s.flux < 0.02 && s.hnr_db.is_some_and(|h| h > 30.0), "{} {:?}", s.flux, s.hnr_db);
 }
 
 #[test]
@@ -1124,6 +1124,7 @@ fn the_centroid_advice_names_the_file_that_moves() {
             a: spread(x),
             b: spread(y),
             difference: Some(y - x),
+            at_least: None,
             ratio: false,
             flagged: true,
             weight: 1.0,
@@ -1259,4 +1260,184 @@ fn a_band_under_15_hz_is_refused() {
     let audio = crate::wav::Audio { rate: SR as u32, left: vec![0.0; at(1.0)], right: vec![0.0; at(1.0)] };
     let opts = Options { band: Some((10.0, 11.0)), ..Options::default() };
     assert!(analyze(&audio, None, None, &opts).is_err());
+}
+
+/// A held sawtooth summed from its harmonics up to `top` Hz, with 50 ms
+/// fades and a vibrato of `vib` (Hz, cents peak to peak).
+fn held_saw(f0: f32, seconds: f32, top: f32, amp: f32, vib: Option<(f32, f32)>) -> Vec<f32> {
+    let count = (top / f0) as usize;
+    let mut phase = 0.0f64;
+    (0..at(seconds))
+        .map(|i| {
+            let t = i as f32 / SR;
+            let fade = (t * 20.0).min(1.0) * ((seconds - t) * 20.0).min(1.0);
+            let v: f32 =
+                (1..=count).map(|k| (std::f64::consts::TAU * (phase * k as f64).fract()).sin() as f32 / k as f32).sum();
+            let f = f0 * vib.map_or(1.0, |(r, c)| 2f32.powf(c * 0.5 / 1200.0 * (TAU * r * t).sin()));
+            phase = (phase + f as f64 / SR as f64).fract();
+            amp * 0.6 * fade * v
+        })
+        .collect()
+}
+
+fn held(x: Vec<f32>) -> Report {
+    measure(x.clone(), x, &Options { sustained: true, ..Options::default() }, true)
+}
+
+fn sines(freqs: &[f32], seconds: f32, amp: f32) -> Vec<f32> {
+    (0..at(seconds))
+        .map(|i| {
+            let t = i as f32 / SR;
+            let fade = (t * 20.0).min(1.0) * ((seconds - t) * 20.0).min(1.0);
+            fade * freqs.iter().enumerate().map(|(k, f)| amp * (TAU * (f * t).fract() + k as f32).sin()).sum::<f32>()
+        })
+        .collect()
+}
+
+#[test]
+fn held_sounds_are_compared_only_as_what_they_are() {
+    let a = held(held_saw(110.0, 4.0, 15_000.0, 0.3, None));
+    // The same saw a whole tone up: the note differs, not an EQ.
+    let up = held(held_saw(123.47, 4.0, 15_000.0, 0.3, None));
+    let lines = advice_of(&a, &up);
+    assert!(!lines.iter().any(|l| l.contains("third octave") || l.contains("lift") || l.contains("cut")), "{lines:?}");
+    let text = report::against(&a, &up, "a.wav", "b.wav");
+    assert!(text.contains("held: their spectra are not compared band by band"), "{text}");
+    // The same patch 12 dB quieter: nothing.
+    let quiet = held(held_saw(110.0, 4.0, 15_000.0, 0.075, None));
+    assert!(advice_of(&a, &quiet).is_empty(), "{:?}", advice_of(&a, &quiet));
+    // Dark against bright on the same note: the top is missing in B, and
+    // where B has nothing the difference is a bound, not "lift it 98 dB".
+    let dark = held(held_saw(110.0, 4.0, 2_000.0, 0.3, None));
+    let lines = advice_of(&a, &dark);
+    let spectrum: Vec<&String> = lines.iter().filter(|l| l.starts_with("held spectrum")).collect();
+    assert_eq!(spectrum.len(), 1, "{lines:?}");
+    assert!(spectrum[0].contains("B is under A's") && spectrum[0].contains("at least"), "{lines:?}");
+    assert!(!lines.iter().any(|l| l.contains("B is over A's")), "{lines:?}");
+    // A vibrato on B: more pitch swing, and B is not called noisier.
+    let vib = held(held_saw(110.0, 4.0, 15_000.0, 0.3, Some((5.5, 50.0))));
+    let lines = advice_of(&a, &vib);
+    assert!(lines.iter().any(|l| l.contains("pitch swings") && l.contains("less vibrato")), "{lines:?}");
+    assert!(!lines.iter().any(|l| l.contains("noisier")), "{lines:?}");
+    // A chord against one of its notes: not the same sound, not compared as one.
+    let chord: Vec<f32> = {
+        let (x, y, z) = (
+            held_saw(110.0, 4.0, 15_000.0, 0.3, None),
+            held_saw(138.59, 4.0, 15_000.0, 0.3, None),
+            held_saw(164.81, 4.0, 15_000.0, 0.3, None),
+        );
+        x.iter().zip(&y).zip(&z).map(|((a, b), c)| a + b + c).collect()
+    };
+    let chord = held(chord);
+    let lines = advice_of(&a, &chord);
+    assert!(!lines.iter().any(|l| l.starts_with("held spectrum") || l.contains("pitch swings")), "{lines:?}");
+}
+
+#[test]
+fn struck_events_are_never_compared_as_held_sounds() {
+    // Two dry pings against two a minor third up: under three events the
+    // held read is made, and it says the pings do not hold.
+    let two = |hz: f32| {
+        let mut x = vec![0.0f32; at(2.0)];
+        for t in [0.4, 1.2] {
+            ping(&mut x, t, hz, 25.0, 0.3, 2.0, 0.0);
+        }
+        run(x)
+    };
+    let (a, b) = (two(1000.0), two(1200.0));
+    let s = a.sustained.as_ref().expect("read under three events");
+    assert!(s.not_held.is_some(), "{:?}", s.not_held);
+    let rows = report::rows(&a, &b);
+    assert!(!rows.iter().any(|r| r.key.starts_with("sus_")), "{:?}", rows.iter().map(|r| &r.key).collect::<Vec<_>>());
+    let lines = advice_of(&a, &b);
+    assert!(!lines.iter().any(|l| l.contains("vibrato") || l.contains("held")), "{lines:?}");
+    // Asked for on struck pings, dry against wet: no held rows either.
+    let pings_with = |wet: f32| {
+        let mut x = vec![0.0f32; at(5.0)];
+        let mut n = Noise(4);
+        for k in 0..6 {
+            let t = 0.4 + 0.7 * k as f32;
+            ping(&mut x, t, 1000.0, 25.0, 0.3, 2.0, 0.0);
+            for i in 0..at(0.6) {
+                let s = i as f32 / SR;
+                x[at(t) + i] += wet * 0.3 * (s * 100.0).min(1.0) * (-s / 0.25).exp() * n.next();
+            }
+        }
+        held(x)
+    };
+    let (dry, wet) = (pings_with(0.0), pings_with(0.1));
+    let rows = report::rows(&dry, &wet);
+    assert!(!rows.iter().any(|r| r.key.starts_with("sus_")), "{:?}", rows.iter().map(|r| &r.key).collect::<Vec<_>>());
+    assert!(!report::against(&dry, &wet, "a", "b").contains("-200"));
+}
+
+#[test]
+fn every_row_has_its_own_key_and_held_rows_their_own_words() {
+    // Events and a held read in the same file: no key twice.
+    let mut x = held_saw(220.0, 4.0, 8_000.0, 0.1, None);
+    for t in [0.6, 1.4, 2.2, 3.0] {
+        ping(&mut x, t, 3000.0, 25.0, 0.4, 1.0, 0.0);
+    }
+    let r = held(x);
+    assert!(r.events.len() >= 3 && r.sustained.is_some());
+    let rows = report::rows(&r, &r);
+    let mut keys: Vec<&String> = rows.iter().map(|r| &r.key).collect();
+    keys.sort();
+    let all = keys.len();
+    keys.dedup();
+    assert_eq!(keys.len(), all, "a key twice");
+    // A held sound whose centroid wanders more is not said to have events
+    // that brighten as they fall.
+    let still = held(held_saw(110.0, 4.0, 15_000.0, 0.3, None));
+    let swept: Vec<f32> = {
+        let a = held_saw(110.0, 4.0, 15_000.0, 0.3, None);
+        let b = held_saw(110.0, 4.0, 1_500.0, 0.3, None);
+        (0..a.len())
+            .map(|i| {
+                let u = 0.5 + 0.5 * (TAU * 0.5 * i as f32 / SR).sin();
+                u * a[i] + (1.0 - u) * b[i]
+            })
+            .collect()
+    };
+    let swept = held(swept);
+    let lines = advice_of(&still, &swept);
+    assert!(lines.iter().any(|l| l.starts_with("the held sound's centroid wanders")), "{lines:?}");
+    assert!(!lines.iter().any(|l| l.contains("event")), "{lines:?}");
+}
+
+#[test]
+fn a_bound_against_a_value_is_a_difference_when_the_bound_decides_it() {
+    // Dry pings against the same with a slower stage 26 dB under: the dry
+    // tail is a bound, the wet one a value well over it.
+    let make = |second: f32, exciter: f32| {
+        let mut x = vec![0.0f32; at(6.5)];
+        let mut n = Noise(31);
+        for k in 0..6 {
+            let t = 0.7 + 0.95 * k as f32;
+            let s0 = at(t);
+            for i in 0..at(0.9) {
+                let s = i as f32 / SR;
+                let env =
+                    0.3 * (s / 0.002).min(1.0) * ((1.0 - second) * (-s / 0.025).exp() + second * (-s / 0.3).exp());
+                x[s0 + i] += env * (TAU * 1000.0 * s).sin();
+            }
+            for i in 0..at(0.01) {
+                x[s0 + i] += exciter * 0.3 * (-(i as f32) / SR / 0.002).exp() * n.next();
+            }
+        }
+        run(x)
+    };
+    let dry = make(0.0, 0.0);
+    let wet = make(0.05, 0.0);
+    let lines = advice_of(&dry, &wet);
+    assert!(lines.iter().any(|l| l.starts_with("tail beyond its decay") && l.contains("at least")), "{lines:?}");
+    // And the mirror: B dry against A wet.
+    let lines = advice_of(&wet, &dry);
+    assert!(lines.iter().any(|l| l.starts_with("tail beyond its decay") && l.contains("less")), "{lines:?}");
+    // A noise exciter on B: a burst A's bound decides.
+    let clicky = make(0.0, 1.0);
+    let lines = advice_of(&dry, &clicky);
+    assert!(lines.iter().any(|l| l.starts_with("burst over the resonance") && l.contains("at least")), "{lines:?}");
+    // Two bounds on the same side decide nothing: a file against itself.
+    assert!(advice_of(&dry, &make(0.0, 0.0)).is_empty(), "{:?}", advice_of(&dry, &make(0.0, 0.0)));
 }

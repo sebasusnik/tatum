@@ -385,24 +385,34 @@ fn describe_sustained(s: &Sustained) -> String {
         }
         let _ = write!(o, "\n  (dB of whole) ");
         for (_, v) in chunk {
-            let _ = write!(o, "{v:>7.1}");
+            if *v <= THIRD_FLOOR_DB {
+                let _ = write!(o, "{:>7}", format!("<{:.0}", THIRD_FLOOR_DB));
+            } else {
+                let _ = write!(o, "{v:>7.1}");
+            }
         }
         let _ = writeln!(o);
     }
-    let _ = writeln!(
-        o,
-        "  partials over the rest     {:.1} dB; between them, {:.0} dB under the strongest (per bin)",
-        s.hnr_db, s.noise_db
-    );
-    let _ = writeln!(
-        o,
-        "  note                       {}",
-        s.f0.map_or("none: the partials are not multiples of one note".into(), |f| format!(
-            "{} Hz ({})",
-            n(f),
-            note_name(f)
-        ))
-    );
+    if let Some(why) = &s.not_held {
+        let _ = writeln!(
+            o,
+            "  not a held sound: {why}; its partials' motion, note and noise are not read as a held sound's (the events are)"
+        );
+        return o;
+    }
+    match s.hnr_db {
+        Some(h) => {
+            let _ = writeln!(
+                o,
+                "  partials over the rest     {:.1} dB; between them, {:.0} dB under the strongest (per bin)",
+                h, s.noise_db
+            );
+        }
+        None => {
+            let _ = writeln!(o, "  partials over the rest     none stands over what lies between them");
+        }
+    }
+    let _ = writeln!(o, "  note                       {}", notes_words(s));
     let _ = writeln!(o, "  {:>9} {:>7}   {:<22} pitch moves", "Hz", "dB", "level moves");
     for p in &s.partials {
         let rate = |r: Option<f32>| r.map_or(String::new(), |r| format!(" at {} Hz", n(r)));
@@ -447,6 +457,9 @@ pub struct Row {
     pub b: Summary,
     /// B less A; for a ratio measure, B over A. Only between two spreads.
     pub difference: Option<f32>,
+    /// Where one side is a bound: the least B is past A by (B less A, or B
+    /// over A), when the bound alone decides it; `None` when it does not.
+    pub at_least: Option<f32>,
     pub ratio: bool,
     /// Off by enough to matter: outside A's own spread and by more than the
     /// measure's least, or, with few events, by more than its own error.
@@ -455,16 +468,47 @@ pub struct Row {
     pub weight: f32,
 }
 
+/// What a summary says the median lies between: a spread's middle half,
+/// or a bound's open side.
+fn range_of(s: &Summary) -> Option<(f32, f32)> {
+    match *s {
+        Summary::Spread(x) => Some((x.low, x.high)),
+        Summary::AtMost(v, _) => Some((f32::NEG_INFINITY, v)),
+        Summary::AtLeast(v, _) => Some((v, f32::INFINITY)),
+        Summary::No(_) => None,
+    }
+}
+
+/// Where a side is a bound: how far B is past A for certain, signed (B less
+/// A, or B over A for a ratio), and how many gates that is; `None` when the
+/// bound leaves it open. "Under -30 dB" against -12 dB is at least 18 more.
+fn decided(a: &Summary, b: &Summary, gate: f32, ratio: bool) -> Option<(f32, f32)> {
+    let ((alo, ahi), (blo, bhi)) = (range_of(a)?, range_of(b)?);
+    if ratio {
+        let up = (blo > 0.0 && ahi > 0.0 && ahi.is_finite()).then(|| blo / ahi).filter(|r| *r >= gate);
+        let down = (alo > 0.0 && bhi > 0.0 && bhi.is_finite()).then(|| bhi / alo).filter(|r| *r <= 1.0 / gate);
+        up.or(down).map(|r| (r, r.ln().abs() / gate.ln()))
+    } else {
+        let up = (blo - ahi).is_finite().then(|| blo - ahi).filter(|d| *d >= gate);
+        let down = (bhi - alo).is_finite().then(|| bhi - alo).filter(|d| *d <= -gate);
+        up.or(down).map(|d| (d, d.abs() / gate))
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn row(key: &str, label: &str, unit: &'static str, a: Summary, b: Summary, least: f32, ratio: bool, error: f32) -> Row {
     let (av, bv) = (a.spread(), b.spread());
+    // A difference is held against the larger of the least worth a line and
+    // what one event's reading can be off by: a bias every event shares is
+    // not in A's spread.
+    let gate = error.max(least);
+    let mut at_least = None;
     let (difference, weight, flagged) = match (av, bv) {
         (Some(x), Some(y)) => {
             let few = x.n < FEW || y.n < FEW;
             // With few events there is no spread: only what is past the
             // estimator's own error counts.
             let outside = few || y.median < x.low || y.median > x.high;
-            let gate = if few { error.max(least) } else { least };
             if ratio && x.median > 0.0 && y.median > 0.0 {
                 let r = y.median / x.median;
                 let w = r.ln().abs() / gate.ln();
@@ -475,7 +519,13 @@ fn row(key: &str, label: &str, unit: &'static str, a: Summary, b: Summary, least
                 (Some(d), w, outside && w >= 1.0)
             }
         }
-        _ => (None, 0.0, false),
+        _ => match decided(&a, &b, gate, ratio) {
+            Some((d, w)) => {
+                at_least = Some(d);
+                (None, w, true)
+            }
+            None => (None, 0.0, false),
+        },
     };
     // Over silence both stand as far as the file's bit depth goes: 60 dB
     // against 40 says nothing about either sound.
@@ -483,8 +533,12 @@ fn row(key: &str, label: &str, unit: &'static str, a: Summary, b: Summary, least
         && av.zip(bv).is_some_and(|(a, b)| a.median.min(b.median) > 35.0);
     let flagged = flagged && !alone;
     // With nothing on one side there is no ratio: the difference is shown.
-    let ratio = ratio && av.zip(bv).is_some_and(|(a, b)| a.median > 0.0 && b.median > 0.0);
-    Row { key: key.into(), label: label.into(), unit, a, b, difference, ratio, flagged, weight }
+    let ratio = if at_least.is_some() {
+        ratio
+    } else {
+        ratio && av.zip(bv).is_some_and(|(a, b)| a.median > 0.0 && b.median > 0.0)
+    };
+    Row { key: key.into(), label: label.into(), unit, a, b, difference, at_least, ratio, flagged, weight }
 }
 
 fn one(v: Option<f32>, why: &'static str) -> Summary {
@@ -546,49 +600,182 @@ pub fn rows(a: &Report, b: &Report) -> Vec<Row> {
         ));
     }
     if let (Some(x), Some(y)) = (&a.sustained, &b.sustained) {
-        let mut add = |key: &str, label: &str, unit: &'static str, p: f32, q: f32, least: f32, ratio: bool| {
-            out.push(row(key, label, unit, one(Some(p), "-"), one(Some(q), "-"), least, ratio, least));
-        };
-        add("hnr_db", "partials over the rest", "dB", x.hnr_db, y.hnr_db, 3.0, false);
-        add("noise_db", "between the partials", "dB", x.noise_db, y.noise_db, 6.0, false);
-        add("partials", "partials found", "", x.partials.len() as f32, y.partials.len() as f32, 3.0, false);
+        out.extend(sustained_rows(x, y));
+    }
+    out
+}
+
+/// A held sound's note in words: one note, detuned voices of one, several.
+pub fn notes_words(s: &Sustained) -> String {
+    let named = |f: f32| format!("{} Hz ({})", n(f), note_name(f));
+    match s.notes.len() {
+        0 => "none: no partials stand clear of what is between them".into(),
+        1 => named(s.notes[0]),
+        _ => {
+            let cents = |a: f32, b: f32| (1200.0 * (a / b).log2()).abs();
+            let all: Vec<String> = s.notes.iter().map(|f| named(*f)).collect();
+            if s.notes.iter().all(|f| cents(*f, s.notes[0]) < 50.0) {
+                format!("one note in detuned voices: {}", all.join(", "))
+            } else {
+                format!(
+                    "no one note: the partials fit {} series (a chord, or an inharmonic sound such as a bell): {}",
+                    s.notes.len(),
+                    all.join(", ")
+                )
+            }
+        }
+    }
+}
+
+/// How two held sounds can be held against each other: `same_note` when
+/// one note explains each and they are within a quarter tone, `spectra`
+/// when their spectra are of one kind (the same note, the same partials, or
+/// noise against noise), or why they cannot be at all.
+pub struct Comparable {
+    pub same_note: bool,
+    pub spectra: bool,
+    /// Said when part of them is not compared, and why.
+    pub why: Option<String>,
+}
+
+pub fn comparable(x: &Sustained, y: &Sustained) -> Comparable {
+    let not = |why: String| Comparable { same_note: false, spectra: false, why: Some(why) };
+    if let Some(w) = x.not_held.as_ref().map(|w| format!("A {w}")).or(y.not_held.as_ref().map(|w| format!("B {w}"))) {
+        return not(format!("the held sounds are not compared: {w}"));
+    }
+    let same_note = x.f0.zip(y.f0).is_some_and(|(p, q)| (1200.0 * (p / q).log2()).abs() < 50.0);
+    // The same partials: most of each one's partials, by level, have one
+    // of the other's within a sixth of a semitone.
+    let shared = |p: &Sustained, q: &Sustained| {
+        let w = |db: f32| 10f32.powf(db / 20.0);
+        let total: f32 = p.partials.iter().map(|a| w(a.db)).sum();
+        let met: f32 = p
+            .partials
+            .iter()
+            .filter(|a| q.partials.iter().any(|b| (1200.0 * (a.hz / b.hz).log2()).abs() < 17.0))
+            .map(|a| w(a.db))
+            .sum();
+        total > 0.0 && met >= 0.6 * total
+    };
+    let noise = |s: &Sustained| s.notes.is_empty();
+    let spectra = same_note || (noise(x) && noise(y)) || (shared(x, y) && shared(y, x));
+    let why = if spectra {
+        None
+    } else {
+        Some(format!(
+            "their spectra are not compared band by band: A is {}, B is {}; a different note puts its partials in other bands",
+            notes_words(x),
+            notes_words(y)
+        ))
+    };
+    let why = match (why, same_note) {
+        (None, false) if !noise(x) || !noise(y) => Some(
+            "the partials' level and pitch swing are not compared: one note does not explain both sounds".to_string(),
+        ),
+        (w, _) => w,
+    };
+    Comparable { same_note, spectra, why }
+}
+
+/// The rows of two held sounds, of what can be held against each other.
+fn sustained_rows(x: &Sustained, y: &Sustained) -> Vec<Row> {
+    let mut out = Vec::new();
+    let how = comparable(x, y);
+    if x.not_held.is_some() || y.not_held.is_some() {
+        return out;
+    }
+    let mut add = |key: String, label: String, unit: &'static str, p: Summary, q: Summary, least: f32, ratio: bool| {
+        out.push(row(&key, &label, unit, p, q, least, ratio, least));
+    };
+    let v = |v: f32| one(Some(v), "-");
+    if how.same_note {
         let mid = |s: &Sustained, f: fn(&super::sustained::Partial) -> f32| {
             spread(s.partials.iter().map(f)).map_or(0.0, |s| s.median)
         };
-        add("am_db", "partials' level swing", "dB", mid(x, |p| p.am_db), mid(y, |p| p.am_db), 2.0, false);
-        add("fm_cents", "partials' pitch swing", "cents", mid(x, |p| p.fm_cents), mid(y, |p| p.fm_cents), 8.0, false);
-        add("flux", "spectral flux", "", x.flux, y.flux, 1.5, true);
-        add("centroid_hz", "centroid", "Hz", x.centroid_hz, y.centroid_hz, 1.25, true);
-        add("centroid_move_st", "centroid wanders", "st", x.centroid_move_st, y.centroid_move_st, 1.0, false);
-        for (p, q) in x.width.iter().zip(&y.width) {
-            if p.1 > -60.0 || q.1 > -60.0 {
-                add(
-                    &format!("side_{:.0}", p.0),
-                    &format!("side-mid at {} Hz", hz_label(p.0)),
-                    "dB",
-                    p.1,
-                    q.1,
-                    4.0,
-                    false,
-                );
-            }
+        let (fa, fb) = (mid(x, |p| p.fm_cents), mid(y, |p| p.fm_cents));
+        // A vibrato spreads each partial over the bins beside it: what lies
+        // between the partials is then not noise, and is not compared.
+        if (fa - fb).abs() < 8.0 {
+            let h = |s: &Sustained| one(s.hnr_db, "no partial stands over what is between them");
+            add("sus_hnr_db".into(), "held: partials over the rest".into(), "dB", h(x), h(y), 3.0, false);
+            add(
+                "sus_noise_db".into(),
+                "held: between the partials".into(),
+                "dB",
+                v(x.noise_db),
+                v(y.noise_db),
+                6.0,
+                false,
+            );
         }
+        add(
+            "sus_partials".into(),
+            "held: partials found".into(),
+            "",
+            v(x.partials.len() as f32),
+            v(y.partials.len() as f32),
+            3.0,
+            false,
+        );
+        add(
+            "sus_am_db".into(),
+            "held: partials' level swing".into(),
+            "dB",
+            v(mid(x, |p| p.am_db)),
+            v(mid(y, |p| p.am_db)),
+            2.0,
+            false,
+        );
+        add("sus_fm_cents".into(), "held: partials' pitch swing".into(), "cents", v(fa), v(fb), 8.0, false);
+    }
+    if how.spectra {
+        add("sus_flux".into(), "held: spectral flux".into(), "", v(x.flux), v(y.flux), 1.5, true);
+        add("sus_centroid_hz".into(), "held: centroid".into(), "Hz", v(x.centroid_hz), v(y.centroid_hz), 1.25, true);
+        add(
+            "sus_centroid_wander_st".into(),
+            "held: centroid wanders".into(),
+            "st",
+            v(x.centroid_move_st),
+            v(y.centroid_move_st),
+            1.0,
+            false,
+        );
+        // A band at the floor of what is read is a bound, not a level.
+        let third = |d: f32| if d <= THIRD_FLOOR_DB { Summary::AtMost(THIRD_FLOOR_DB, FEW) } else { v(d) };
         for (p, q) in x.thirds.iter().zip(&y.thirds) {
             if p.1 > -45.0 || q.1 > -45.0 {
                 add(
-                    &format!("third_{:.0}", p.0),
-                    &format!("1/3 octave {} Hz", hz_label(p.0)),
+                    format!("sus_third_{:.0}", p.0),
+                    format!("held: 1/3 octave {} Hz", hz_label(p.0)),
                     "dB",
-                    p.1,
-                    q.1,
-                    4.0,
+                    third(p.1),
+                    third(q.1),
+                    6.0,
                     false,
                 );
             }
         }
     }
+    let side = |d: f32| if d <= -85.0 { Summary::AtMost(-85.0, FEW) } else { v(d) };
+    for (p, q) in x.width.iter().zip(&y.width) {
+        if p.1 > -60.0 || q.1 > -60.0 {
+            add(
+                format!("sus_side_{:.0}", p.0),
+                format!("held: side-mid at {} Hz", hz_label(p.0)),
+                "dB",
+                side(p.1),
+                side(q.1),
+                4.0,
+                false,
+            );
+        }
+    }
     out
 }
+
+/// Third-octave levels this far under the whole and below are as good as
+/// nothing: the band is empty, and "lift it 98 dB" is not advice.
+pub const THIRD_FLOOR_DB: f32 = -100.0;
 
 fn name_of(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
@@ -619,10 +806,12 @@ pub fn against(a: &Report, b: &Report, name_a: &str, name_b: &str) -> String {
     let _ = writeln!(o, "{:<28} {:>12} {:>12} {:>12}", "", "A", "B", "B against A");
     let mut unread: Vec<String> = Vec::new();
     for r in &rows {
-        let d = match r.difference {
-            None => "-".to_string(),
-            Some(d) if r.ratio => format!("x{}", n(d)),
-            Some(d) => format!("{}{}", if d >= 0.0 { "+" } else { "" }, n(d)),
+        let d = match (r.difference, r.at_least) {
+            (Some(d), _) if r.ratio => format!("x{}", n(d)),
+            (Some(d), _) => format!("{}{}", if d >= 0.0 { "+" } else { "" }, n(d)),
+            (None, Some(d)) if r.ratio => format!("{}x{}", if d >= 1.0 { ">=" } else { "<=" }, n(d)),
+            (None, Some(d)) => format!("{}{}", if d >= 0.0 { ">=+" } else { "<=" }, n(d)),
+            (None, None) => "-".to_string(),
         };
         let _ = writeln!(
             o,
@@ -644,7 +833,7 @@ pub fn against(a: &Report, b: &Report, name_a: &str, name_b: &str) -> String {
     let few = a.events.len() < FEW || b.events.len() < FEW;
     let _ = writeln!(
         o,
-        "  * {}; n/m: not measurable here; < and >: bounds, never advised on",
+        "  * {}; n/m: not measurable here; < and >: bounds, advised on only where the bound alone decides (>= and <=: at least that far)",
         if few {
             "fewer than 4 events on a side: off by more than the measure's own error on one event"
         } else {
@@ -655,6 +844,11 @@ pub fn against(a: &Report, b: &Report, name_a: &str, name_b: &str) -> String {
         let _ = writeln!(o, "not measurable here:");
         for u in unread {
             let _ = writeln!(o, "  {u}");
+        }
+    }
+    if let (Some(x), Some(y)) = (&a.sustained, &b.sustained) {
+        if let Some(why) = comparable(x, y).why {
+            let _ = writeln!(o, "held: {why}");
         }
     }
     if !a.events.is_empty() && !b.events.is_empty() {
@@ -702,8 +896,12 @@ fn centroid_move_advice(x: f32, y: f32) -> &'static str {
             "both brighten, B more: B's low end dies faster than A's (less body, or a shorter low partial)"
         }
         ("brighten", "brighten") => "both brighten, A more: A's low end dies faster than its top",
-        ("brighten", _) => "A brightens as it falls (its low end dies first) and B does not",
-        (_, _) => "B brightens as it falls (its low end dies first) and A does not",
+        ("brighten", _) => {
+            "A brightens as it falls (its low end dies first, or noise or a reverb outlasts its partial) and B does not"
+        }
+        (_, _) => {
+            "B brightens as it falls (its low end dies first, or noise or a reverb outlasts its partial) and A does not"
+        }
     }
 }
 
@@ -722,18 +920,133 @@ fn only_pan(r: &Report) -> bool {
     }
 }
 
+/// What to change in B when it is past A (`more`) or short of it, for the
+/// measures a bound can decide.
+fn remedy(key: &str, more: bool) -> Option<&'static str> {
+    Some(match (key, more) {
+        ("tail_db", true) => "B keeps more after its decay: less reverb or delay send, a shorter one, or no slow second stage",
+        ("tail_db", false) => "A keeps more after its decay: more of the part in the reverb or delay",
+        ("stage2_db", true) => {
+            "B has a slower second stage under its first that A has not (or lower): a reverb or delay on it, or an envelope with a slow second stage; less send, or a lower sustain"
+        }
+        ("stage2_db", false) => {
+            "A has a slower second stage under its first that B has not (or lower): more reverb send, or an envelope with a slow second stage"
+        }
+        ("burst_db", true) => {
+            "there is a click or noise at the start that A does not have; soften the exciter (low-pass it, less noise in it, a few ms of attack)"
+        }
+        ("burst_db", false) => "A starts with a click or noise that B has not: a brighter or noisier exciter",
+        ("tonal_db", true) => "B is purer than A: A's events carry more beside their partial (noise, other partials)",
+        ("tonal_db", false) => {
+            "B carries more beside its partial: less noise or drive in the exciter, fewer harmonics in the source"
+        }
+        ("h2_db" | "h3_db", true) => {
+            "fewer harmonics in the source (a sine or triangle for a pulse or saw, less drive, a lower cutoff)"
+        }
+        ("h2_db" | "h3_db", false) => "A has more harmonics: a richer wave or some drive",
+        ("attack_ms", true) => "a shorter `attack`, or a harder exciter",
+        ("attack_ms", false) => "a longer `attack` on the envelope, or a low-pass on what strikes the resonator",
+        ("decay_db_ms", true) => "B rings shorter: more `resonance`, or a longer decay",
+        ("decay_db_ms", false) => "B rings longer: less `resonance`, or a shorter decay",
+        ("t20_ms" | "t40_ms" | "length_ms", true) => "B rings longer: less `resonance`, or a shorter decay",
+        ("t20_ms" | "t40_ms" | "length_ms", false) => "B rings shorter: more `resonance`, or a longer decay",
+        ("ring_q" | "q", true) => "lower the `resonance`",
+        ("ring_q" | "q", false) => "raise the `resonance`",
+        ("side_mid_db", true) => "B is wider: less stereo spread on the events",
+        ("side_mid_db", false) => "B is narrower: more stereo spread on the events (chorus, a stereo delay, voices panned apart)",
+        ("centroid_hz", true) => "B is brighter: a lower cutoff after the source, or less in the exciter",
+        ("centroid_hz", false) => "B is darker: open the cutoff",
+        _ => return None,
+    })
+}
+
+/// A bound and a value, or two bounds, that decide a difference, as a sentence.
+fn bound_line(r: &Row) -> Option<String> {
+    let d = r.at_least?;
+    let more = if r.ratio { d > 1.0 } else { d > 0.0 };
+    let by = if r.ratio {
+        if more {
+            format!("at least {} times A's", n(d))
+        } else {
+            format!("at most {} of A's", n(d))
+        }
+    } else {
+        format!("at least {} {} {}", n(d.abs()), r.unit, if more { "more" } else { "less" })
+    };
+    let mut line =
+        format!("{}: B {} against A {}: B is {by}", r.label, summary_cell(&r.b, r.unit), summary_cell(&r.a, r.unit));
+    if let Some(what) = remedy(&r.key, more) {
+        line.push_str(": ");
+        line.push_str(what);
+    }
+    Some(line)
+}
+
+/// The flagged third octaves of two held sounds, as one line a side.
+fn thirds_lines(flagged: &[&Row]) -> Vec<String> {
+    let thirds: Vec<&&Row> = flagged.iter().filter(|r| r.key.starts_with("sus_third_")).collect();
+    let mut out = Vec::new();
+    for more in [false, true] {
+        let side: Vec<&&&Row> = thirds
+            .iter()
+            .filter(|r| {
+                let d = r.difference.or(r.at_least).unwrap_or(0.0);
+                (d > 0.0) == more
+            })
+            .collect();
+        if side.is_empty() {
+            continue;
+        }
+        let by: Vec<f32> = side.iter().filter_map(|r| r.difference.or(r.at_least).map(f32::abs)).collect();
+        let least = by.iter().fold(f32::MAX, |m, v| m.min(*v));
+        let most = by.iter().fold(0.0f32, |m, v| m.max(*v));
+        let bounded = side.iter().any(|r| r.at_least.is_some());
+        let names: Vec<&str> = side.iter().map(|r| r.label.trim_start_matches("held: 1/3 octave ")).collect();
+        out.push(format!(
+            "held spectrum, against its own level: B is {} A's in {} third octave{} ({}), by {}{} dB{}: {}",
+            if more { "over" } else { "under" },
+            side.len(),
+            if side.len() == 1 { "" } else { "s" },
+            names.join(", "),
+            if (most - least).abs() < 0.5 { String::new() } else { format!("{}..", n(least)) },
+            n(most),
+            if bounded { ", at least, where one of them has nothing there" } else { "" },
+            if more {
+                "cut there in B, or less of what puts it there"
+            } else {
+                "lift there in B, or more of what puts it there"
+            }
+        ));
+    }
+    out
+}
+
 /// The flagged rows as sentences, the furthest off first.
 pub fn advice(a: &Report, b: &Report, rows: &[Row], _name_b: &str) -> Vec<String> {
     let mut flagged: Vec<&Row> = rows.iter().filter(|r| r.flagged).collect();
     flagged.sort_by(|x, y| y.weight.total_cmp(&x.weight));
-    let has = |key: &str| flagged.iter().any(|r| r.key == key);
+    let has = |key: &str| flagged.iter().any(|r| r.key == key && r.difference.is_some());
     let mut out = Vec::new();
-    // The width, octave by octave, is one thing to say.
-    let sides: Vec<&&Row> = flagged.iter().filter(|r| r.key.starts_with("side_")).collect();
+    // The width, octave by octave, is one thing to say; so is the spectrum.
+    let sides: Vec<&&Row> = flagged.iter().filter(|r| r.key.starts_with("sus_side_")).collect();
     let mut said_width = false;
+    let mut said_thirds = false;
     for r in &flagged {
+        if r.key.starts_with("sus_third_") {
+            if !said_thirds {
+                said_thirds = true;
+                out.extend(thirds_lines(&flagged));
+            }
+            continue;
+        }
+        if r.at_least.is_some() {
+            if let Some(line) = bound_line(r) {
+                out.push(line);
+            }
+            continue;
+        }
         let (Some(x), Some(y)) = (r.a.median(), r.b.median()) else { continue };
-        if r.key.starts_with("side_") && sides.len() >= 3 {
+        if r.key.starts_with("sus_side_") && sides.len() >= 3 {
             if !said_width {
                 said_width = true;
                 let mid =
@@ -897,7 +1210,7 @@ pub fn advice(a: &Report, b: &Report, rows: &[Row], _name_b: &str) -> Vec<String
                 format!("the first repeat is {} dB down against {} dB: the delay's send", n(-y), n(-x))
             }
             "repeat_loss_db" => format!("each repeat loses {} dB against {} dB: the delay's feedback", n(-y), n(-x)),
-            "hnr_db" => format!(
+            "sus_hnr_db" => format!(
                 "partials stand {} dB over what is between them against {} dB: {}",
                 n(y),
                 n(x),
@@ -907,7 +1220,7 @@ pub fn advice(a: &Report, b: &Report, rows: &[Row], _name_b: &str) -> Vec<String
                     "B is noisier between its partials"
                 }
             ),
-            "am_db" => format!(
+            "sus_am_db" => format!(
                 "the partials' level swings {} dB against {} dB: {}",
                 n(y),
                 n(x),
@@ -917,27 +1230,39 @@ pub fn advice(a: &Report, b: &Report, rows: &[Row], _name_b: &str) -> Vec<String
                     "A's partials move more: detune for beats, or an LFO on level or cutoff"
                 }
             ),
-            "fm_cents" => format!(
+            "sus_fm_cents" => format!(
                 "the partials' pitch swings {:.0} cents against {:.0}: {}",
                 y,
                 x,
                 if more { "less vibrato or detune" } else { "more vibrato or detune" }
             ),
-            "flux" => format!(
+            "sus_flux" => format!(
                 "the spectrum changes {} a frame against {}: {}",
                 n(y),
                 n(x),
                 if more { "B moves more than A" } else { "B is more static than A" }
             ),
-            k if k.starts_with("third_") => format!(
-                "{}: {} dB of the whole against {} dB: {} it about {:.0} dB",
-                r.label,
+            "sus_centroid_hz" => format!(
+                "the held sound's centroid is {:.0} Hz against {:.0} Hz: {}",
+                y,
+                x,
+                if more {
+                    "B is brighter: a lower cutoff, or fewer harmonics in the source"
+                } else {
+                    "B is darker: open the cutoff, or a brighter source"
+                }
+            ),
+            "sus_centroid_wander_st" => format!(
+                "the held sound's centroid wanders {} st against {} st (its standard deviation over time): {}",
                 n(y),
                 n(x),
-                if more { "cut" } else { "lift" },
-                (y - x).abs()
+                if more {
+                    "B's spectrum moves more: less filter motion (a slower or shallower LFO or `auto` on the cutoff)"
+                } else {
+                    "B's spectrum holds still: some filter motion (an LFO or `auto` on the cutoff)"
+                }
             ),
-            k if k.starts_with("side_") => format!(
+            k if k.starts_with("sus_side_") => format!(
                 "{}: {} dB against {} dB: {}",
                 r.label,
                 n(y),
@@ -1108,12 +1433,15 @@ fn json_report(r: &Report, name: &str) -> String {
         Some(s) => {
             let _ = write!(
                 o,
-                ",\"sustained\":{{\"from_s\":{},\"to_s\":{},\"hnr_db\":{},\"noise_db\":{},\"f0_hz\":{},\"flux\":{},\"centroid_hz\":{},\"centroid_move_st\":{}",
+                ",\"sustained\":{{\"from_s\":{},\"to_s\":{},\"not_held\":{},\"hnr_db\":{},\"noise_db\":{},\"f0_hz\":{},\"notes_hz\":[{}],\"note\":{},\"flux\":{},\"centroid_hz\":{},\"centroid_move_st\":{}",
                 js(s.from_s),
                 js(s.to_s),
-                js(s.hnr_db),
+                s.not_held.as_deref().map_or("null".into(), jstr),
+                jo(s.hnr_db),
                 js(s.noise_db),
                 jo(s.f0),
+                s.notes.iter().map(|f| js(*f)).collect::<Vec<_>>().join(","),
+                jstr(&notes_words(s)),
                 js(s.flux),
                 js(s.centroid_hz),
                 js(s.centroid_move_st)
@@ -1122,7 +1450,16 @@ fn json_report(r: &Report, name: &str) -> String {
             let _ = write!(
                 o,
                 ",\"third_octaves\":{}",
-                list(s.thirds.iter().map(|t| format!("{{\"hz\":{},\"db\":{}}}", js(t.0), js(t.1))).collect())
+                list(
+                    s.thirds
+                        .iter()
+                        .map(|t| if t.1 <= THIRD_FLOOR_DB {
+                            format!("{{\"hz\":{},\"db\":null,\"at_most\":{}}}", js(t.0), js(THIRD_FLOOR_DB))
+                        } else {
+                            format!("{{\"hz\":{},\"db\":{}}}", js(t.0), js(t.1))
+                        })
+                        .collect()
+                )
             );
             let _ = write!(
                 o,
@@ -1235,7 +1572,7 @@ pub fn json_against(a: &Report, b: &Report, name_a: &str, name_b: &str) -> Strin
     for (i, r) in rows.iter().enumerate() {
         let _ = write!(
             o,
-            "{}{{\"key\":{},\"label\":{},\"unit\":{},\"a\":{},\"b\":{},\"a_limit\":{},\"b_limit\":{},\"{}\":{},\"flagged\":{}}}",
+            "{}{{\"key\":{},\"label\":{},\"unit\":{},\"a\":{},\"b\":{},\"a_limit\":{},\"b_limit\":{},\"{}\":{},\"at_least\":{},\"flagged\":{}}}",
             if i == 0 { "" } else { "," },
             jstr(&r.key),
             jstr(&r.label),
@@ -1246,10 +1583,15 @@ pub fn json_against(a: &Report, b: &Report, name_a: &str, name_b: &str) -> Strin
             bound(&r.b),
             if r.ratio { "b_over_a" } else { "b_less_a" },
             jo(r.difference),
+            jo(r.at_least),
             r.flagged
         );
     }
     let lines: Vec<String> = advice(a, b, &rows, name_of(name_b)).iter().map(|l| jstr(l)).collect();
-    let _ = writeln!(o, "],\"advice\":[{}]}}", lines.join(","));
+    let held = match (&a.sustained, &b.sustained) {
+        (Some(x), Some(y)) => comparable(x, y).why.map_or("null".into(), |w| jstr(&w)),
+        _ => "null".into(),
+    };
+    let _ = writeln!(o, "],\"advice\":[{}],\"held_not_compared\":{held}}}", lines.join(","));
     o
 }
