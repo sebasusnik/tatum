@@ -1,27 +1,34 @@
-# The liquid sounds from sounds/liquid/ played together, sparse, at 108 BPM:
-# bubbles off the grid, a pad that is a detuned cluster, a bass that slides
-# into every note, a long falling drop and a soft struck bell, through a
-# clean delay a hair longer than a dotted eighth and a long reverb. The bell
-# strikes the root of the first chord (G#4 over G#m) and the sixth of the
-# second (D#5 over F#), where every partial it holds is a tone of the chord.
-# The mix sits each part as the record's do, measured on this render (the
-# record's figures in brackets, from its mix, so bounds): the bubbles' pings
-# stand 14 dB over the bed in 350-1600 Hz with the pad and the bell and 16 dB
-# with the bass [10], and 6.3 and 3.2 a second of them are found there [3.4];
-# the drop's line 18-22 dB under the whole band, 14-19 at its loudest [16-22,
-# 10-14]; the bell's strongest partial 21-29 dB under the mix's power [25].
-# Above 400 Hz the bass is taken out on its track (two lowpasses), or its
-# saw buries the bubbles once it comes in. Width: the pad's chorus and reverb
-# put its side 2 dB under its mid [0 to -3]; the bubbles' chorus, autopan and
-# sends give an L/R correlation of 0.75 in their band [0.71]. In the reverb:
-# the bell 2.5 dB over dry, the pad -4, the drop -5, the bubbles -7; the bass
-# dry. The whole scene's master: crest 12 dB, power under 250 Hz / to 2.5 kHz
-# / above -2.0 / -4.5 / -19.4 dB, correlation 0.81. With no bass and no drop,
-# the first scene has almost nothing over 2.5 kHz (-43 dB).
+# The liquid sounds from sounds/liquid/ played together, sparse, at 108
+# BPM: bubbles off the grid, a pad that is a detuned cluster, a bass that
+# slides into every note, a long falling drop and a soft struck bell,
+# through a clean delay a hair longer than a dotted eighth and a reverb.
+# The bell strikes the root of the first chord (G#4 over G#m) and the
+# sixth of the second (D#5 over F#), where every partial it holds is a
+# tone of the chord.
+# The mix is dry and clear: the wetter one before it had too much delay
+# and reverb, and its parts did not stand apart. The delay repeats fewer
+# times and darker (feedback 0.42, filtered), the reverb is smaller,
+# darker and starts 45 ms late so the dry strike is heard first, both
+# returns are highpassed so neither muddies the bass, and every send is
+# lower. The bubbles are dry of chorus and pan slowly, so each ping stays
+# one point. The bass is taken out above 400 Hz on its track (two
+# lowpasses), or its saw buries the bubbles, and sits 3.7 dB lower than it
+# did, playing the same line. The sheen is the pad's chords two octaves up
+# with only what is over 3 kHz left, panned slowly: air in the first and
+# last scenes. The pad, the bubbles and the sheen ride `auto` level curves
+# so each scene breathes. Measured on this render, scene by scene
+# (shallows / deep / whole), against the record's passages in brackets:
+# crest (peak over the mono sum's RMS) 19.4 / 15.1 / 15.2 dB [17-19]; side
+# under mid -3.8 / -9.1 / -9.6 dB [-1 to -8]; power in 2.5-16 kHz against
+# the whole -24.8 / -14.8 / -16.4 dB [-15 to -18]; and the level moving
+# between the 10th and 95th percentile of 400 ms frames by 3.7 / 3.8 / 3.0
+# dB [3.4-5.2].
 tempo 108
 scale G# minor
-delay sync=free time=0.4213 feedback=0.65 filter=0
-reverb size=0.85 damp=0.3 predelay=20
+delay sync=free time=0.4213 feedback=0.42 filter=0.35
+reverb size=0.65 damp=0.55 predelay=45
+reverb_return { in > highpass(350, 0.05) > out }
+delay_return  { in > highpass(400, 0.05) > lowpass(5000, 0.05) > out }
 use "liquid/bubbles.synth"
 use "liquid/shoal.synth"
 use "liquid/tide.synth"
@@ -29,15 +36,17 @@ use "liquid/drop.synth"
 use "liquid/glass.synth"
 pattern stream { D#3 ..*127 }
 pattern chords { [G#2 D#3 B3] ..*63 [F#2 C#3 A#3] ..*63 }
+pattern chords_hi { [G#4 D#5 B5] ..*63 [F#4 C#5 A#5] ..*63 }
 pattern slides { G#1 ..*7 ~D#2 ..*7 ~F#2 ..*8 ~C#2 ..*6 ~G#1 ..*7 ~D#2 ..*8 ~A#1 ..*6 ~D#2 ..*7 }
 pattern falls  { -*24 G#4 ..*39 -*34 D#4 ..*29 }
 pattern bells  { -*8 G#4 ..*15 -*40 D#5 ..*15 -*48 }
-track bubbles { play stream using bubbles level 0.5 delay_send 0.12 reverb_send 0.2 out > chorus(0.2) > autopan(0.3, hz=1.2) > master }
-track pad     { play chords using shoal level 0.35 reverb_send 0.35 out > bell(900hz, -4db, 0.8) > chorus(0.6) > master }
-track bass    { play slides using tide level 0.32 out > lowpass(400hz, 0.01) > lowpass(400hz, 0.01) > master }
-track drop    { play falls using drop level 0.25 delay_send 0.11 reverb_send 0.3 out > autopan(0.5, bars=1) > master }
-track bell    { play bells using glass level 0.028 delay_send 0.1 reverb_send 0.4 }
-scene shallows { track bubbles { play stream using bubbles } track pad { play chords using shoal } track bell { play bells using glass } }
-scene deep     { track bubbles { play stream using bubbles } track pad { play chords using shoal } track bass { play slides using tide } track drop { play falls using drop } }
-scene whole    { track bubbles { play stream using bubbles } track pad { play chords using shoal } track bass { play slides using tide } track drop { play falls using drop } track bell { play bells using glass } }
+track bubbles { play stream using bubbles level 0.13 delay_send 0.06 reverb_send 0.1 out > autopan(0.25, hz=0.7) > master }
+track pad     { play chords using shoal level 0.35 reverb_send 0.25 out > bell(900hz, -4db, 0.8) > chorus(0.6) > master }
+track sheen   { play chords_hi using shoal level 0.8 reverb_send 0.3 out > highpass(3000hz, 0.05) > highshelf(6000hz, 9db) > autopan(0.4, bars=4) > master }
+track bass    { play slides using tide level 0.21 out > lowpass(400hz, 0.01) > lowpass(400hz, 0.01) > master }
+track drop    { play falls using drop level 0.25 delay_send 0.07 reverb_send 0.2 out > autopan(0.5, bars=1) > master }
+track bell    { play bells using glass level 0.028 delay_send 0.06 reverb_send 0.28 }
+scene shallows { auto pad level 0.35 > 0.22 > 0.4 > 0.26 > 0.33 auto bubbles level 0.13 > 0.09 > 0.15 > 0.11 auto sheen level 0.8 > 0.4 > 0.9 > 0.5 track bubbles { play stream using bubbles } track pad { play chords using shoal } track bell { play bells using glass } track sheen { play chords_hi using shoal } }
+scene deep     { auto pad level 0.3 > 0.4 > 0.2 > 0.36 auto bubbles level 0.11 > 0.15 > 0.08 > 0.13 track bubbles { play stream using bubbles } track pad { play chords using shoal } track bass { play slides using tide } track drop { play falls using drop } }
+scene whole    { auto pad level 0.38 > 0.25 > 0.4 > 0.2 > 0.3 auto bubbles level 0.14 > 0.1 > 0.13 > 0.08 auto sheen level 0.5 > 0.9 > 0.4 > 0.7 track bubbles { play stream using bubbles } track pad { play chords using shoal } track bass { play slides using tide } track drop { play falls using drop } track bell { play bells using glass } track sheen { play chords_hi using shoal } }
 arrange { shallows x8 deep x8 whole x8 }

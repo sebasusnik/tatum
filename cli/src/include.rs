@@ -239,7 +239,8 @@ mod sounds_tests {
 
     /// `sounds/liquid_kit.synth` plays the liquid sounds together: each is
     /// read from its own file and sounds on its own track somewhere in the
-    /// 24 bars, nothing leaves full scale, and the piece is the same samples
+    /// 24 bars (the pad's on a second one too, two octaves up: the sheen),
+    /// nothing leaves full scale, and the piece is the same samples
     /// on every render, random sources and all.
     #[test]
     fn the_liquid_kit_plays_its_sounds_together() {
@@ -247,6 +248,7 @@ mod sounds_tests {
         let sounds = [
             ("bubbles", "bubbles", "liquid/bubbles.synth"),
             ("pad", "shoal", "liquid/shoal.synth"),
+            ("sheen", "shoal", "liquid/shoal.synth"),
             ("bass", "tide", "liquid/tide.synth"),
             ("drop", "drop", "liquid/drop.synth"),
             ("bell", "glass", "liquid/glass.synth"),
@@ -256,7 +258,7 @@ mod sounds_tests {
             let out = e.render(bars);
             (e, out)
         };
-        // The last scene has all five; the meters read the end of it.
+        // The last scene has all six tracks; the meters read the end of it.
         let (e, (l, r)) = play(24);
         assert!(l.iter().chain(&r).all(|v| v.is_finite() && v.abs() <= 1.0));
         assert_eq!(e.track_count(), sounds.len());
