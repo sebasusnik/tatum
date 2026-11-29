@@ -365,14 +365,17 @@ impl Instrument {
         // the note itself, the same curve every time. The place goes by the
         // moment of the song and the note, not by how many notes came
         // before: a track that sat out a scene comes back to the drift a
-        // track that never left has.
+        // track that never left has. Oscillators in step with each other
+        // (one modulating or syncing another) share one walk: a ratio a few
+        // cents off is another timbre, not a detune.
         let moment = crate::rng::stir(self.clock, note as u32);
         for i in 0..self.template.osc_count as usize {
             let n = self.template.osc_nodes[i] as usize;
             if let (Some(NodeKind::Osc(osc)), NodeSpec::Osc { drift_seed, .. }) =
                 (self.voices[idx].nodes[n].as_deref_mut(), &self.template.specs[n])
             {
-                osc.osc.start_drift(crate::rng::stir(*drift_seed, moment), 1.0);
+                let walk = if self.template.locked_mask & (1 << n) != 0 { 0x2ff } else { *drift_seed };
+                osc.osc.start_drift(crate::rng::stir(walk, moment), 1.0);
             }
         }
 

@@ -99,3 +99,48 @@ fn a_short_note_has_its_drift_and_no_two_notes_the_same() {
 fn the_notes_are_the_same_every_time_the_song_is_played() {
     assert_eq!(short_notes(8), short_notes(8));
 }
+
+/// How strong the line at `hz` is in `x`.
+fn line(x: &[f32], hz: f64) -> f64 {
+    let w = std::f64::consts::TAU * hz / SAMPLE_RATE as f64;
+    let (mut re, mut im) = (0.0f64, 0.0f64);
+    for (i, v) in x.iter().enumerate() {
+        let h = 1.0 - (std::f64::consts::TAU * i as f64 / x.len() as f64).cos();
+        re += *v as f64 * h * (w * i as f64).cos();
+        im += *v as f64 * h * (w * i as f64).sin();
+    }
+    (re * re + im * im).sqrt() / x.len() as f64
+}
+
+const FM: &str = "  osc sine as m\n  osc sine as c\n  m > c.fm\n  c > adsr(0.001, 0.1, 1.0, 0.01) as amp\n  amp > out";
+
+/// The second harmonic against the first, in dB, in each half second of a
+/// four-second note on A3.
+fn timbre_over_a_note(template: GraphTemplate) -> Vec<f64> {
+    let mut inst = Instrument::new(template);
+    inst.note_on(57, 1.0);
+    let x = run(&mut inst, secs(4.0));
+    x.chunks(secs(0.5)).take(8).map(|c| 20.0 * (line(c, 440.0) / line(c, 220.0)).log10()).collect()
+}
+
+/// An oscillator that modulates another's frequency drifts with it: they
+/// share one walk. Each on its own walk, a cent or two apart, the ratio
+/// between them is no longer whole and the timbre turns slowly through the
+/// note, a different way for each note.
+#[test]
+fn oscillators_in_step_drift_together() {
+    let template = graph(FM);
+    assert_ne!(template.locked_mask, 0, "the pair is not seen as in step");
+    let together = timbre_over_a_note(template.clone());
+    let swing = |t: &[f64]| t.iter().cloned().fold(f64::MIN, f64::max) - t.iter().cloned().fold(f64::MAX, f64::min);
+    let mut apart = template.clone();
+    apart.locked_mask = 0;
+    let apart = timbre_over_a_note(apart);
+    println!("together {together:.2?}\napart {apart:.2?}");
+    assert!(swing(&together) < 0.1, "in step, the second harmonic moves {:.2} dB through the note", swing(&together));
+    assert!(swing(&apart) > 4.0 * swing(&together), "the test hears no difference: {:.2} dB apart", swing(&apart));
+
+    // Two oscillators that are only mixed are not in step: each its own walk.
+    let free = graph("  osc sine as a\n  osc sine as b\n  a > mix\n  b > mix\n  mix > adsr(0.001, 0.1, 1.0, 0.01) as amp\n  amp > out");
+    assert_eq!(free.locked_mask, 0);
+}
