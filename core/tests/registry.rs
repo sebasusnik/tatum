@@ -181,3 +181,46 @@ fn every_curve_round_trips_through_its_unit() {
     }
     assert!(worst > 0.0 || true, "worst round-trip error {}", worst);
 }
+
+/// Every node of the table is a word the parser knows inside an
+/// `instrument { }`, by its name and by each alias. The parser kept its own
+/// list of those words, and `phaser`, `vowel`, `autopan`, `autowah`
+/// (`envfilter`), `panenv` and `capture` were not on it: the graph compiler
+/// built them, the reference said "chain, graph", and writing one in an
+/// instrument was "expected node or identifier in chain, got LParen".
+#[test]
+fn every_node_of_the_table_can_be_written_inside_an_instrument() {
+    use tatum_core::nodes::{self, Category};
+    let mut failed = Vec::new();
+    for n in nodes::NODES {
+        for word in core::iter::once(&n.name).chain(n.aliases) {
+            // `mix` adds its inputs up and is written without parentheses;
+            // a `vowel` has no vowel of its own.
+            let node = if *word == "vowel" { String::from("vowel(a, o)") } else { format!("{word}()") };
+            let body = match n.category {
+                _ if *word == "mix" => {
+                    String::from("osc saw as src\n  src > mix\n  mix > adsr(0.01, 0.1, 0.8, 0.1) as amp\n  amp > out")
+                }
+                Category::Source => format!("{node} as src\n  src > adsr(0.01, 0.1, 0.8, 0.1) as amp\n  amp > out"),
+                Category::Envelope => format!("osc saw as src\n  src > {node} as amp\n  amp > out"),
+                _ => format!(
+                    "osc saw as src\n  src > {node} as fx\n  fx > adsr(0.01, 0.1, 0.8, 0.1) as amp\n  amp > out"
+                ),
+            };
+            let src = format!(
+                "tempo 120\ninstrument v {{\n  {body}\n}}\npattern p {{ C3 ..*3 }}\ntrack t {{ play p using v out > master }}\n"
+            );
+            match SongEngine::from_source(&src) {
+                Ok(mut engine) => {
+                    engine.start();
+                    let x = engine.render_steps(4).0;
+                    if !x.iter().all(|v| v.is_finite()) {
+                        failed.push(format!("{word}: not a number came out"));
+                    }
+                }
+                Err(e) => failed.push(format!("{word}: {e}")),
+            }
+        }
+    }
+    assert!(failed.is_empty(), "nodes of the table that an instrument cannot hold:\n{}", failed.join("\n"));
+}

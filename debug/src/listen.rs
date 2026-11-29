@@ -13,12 +13,16 @@ pub const FRAME: usize = tatum_core::at_rate(44);
 /// range where nothing an instrument means to play lives.
 pub struct Frames {
     pub jump: Vec<f32>,
+    /// The biggest step in it: a jump in the value itself, see `push`.
+    pub step: Vec<f32>,
     pub power: Vec<f32>,
     pub low: Vec<f32>,
     pub high: Vec<f32>,
     low_pass: [Biquad; 2],
     high_pass: [Biquad; 2],
     cur_jump: f32,
+    cur_step: f32,
+    last_bend: f32,
     cur_sq: f64,
     cur_low: f64,
     cur_high: f64,
@@ -33,12 +37,15 @@ impl Default for Frames {
         let hp = Biquad::highpass(FIZZ_HZ);
         Frames {
             jump: Vec::new(),
+            step: Vec::new(),
             power: Vec::new(),
             low: Vec::new(),
             high: Vec::new(),
             low_pass: [lp.clone(), lp],
             high_pass: [hp.clone(), hp],
             cur_jump: 0.0,
+            cur_step: 0.0,
+            last_bend: 0.0,
             cur_sq: 0.0,
             cur_low: 0.0,
             cur_high: 0.0,
@@ -61,14 +68,28 @@ impl Frames {
         // smooth wave, however loud, barely moves this; a click is a corner,
         // and a corner is what it measures. High notes and noise are corners
         // everywhere, which is why a jump only counts against its neighbours.
-        let bend = (x - 2.0 * self.p1 + self.p2).abs();
+        let bend = x - 2.0 * self.p1 + self.p2;
         self.p2 = self.p1;
         self.p1 = x;
+        // A step is the value itself jumping: the wave bends one way to make
+        // the jump and straight back the other to carry on as it was, two
+        // opposite bends of the same size on two samples running. A corner
+        // (a slope changing: an envelope turning) bends once. So the smaller
+        // of two opposite bends is the height of a step and nearly nothing
+        // for a corner, and a voice cut off under seven others shows as a
+        // step though the corner it makes is small beside the sound.
+        if bend * self.last_bend < 0.0 {
+            self.cur_step = self.cur_step.max(bend.abs().min(self.last_bend.abs()));
+        }
+        self.last_bend = bend;
+        let bend = bend.abs();
         self.cur_jump = self.cur_jump.max(bend);
         self.cur_sq += (x * x) as f64;
         self.cur_n += 1;
         if self.cur_n == FRAME {
             self.jump.push(self.cur_jump);
+            self.step.push(self.cur_step);
+            self.cur_step = 0.0;
             self.power.push((self.cur_sq / FRAME as f64) as f32);
             self.low.push((self.cur_low / FRAME as f64) as f32);
             self.high.push((self.cur_high / FRAME as f64) as f32);
@@ -184,6 +205,16 @@ const ONSET_RISE: f32 = 2.0; // 3 dB in power
 const UNDER_SOUND: f32 = 0.25; // -12 dB
 /// Clicks closer than this are one click.
 const MERGE: usize = 30;
+/// A step is judged apart from a corner, since it is a click however much
+/// sound it sits in: one voice of eight cut dead is a step 30 dB under the
+/// other seven, and every `UNDER_SOUND` corner test let it through (a run of
+/// notes with long releases ticked 34 times in 8 s and none was reported).
+/// It has to be this tall on its own, stand this far above every step near
+/// it (a saw, a square or noise are steps all the time), and be this much of
+/// the level around it.
+const MIN_STEP_DB: f32 = -66.0;
+const STEP_STANDS_OUT: f32 = 8.0; // 18 dB
+const STEP_UNDER_SOUND: f32 = 0.0125; // -38 dB
 
 pub struct Click {
     pub frame: usize,
@@ -195,17 +226,19 @@ pub struct Click {
 pub fn clicks(f: &Frames) -> Vec<Click> {
     let n = f.len();
     let floor = 10f32.powf(MIN_JUMP_DB / 20.0);
+    let step_floor = 10f32.powf(MIN_STEP_DB / 20.0);
     let mut out: Vec<Click> = Vec::new();
     for i in 0..n {
-        let j = f.jump[i];
-        if j < floor {
-            continue;
-        }
-        let near = (i.saturating_sub(NEIGHBOURHOOD)..i.saturating_sub(GUARD))
-            .chain((i + GUARD + 1).min(n)..(i + NEIGHBOURHOOD + 1).min(n))
-            .map(|k| f.jump[k])
-            .fold(0.0f32, f32::max);
-        if j < near * STANDS_OUT {
+        let near = |v: &[f32]| {
+            (i.saturating_sub(NEIGHBOURHOOD)..i.saturating_sub(GUARD))
+                .chain((i + GUARD + 1).min(n)..(i + NEIGHBOURHOOD + 1).min(n))
+                .map(|k| v[k])
+                .fold(0.0f32, f32::max)
+        };
+        let (j, s) = (f.jump[i], f.step[i]);
+        let corner = j >= floor && j >= near(&f.jump) * STANDS_OUT;
+        let step = s >= step_floor && s >= near(&f.step) * STEP_STANDS_OUT;
+        if !corner && !step {
             continue;
         }
         let before = f.power[i.saturating_sub(12)..i.saturating_sub(1)].iter().sum::<f32>();
@@ -215,9 +248,10 @@ pub fn clicks(f: &Frames) -> Vec<Click> {
         }
         // Against the sound it sits in. A corner well under the level of the
         // note around it is part of that note's shape -- an envelope turning,
-        // a compressor grabbing -- and is not heard as anything separate.
+        // a compressor grabbing -- and is not heard as anything separate. A
+        // step is heard much further down.
         let around = (before.max(after) / 11.0).sqrt();
-        if j < around * UNDER_SOUND {
+        if !(corner && j >= around * UNDER_SOUND || step && s >= around * STEP_UNDER_SOUND) {
             continue;
         }
         match out.last_mut() {
@@ -318,6 +352,32 @@ mod tests {
         let found = clicks(&cut);
         assert_eq!(found.len(), 1, "{:?}", found.iter().map(|c| c.frame).collect::<Vec<_>>());
         assert!((found[0].frame as i64 - (22150 / FRAME) as i64).abs() <= 1);
+    }
+
+    /// Eight low notes ringing out, as a pad with a long release under a run
+    /// of notes; at half a second the quietest but one stops: cut dead, or
+    /// faded over 4 ms.
+    fn pad(i: usize, cut: bool) -> f32 {
+        let t = i as f32 / 44100.0;
+        (0..8)
+            .map(|v| {
+                let level = 0.5 * 10f32.powf(-(0.25 + v as f32 * 0.125 + t) * 30.0 / 20.0);
+                let gone = match (v == 6, cut) {
+                    (true, true) if i >= 22050 => 0.0,
+                    (true, false) => 1.0 - ((i as f32 - 22050.0) / 176.0).clamp(0.0, 1.0),
+                    _ => 1.0,
+                };
+                level * gone * (2.0 * std::f32::consts::PI * (110.0 + 23.0 * v as f32) * t + 1.0).sin()
+            })
+            .sum()
+    }
+
+    #[test]
+    fn a_voice_cut_dead_under_seven_others_clicks_and_a_faded_one_does_not() {
+        let found = clicks(&frames((0..44100).map(|i| pad(i, true))));
+        assert_eq!(found.len(), 1, "{:?}", found.iter().map(|c| c.frame).collect::<Vec<_>>());
+        assert!((found[0].frame as i64 - (22050 / FRAME) as i64).abs() <= 1);
+        assert!(clicks(&frames((0..44100).map(|i| pad(i, false)))).is_empty());
     }
 
     #[test]

@@ -6,6 +6,19 @@ use crate::graph::node::NodeKind;
 use crate::math;
 use crate::{BLOCK_SIZE, MAX_VOICES};
 
+/// Voices kept beyond the ones that play, for a stolen voice to fade out in
+/// while the note that took its place starts in another: the new note is not
+/// late and the old one is not cut. With every spare busy fading, the one
+/// nearest its end is taken as it is.
+pub const SPARE_VOICES: usize = 4;
+const POOL: usize = MAX_VOICES + SPARE_VOICES;
+
+/// How long a stolen voice takes to fade: 4 ms, as samples.
+const STEAL_FADE: u32 = crate::at_rate(176) as u32;
+/// What the measure of a voice's level falls by each sample: 60 dB in 50 ms
+/// (0.99687 at 44.1 kHz), so it follows a release and forgets a transient.
+const LEVEL_FALL: f32 = crate::per_sample(0.996_872);
+
 /// Who struck a note: the track's own pattern, or a key played into the
 /// track live. A note-off ends only a strike of its own source, so a key held
 /// on the note the pattern plays is not ended by the pattern, nor the
@@ -39,6 +52,13 @@ pub struct Voice {
     glide_ratio: f32,
     glide_left: u32,
     glide_to: f32,
+    /// Samples left of the fade a stolen voice goes out by; 0 for a voice
+    /// that was not stolen.
+    fade_left: u32,
+    /// How loud the voice is now: the peak of what it put out, falling by
+    /// `LEVEL_FALL` a sample. Counted per sample, so the voice a steal picks
+    /// does not depend on how the blocks fell.
+    level: f32,
 }
 
 impl Default for Voice {
@@ -62,7 +82,22 @@ impl Voice {
             glide_ratio: 1.0,
             glide_left: 0,
             glide_to: 0.0,
+            fade_left: 0,
+            level: 0.0,
         }
+    }
+
+    /// Stolen: the voice plays on for a few milliseconds, fading, and is no
+    /// longer anybody's note.
+    fn steal(&mut self) {
+        self.held = false;
+        self.fade_left = STEAL_FADE;
+    }
+
+    /// True for a voice that counts against the instrument's polyphony: one
+    /// that sounds and was not stolen.
+    fn sounding(&self) -> bool {
+        self.active && self.fade_left == 0
     }
 
     /// The voice's nodes, allocated once for `template`: a note renews them
@@ -92,6 +127,8 @@ impl Voice {
         self.active = true;
         self.held = true;
         self.age = 0;
+        self.fade_left = 0;
+        self.level = 0.0;
 
         self.glide_left = 0;
         self.tune(template, math::midi_to_freq(note));
@@ -153,6 +190,7 @@ impl Voice {
         }
         self.active = false;
         self.held = false;
+        self.fade_left = 0;
     }
 
     pub fn release(&mut self, template: &GraphTemplate) {
@@ -193,7 +231,7 @@ impl Voice {
 /// Polyphonic instrument: template + voice pool + shared processing buffers.
 pub struct Instrument {
     pub template: GraphTemplate,
-    voices: [Voice; MAX_VOICES],
+    voices: [Voice; POOL],
     /// Per-node sample buffer, heap-allocated to avoid stack overflow.
     node_bufs: Box<[[f32; BLOCK_SIZE]; MAX_GRAPH_NODES]>,
     /// Staged p-lock values, applied on next note_on().
@@ -219,7 +257,7 @@ impl Instrument {
         !self.voices.iter().any(|v| v.active)
     }
     pub fn new(template: GraphTemplate) -> Self {
-        let mut voices: [Voice; MAX_VOICES] = core::array::from_fn(|_| Voice::new());
+        let mut voices: [Voice; POOL] = core::array::from_fn(|_| Voice::new());
         for v in voices.iter_mut() {
             v.allocate(&template);
         }
@@ -249,15 +287,38 @@ impl Instrument {
 
     /// Strike `note` from `source`: its note-off has to come from the same one.
     pub fn note_on_from(&mut self, note: u8, velocity: f32, source: Source) {
-        // A free voice, else the oldest: the first of the oldest, as before.
-        let idx = self.voices.iter().position(|v| !v.active).unwrap_or_else(|| {
-            let mut oldest = (0usize, 0u32);
+        // At the limit, a voice gives way: of those already releasing the
+        // quietest, else the oldest (the first of the oldest). It is not cut:
+        // it fades out where it is while the note starts in another voice.
+        if self.voices.iter().filter(|v| v.sounding()).count() >= MAX_VOICES {
+            let mut quietest: Option<(usize, f32)> = None;
+            // The oldest by the order they were struck in: notes struck on
+            // one sample are as old as each other by `age`.
+            let mut oldest: Option<(usize, u32)> = None;
             for (i, v) in self.voices.iter().enumerate() {
-                if v.age > oldest.1 {
-                    oldest = (i, v.age);
+                if !v.sounding() {
+                    continue;
+                }
+                if !v.held && quietest.is_none_or(|(_, l)| v.level < l) {
+                    quietest = Some((i, v.level));
+                }
+                let back = self.hits.wrapping_sub(v.strike);
+                if oldest.is_none_or(|(_, b)| back > b) {
+                    oldest = Some((i, back));
                 }
             }
-            oldest.0
+            let victim = quietest.map(|(i, _)| i).or(oldest.map(|(i, _)| i)).unwrap_or(0);
+            self.voices[victim].steal();
+        }
+        // A free voice; with none, the fading voice nearest its end.
+        let idx = self.voices.iter().position(|v| !v.active).unwrap_or_else(|| {
+            let mut nearest = (0usize, u32::MAX);
+            for (i, v) in self.voices.iter().enumerate() {
+                if v.fade_left > 0 && v.fade_left < nearest.1 {
+                    nearest = (i, v.fade_left);
+                }
+            }
+            nearest.0
         });
         self.voices[idx].init(&self.template, note, velocity);
         let hit = self.hits;
@@ -459,10 +520,31 @@ impl Instrument {
                 continue;
             }
 
-            // Mix output into buffer
+            // Mix output into buffer, keeping count of how loud the voice is.
             let vel = voice.velocity * template.output_gain;
-            for (o, &b) in output[..len].iter_mut().zip(self.node_bufs[out_idx][..len].iter()) {
-                *o += b * vel;
+            let mut level = voice.level;
+            if voice.fade_left == 0 {
+                for (o, &b) in output[..len].iter_mut().zip(self.node_bufs[out_idx][..len].iter()) {
+                    let x = b * vel;
+                    *o += x;
+                    level = math::abs(x).max(level * LEVEL_FALL);
+                }
+                voice.level = level;
+            } else {
+                // A stolen voice on its way out: a smooth step down to nothing.
+                for (o, &b) in output[..len].iter_mut().zip(self.node_bufs[out_idx][..len].iter()) {
+                    voice.fade_left -= 1;
+                    let t = voice.fade_left as f32 / STEAL_FADE as f32;
+                    *o += b * vel * (t * t * (3.0 - 2.0 * t));
+                    if voice.fade_left == 0 {
+                        break;
+                    }
+                }
+                if voice.fade_left == 0 {
+                    voice.active = false;
+                    voice.held = false;
+                    continue;
+                }
             }
 
             voice.age += 1;
@@ -493,6 +575,7 @@ impl Instrument {
         for voice in self.voices.iter_mut() {
             voice.active = false;
             voice.held = false;
+            voice.fade_left = 0;
         }
         // The next play counts its hits from the top, as a render does.
         self.hits = 0;
