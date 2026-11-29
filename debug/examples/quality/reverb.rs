@@ -1,9 +1,11 @@
-//! The two reverbs, from their impulse responses: the send (`reverb size=`,
-//! eight combs and four allpasses a side) and the `reverb()` node (a plate
-//! after Dattorro).
+//! The reverbs, from their impulse responses: the send (`reverb size=`,
+//! eight combs and four allpasses a side), the hall the send can be instead
+//! (`reverb type=hall`: a diffuser into a feedback delay network) and the
+//! `reverb()` node (a plate after Dattorro).
 
 use crate::dsp::{self, db, FS, NYQ};
 use crate::{secs, Report};
+use tatum_core::effects::hall::Hall;
 use tatum_core::effects::reverb::{DattorroReverb, Reverb};
 use tatum_core::SAMPLE_RATE;
 
@@ -16,6 +18,21 @@ fn send(size: f32, damp: f32, wait: usize, n: usize) -> (Vec<f32>, Vec<f32>) {
         rv.process_stereo_in_wet(0.0, 0.0);
     }
     (0..n).map(|i| rv.process_stereo_in_wet(if i == 0 { 1.0 } else { 0.0 }, if i == 0 { 1.0 } else { 0.0 })).unzip()
+}
+
+fn hall(size: f32, damp: f32, wait: usize, n: usize) -> (Vec<f32>, Vec<f32>) {
+    hall_with(size, damp, tatum_core::effects::hall::DEFAULT_MOD, wait, n)
+}
+
+fn hall_with(size: f32, damp: f32, depth: f32, wait: usize, n: usize) -> (Vec<f32>, Vec<f32>) {
+    let mut rv = Hall::new();
+    rv.set_mod(depth);
+    rv.set_room_size(size);
+    rv.set_damping(damp);
+    for _ in 0..wait {
+        rv.process(0.0, 0.0);
+    }
+    (0..n).map(|i| rv.process(if i == 0 { 1.0 } else { 0.0 }, if i == 0 { 1.0 } else { 0.0 })).unzip()
 }
 
 fn plate(size: f32, wait: usize, n: usize) -> (Vec<f32>, Vec<f32>) {
@@ -55,6 +72,13 @@ fn measure(r: &mut Report, name: &str, l: &[f32], rr: &[f32], again: &[f32]) {
     let top = dsp::peak(l);
     let onset = l.iter().position(|&v| (v as f64).abs() > 1e-3 * top).unwrap_or(0);
     r.under(name, "silence before the first sound", onset as f64 / FS * 1000.0, "ms", 15.0, 40.0);
+    // Where the reverb is loudest (5 ms windows): a tail that begins on the
+    // sound, or a slap after it.
+    let w = secs(0.005);
+    let loudest = (0..secs(0.4) / w)
+        .map(|k| (k, l[k * w..(k + 1) * w].iter().map(|&v| v as f64 * v as f64).sum::<f64>()))
+        .fold((0, 0.0), |best, x| if x.1 > best.1 { x } else { best });
+    r.under(name, "when it is loudest, after the sound", (loudest.0 as f64 + 0.5) * 5.0, "ms", 40.0, 70.0);
 
     // Decay per octave band.
     let band = |hz: f64| dsp::t60(&dsp::octave_band(l, hz)).unwrap_or(f64::NAN);
@@ -108,6 +132,19 @@ fn measure(r: &mut Report, name: &str, l: &[f32], rr: &[f32], again: &[f32]) {
         0.99,
     );
 
+    // The same, of the tail alone: the first reflections of a room do not
+    // move, its tail does.
+    let late = onset + secs(0.3);
+    let n = secs(1.0).min(again.len() - late);
+    r.under(
+        name,
+        "the same hit 1.4 s later: how alike from 0.3 s on",
+        dsp::correlation(&l[late..late + n], &again[late..late + n]),
+        "",
+        0.9,
+        0.99,
+    );
+
     // Level and balance.
     let e = |hz: f64| (dsp::octave_band(l, hz).iter().map(|v| v * v).sum::<f64>()).sqrt();
     r.info(
@@ -131,10 +168,127 @@ pub fn run(r: &mut Report) {
         let (again, _) = send(size, damp, secs(1.37), secs(3.0));
         measure(r, name, &l, &rr, &again);
     }
+    for (name, size, damp) in [
+        ("hall, size 0.3 damp 0.6 (default)", 0.3, 0.6),
+        ("hall, size 0.65 damp 0.55 (liquid kit)", 0.65, 0.55),
+        ("hall, size 0.88 damp 0.5 (dub techno)", 0.88, 0.5),
+    ] {
+        let (l, rr) = hall(size, damp, 0, n);
+        let (again, _) = hall(size, damp, secs(1.37), secs(3.0));
+        measure(r, name, &l, &rr, &again);
+    }
+    // What `mod` does to the hall's tail.
+    for depth in [0.0, 0.3, 0.6, 1.0] {
+        let name = "hall, size 0.65 damp 0.55";
+        let (l, _) = hall_with(0.65, 0.55, depth, 0, n);
+        let (again, _) = hall_with(0.65, 0.55, depth, secs(1.37), secs(3.0));
+        let from = secs(0.3);
+        let (over, _) = ringing(&l[from..from + (1 << 15)]);
+        r.info(
+            name,
+            &format!("mod {depth}: late tail, strongest line over those around it"),
+            over,
+            "dB",
+            "noise shows 10",
+        );
+        let m = secs(1.0);
+        r.info(
+            name,
+            &format!("mod {depth}: the same hit 1.4 s later, how alike from 0.3 s on"),
+            dsp::correlation(&l[from..from + m], &again[from..from + m]),
+            "",
+            "1 = it stands still",
+        );
+        r.info(
+            name,
+            &format!("mod {depth}: decay time in the 2000 Hz octave"),
+            dsp::t60(&dsp::octave_band(&l, 2000.0)).unwrap_or(f64::NAN),
+            "s",
+            "",
+        );
+    }
+    // Decay against `size`, the classic send and the hall side by side: the
+    // hall follows the classic reverb's law, so a song keeps its length.
+    for size in [0.1f32, 0.3, 0.5, 0.7, 0.9] {
+        let band = |x: &[f32], hz: f64| dsp::t60(&dsp::octave_band(x, hz)).unwrap_or(f64::NAN);
+        let (classic, _) = send(size, 0.6, 0, secs(12.0));
+        let (new, _) = hall(size, 0.6, 0, secs(12.0));
+        let promised = tatum_core::effects::hall::decay_seconds(size) as f64;
+        r.info(
+            "decay against size (damp 0.6)",
+            &format!("size {size}: classic, 500 Hz octave"),
+            band(&classic, 500.0),
+            "s",
+            "",
+        );
+        r.between(
+            "decay against size (damp 0.6)",
+            &format!("size {size}: hall, 500 Hz octave, against the {promised:.2} s promised"),
+            band(&new, 500.0) / promised,
+            "x",
+            (0.9, 1.1),
+            (0.8, 1.25),
+        );
+        r.info(
+            "decay against size (damp 0.6)",
+            &format!("size {size}: hall, 500 Hz octave"),
+            band(&new, 500.0),
+            "s",
+            "",
+        );
+        if 4000.0 < 0.7 * NYQ {
+            r.info(
+                "decay against size (damp 0.6)",
+                &format!("size {size}: classic, 4 kHz octave"),
+                band(&classic, 4000.0),
+                "s",
+                "",
+            );
+            r.info(
+                "decay against size (damp 0.6)",
+                &format!("size {size}: hall, 4 kHz octave"),
+                band(&new, 4000.0),
+                "s",
+                "",
+            );
+        }
+    }
     for (name, size) in [("reverb() node, size 0.5 (default)", 0.5), ("reverb() node, size 0.9", 0.9)] {
         let (l, rr) = plate(size, 0, n);
         let (again, _) = plate(size, secs(1.37), secs(3.0));
         measure(r, name, &l, &rr, &again);
     }
     r.info("reverb() node", "arguments it takes", 1.0, "", "size only: no damp, no predelay");
+}
+
+/// What a sample of each reverb costs: noise through it, the best of five.
+pub fn cpu(r: &mut Report) {
+    let x = dsp::noise(secs(5.0), 21);
+    let mut time = |name: &str, f: &mut dyn FnMut(f32) -> (f32, f32)| {
+        let mut best = f64::MAX;
+        for _ in 0..5 {
+            let t = std::time::Instant::now();
+            let mut sum = 0.0f32;
+            for &v in &x {
+                let (l, rr) = f(v);
+                sum += l + rr;
+            }
+            std::hint::black_box(sum);
+            best = best.min(t.elapsed().as_secs_f64());
+        }
+        r.info("cpu", &format!("{name}: a sample"), best * 1e9 / x.len() as f64, "ns", "this machine");
+    };
+    let mut classic = Reverb::new(SAMPLE_RATE);
+    classic.set_room_size(0.65);
+    time("send reverb, classic", &mut |v| classic.process_stereo_in_wet(v, v));
+    let mut new = Hall::new();
+    new.set_room_size(0.65);
+    time("send reverb, hall", &mut |v| new.process(v, v));
+    let mut plate = DattorroReverb::new(SAMPLE_RATE);
+    plate.set_mix(1.0);
+    time("reverb() node", &mut |v| plate.process_stereo_in(v, v));
+    // The tail in silence: where numbers too small to matter would cost.
+    let mut quiet = Hall::new();
+    quiet.process(1.0, 1.0);
+    time("send reverb, hall, after its tail has ended", &mut |_| quiet.process(0.0, 0.0));
 }

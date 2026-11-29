@@ -307,4 +307,5 @@ pub fn cpu(r: &mut Report) {
     }
     crate::analog::cpu(r);
     crate::stereo::cpu(r);
+    crate::reverb::cpu(r);
 }
