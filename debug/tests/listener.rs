@@ -62,3 +62,26 @@ arrange { a x4 }
     let h = listener.findings();
     assert!(!h.iter().any(|l| l.contains("reverb")), "{h:?}");
 }
+
+/// A plucked bass: a low saw through a filter that closes over each note. The
+/// wave's own falling edge is steepest on the first cycle of a note and
+/// rounder on every one after it, so it "stands out" from its neighbours, and
+/// the listener's step rule took it for a click (`examples/live_set.synth`:
+/// "clicks: bass at bar 1.0"). Nothing there jumps: the edge takes five
+/// samples to fall.
+#[test]
+fn the_first_edge_of_a_plucked_bass_is_not_a_click() {
+    for cutoff in ["39.905hz", "120hz", "400hz"] {
+        let src = format!(
+            r#"
+tempo 120
+scale A minor
+module bass low {{ cutoff {cutoff} }}
+pattern line {{ 1.1 - 1.3 -  1.5 - 1.3 -  1.2 - 1.3 -  1.5 - 1.3 - }}
+track bass {{ play line using low level 0.6 out > master }}
+"#
+        );
+        let h = heard(&src);
+        assert!(!h.iter().any(|l| l.starts_with("clicks")), "cutoff {cutoff}: {h:?}");
+    }
+}
