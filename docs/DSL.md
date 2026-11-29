@@ -353,7 +353,7 @@ master { in > eq(low=1.5, mid=1.0, high=1.2) > compressor(-10, ratio=4, attack=2
 
 | effect | arguments | notes |
 |--------|-----------|-------|
-| `saturate(drive)` / `drive(drive)` | drive gain, 1.0 = mild | tanh soft clip |
+| `saturate(drive)` / `drive(drive)` | drive gain, 1.0 = mild | tanh soft clip. It and `clip` run at four times the sample rate and come out 3.4 samples late: their own `wet=` blends in step (the dry side is made as late), but inside an instrument a wire that goes round one and is mixed back with it combs (9 dB down at 5 kHz at equal levels) |
 | `gain(amount)` | linear multiplier | |
 | `lowpass(cutoff_hz, resonance)` / `highpass` / `bandpass` | Hz, 0..1 (Q 0.5..20: 0.05 is gentle, 0.3 is already a +15 dB peak) | options: envelope `ea= ed= es= er= edepth=` (seconds, level, Hz); LFO `lfo_bars=` or `lfo_hz=` with `lfo_depth=` in Hz, e.g. `lowpass(800, 0.6, lfo_bars=2, lfo_depth=600)` |
 | `ladder(cutoff_hz, resonance)` | Hz, 0..1 | Moog-style 4-pole, same envelope and LFO options. The cutoff is where it resonates (and 12 dB down with no resonance); at resonance 1 it sings there by itself |
