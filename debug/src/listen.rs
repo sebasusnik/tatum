@@ -17,6 +17,12 @@ pub struct Frames {
     pub step: Vec<f32>,
     /// The biggest pair of opposite bends in it, a step or a steep edge.
     pub edge: Vec<f32>,
+    /// The biggest step in it read three samples at a time, which is how a
+    /// step looks once something after it has rounded it: see `Spread`.
+    pub soft: Vec<f32>,
+    /// What the same place reads eight samples at a time: the whole height
+    /// of an edge that takes that long.
+    pub broad: Vec<f32>,
     pub power: Vec<f32>,
     pub low: Vec<f32>,
     pub high: Vec<f32>,
@@ -25,8 +31,16 @@ pub struct Frames {
     cur_jump: f32,
     cur_step: f32,
     cur_edge: f32,
+    cur_soft: f32,
+    cur_broad: f32,
     /// The three bends before this sample's, oldest first.
     bends: [f32; 3],
+    short: Spread,
+    long: Spread,
+    /// The last readings of each, for the two to be read at one place.
+    was_short: [f32; KEPT],
+    was_long: [f32; KEPT],
+    at: usize,
     cur_sq: f64,
     cur_low: f64,
     cur_high: f64,
@@ -43,6 +57,8 @@ impl Default for Frames {
             jump: Vec::new(),
             step: Vec::new(),
             edge: Vec::new(),
+            soft: Vec::new(),
+            broad: Vec::new(),
             power: Vec::new(),
             low: Vec::new(),
             high: Vec::new(),
@@ -51,7 +67,14 @@ impl Default for Frames {
             cur_jump: 0.0,
             cur_step: 0.0,
             cur_edge: 0.0,
+            cur_soft: 0.0,
+            cur_broad: 0.0,
             bends: [0.0; 3],
+            short: Spread::new(SHORT),
+            long: Spread::new(LONG),
+            was_short: [0.0; KEPT],
+            was_long: [0.0; KEPT],
+            at: 0,
             cur_sq: 0.0,
             cur_low: 0.0,
             cur_high: 0.0,
@@ -100,6 +123,24 @@ impl Frames {
             self.cur_step = self.cur_step.max(pair - b0.abs().max(bend.abs()));
         }
         self.bends = [b1, b2, bend];
+        // The same step after a shaper's halfbands, a ladder or a lowpass is
+        // spread over two to four samples, and the pair above no longer
+        // finds it: read three samples at a time it is a pair again. With
+        // it, what the place reads eight samples at a time: an edge of the
+        // wave that takes that long shows its whole height there and only a
+        // part of it at three, and a step shows the same at both.
+        self.at += 1;
+        self.was_short[self.at % KEPT] = self.short.push(x);
+        self.was_long[self.at % KEPT] = self.long.push(x);
+        // The long reading comes later than the short one of the same place,
+        // and not on one sample exactly: the short one is taken from that
+        // far back, the long ones from a few samples either side.
+        let reach = LONG / 2;
+        let soft = self.was_short[(self.at + KEPT - 3 * (LONG - SHORT) - reach) % KEPT];
+        if soft > self.cur_soft {
+            self.cur_soft = soft;
+            self.cur_broad = (0..=2 * reach).map(|k| self.was_long[(self.at + KEPT - k) % KEPT]).fold(0.0, f32::max);
+        }
         let bend = bend.abs();
         self.cur_jump = self.cur_jump.max(bend);
         self.cur_sq += (x * x) as f64;
@@ -110,6 +151,10 @@ impl Frames {
             self.cur_step = 0.0;
             self.edge.push(self.cur_edge);
             self.cur_edge = 0.0;
+            self.soft.push(self.cur_soft);
+            self.broad.push(self.cur_broad);
+            self.cur_soft = 0.0;
+            self.cur_broad = 0.0;
             self.power.push((self.cur_sq / FRAME as f64) as f32);
             self.low.push((self.cur_low / FRAME as f64) as f32);
             self.high.push((self.cur_high / FRAME as f64) as f32);
@@ -137,6 +182,52 @@ impl Frames {
         }
         let p: f64 = self.power[a..b].iter().map(|&v| v as f64).sum::<f64>() / (b - a) as f64;
         10.0 * p.max(1e-20).log10() as f32
+    }
+}
+
+/// How many samples a rounded step is read over: three at 44.1 kHz, where a
+/// step that has been through a shaper's halfbands, a ladder wide open or a
+/// lowpass from 5 kHz up is two to four samples long.
+const SHORT: usize = tatum_core::at_rate(3);
+/// And the span that shows the whole of an edge the short one sees a part of.
+const LONG: usize = tatum_core::at_rate(8);
+const KEPT: usize = 32;
+
+/// The step measure of `Frames::push` at a coarser grain: the wave averaged
+/// over `span` samples, its bends taken `span` samples apart, and a step the
+/// smaller of two opposite bends that far apart. A jump of the value reads
+/// its own height at any span it fits in, bare or rounded; a smooth wave
+/// reads nothing until its period is a few spans long; an edge that takes
+/// longer than the span reads a small part of its height.
+struct Spread {
+    span: usize,
+    i: usize,
+    xs: [f32; KEPT],
+    means: [f32; KEPT],
+    bends: [f32; KEPT],
+}
+
+impl Spread {
+    fn new(span: usize) -> Spread {
+        assert!(2 * span < KEPT);
+        Spread { span, i: 0, xs: [0.0; KEPT], means: [0.0; KEPT], bends: [0.0; KEPT] }
+    }
+
+    fn push(&mut self, x: f32) -> f32 {
+        let (m, i) = (self.span, self.i + 1);
+        self.i = i;
+        let back = |k: usize| (i + KEPT - k) % KEPT;
+        self.xs[i % KEPT] = x;
+        let mean = (0..m).map(|k| self.xs[back(k)]).sum::<f32>() / m as f32;
+        let bend = mean - 2.0 * self.means[back(m)] + self.means[back(2 * m)];
+        self.means[i % KEPT] = mean;
+        let was = self.bends[back(m)];
+        self.bends[i % KEPT] = bend;
+        if bend * was < 0.0 {
+            bend.abs().min(was.abs())
+        } else {
+            0.0
+        }
     }
 }
 
@@ -238,6 +329,19 @@ const STEP_UNDER_SOUND: f32 = 0.0125; // -38 dB
 /// The power just after a step against just before it, for the sound to
 /// have carried on.
 const STEP_CARRIES_ON: f32 = 0.25; // -6 dB
+/// A rounded step (`Frames::soft`) is held to the same, against the rounded
+/// steps near it, and to two things more, because read that coarsely the
+/// edge of a wave is a step too. The first edge of a plucked note is the
+/// steepest for a long way round, so its neighbours do not excuse it. What
+/// tells it from a click: it is an edge of the sound itself, as tall as the
+/// sound, where a cut voice is a step under the sound that carries on; and
+/// where a filter has made it longer than a rounded step is, it reads taller
+/// eight samples at a time than three. So over eight samples the place may
+/// read at most this many times what it does over three,
+const SOFT_NARROW: f32 = 2.0;
+/// and at most this much of the level around it. (A step taller than that,
+/// rounded or not, is a corner the first rule judges.)
+const SOFT_UNDER_SOUND: f32 = 1.0;
 
 pub struct Click {
     pub frame: usize,
@@ -261,7 +365,9 @@ pub fn clicks(f: &Frames) -> Vec<Click> {
         let (j, s) = (f.jump[i], f.step[i]);
         let corner = j >= floor && j >= near(&f.jump) * STANDS_OUT;
         let step = s >= step_floor && s >= near(&f.edge) * STEP_STANDS_OUT;
-        if !corner && !step {
+        let r = f.soft[i];
+        let soft = r >= step_floor && r >= near(&f.soft) * STEP_STANDS_OUT;
+        if !corner && !step && !soft {
             continue;
         }
         let before = f.power[i.saturating_sub(12)..i.saturating_sub(1)].iter().sum::<f32>();
@@ -278,7 +384,12 @@ pub fn clicks(f: &Frames) -> Vec<Click> {
         // its envelope's last hundredth of a decibel is a step too, into
         // silence, 60 dB down, and nobody hears that one.
         let step = step && s >= around * STEP_UNDER_SOUND && after >= before * STEP_CARRIES_ON;
-        if !(corner && j >= around * UNDER_SOUND || step) {
+        let soft = soft
+            && r >= around * STEP_UNDER_SOUND
+            && after >= before * STEP_CARRIES_ON
+            && f.broad[i] <= r * SOFT_NARROW
+            && f.broad[i] <= around * SOFT_UNDER_SOUND;
+        if !(corner && j >= around * UNDER_SOUND || step || soft) {
             continue;
         }
         match out.last_mut() {
@@ -405,6 +516,60 @@ mod tests {
         assert_eq!(found.len(), 1, "{:?}", found.iter().map(|c| c.frame).collect::<Vec<_>>());
         assert!((found[0].frame as i64 - (22050 / FRAME) as i64).abs() <= 1);
         assert!(clicks(&frames((0..44100).map(|i| pad(i, false)))).is_empty());
+    }
+
+    /// The same pad after something that rounds the step: a cut voice is
+    /// seldom heard bare, most tracks end in a shaper or a filter. Each of
+    /// these spreads the jump over two to four samples, some with a ripple
+    /// after it, and it is the same click.
+    fn rounded() -> Vec<(&'static str, Box<dyn FnMut(f32) -> f32>)> {
+        use tatum_core::effects::saturator::Saturator;
+        use tatum_core::primitives::filter::LadderFilter;
+        // (With the shapers at four times the rate these need `mut`.)
+        #[allow(unused_mut)]
+        let (mut soft, mut hard) = (Saturator::new(0.1), Saturator::new(2.0));
+        let mut ladder = LadderFilter::new(tatum_core::SAMPLE_RATE);
+        ladder.set_params(20000.0, 0.0);
+        let pole = |hz: f32| {
+            let a = 1.0 - (-std::f32::consts::TAU * hz / 44100.0).exp();
+            let mut y = 0.0;
+            move |x: f32| {
+                y += a * (x - y);
+                y
+            }
+        };
+        let (mut p1, mut p2) = (0.0, 0.0);
+        vec![
+            ("saturate(0.1)", Box::new(move |x| soft.process(x))),
+            ("saturate(2)", Box::new(move |x| hard.process(x))),
+            ("a ladder wide open", Box::new(move |x| ladder.process(x))),
+            ("a lowpass at 5 kHz", Box::new(pole(5000.0))),
+            ("a lowpass at 12 kHz", Box::new(pole(12000.0))),
+            (
+                "a mean of three samples",
+                Box::new(move |x| {
+                    let y = 0.25 * (x + 2.0 * p1 + p2);
+                    (p1, p2) = (x, p1);
+                    y
+                }),
+            ),
+        ]
+    }
+
+    #[test]
+    fn a_voice_cut_dead_still_clicks_after_what_rounds_the_step() {
+        for cut in [true, false] {
+            for (name, mut through) in rounded() {
+                let found = clicks(&frames((0..44100).map(|i| through(pad(i, cut)))));
+                let at: Vec<usize> = found.iter().map(|c| c.frame).collect();
+                if cut {
+                    assert_eq!(found.len(), 1, "cut, through {name}: {at:?}");
+                    assert!((at[0] as i64 - (22050 / FRAME) as i64).abs() <= 1, "through {name}: {at:?}");
+                } else {
+                    assert!(found.is_empty(), "faded, through {name}: {at:?}");
+                }
+            }
+        }
     }
 
     #[test]
