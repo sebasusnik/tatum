@@ -1505,6 +1505,13 @@ chain it captures that track alone, which is the freeze gesture rather than the
 resample one. The buffer is sized at compile time from the song's slowest tempo
 and allocated when the chain is built, so nothing is allocated while audio runs.
 
+Inside an `instrument { }` it is one window per voice, and an instrument holds
+sixteen voices (eight that play and eight for a stolen voice to fade out in), each
+with its window from the start: `capture(2)` at 120 BPM is 22.6 MB for that one
+instrument (1.4 MB a voice: four seconds, two channels), and each note starts by
+clearing its own. In a chain or on a bus it is one window, 1.4 MB. Unless each note
+has to hold its own loop, put it after the instrument, on the track.
+
 ## Sidechain
 
 `sidechain <amount>` ducks a track against the kick. `from=` picks a different
