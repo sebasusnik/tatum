@@ -1026,7 +1026,6 @@ mod tests {
         assert!(s.text().contains("osc saw() as osc1"), "{}", s.text());
         for bad in [
             "+node nope x",
-            "+node phaser p",
             "+node mix m",
             "+node lowpass f",
             "+node lowpass out",
@@ -1045,6 +1044,23 @@ mod tests {
             let before = s.clone();
             assert!(apply(&mut s, bad).is_err(), "{bad} was taken");
             s = before;
+        }
+        // The effects of the table that used not to parse inside an
+        // instrument (`phaser`, `vowel`, `autopan`, ...) are nodes like any
+        // other: added, wired, turned, read back and removed.
+        for (kind, written, knob, turned) in [
+            ("phaser", "phaser() as p", "p.mix=0.25", "phaser(0.25"),
+            ("vowel", "vowel(a) as p", "p.mix=0.25", "mix=0.25"),
+            ("autopan", "autopan() as p", "p.depth=0.25", "autopan(0.25"),
+        ] {
+            let before = s.clone();
+            apply(&mut s, &format!("+node {kind} p\n+wire f p")).unwrap_or_else(|e| panic!("{kind}: {e}"));
+            assert!(s.text().contains(written) && s.text().contains("f > p"), "{}", s.text());
+            apply(&mut s, knob).unwrap_or_else(|e| panic!("{kind}: {e}"));
+            assert!(s.text().contains(turned), "{kind}: {}", s.text());
+            round_trips(&s.text());
+            apply(&mut s, "-node p").expect("removes");
+            assert_eq!(s.text(), before.text(), "{kind} left something behind");
         }
         apply(&mut s, "-node f").expect("removes");
         let t = s.text();

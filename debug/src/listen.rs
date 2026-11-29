@@ -215,6 +215,9 @@ const MERGE: usize = 30;
 const MIN_STEP_DB: f32 = -66.0;
 const STEP_STANDS_OUT: f32 = 8.0; // 18 dB
 const STEP_UNDER_SOUND: f32 = 0.0125; // -38 dB
+/// The power just after a step against just before it, for the sound to
+/// have carried on.
+const STEP_CARRIES_ON: f32 = 0.25; // -6 dB
 
 pub struct Click {
     pub frame: usize,
@@ -251,7 +254,11 @@ pub fn clicks(f: &Frames) -> Vec<Click> {
         // a compressor grabbing -- and is not heard as anything separate. A
         // step is heard much further down.
         let around = (before.max(after) / 11.0).sqrt();
-        if !(corner && j >= around * UNDER_SOUND || step && s >= around * STEP_UNDER_SOUND) {
+        // A step counts under a sound that carries on: a voice ending on
+        // its envelope's last hundredth of a decibel is a step too, into
+        // silence, 60 dB down, and nobody hears that one.
+        let step = step && s >= around * STEP_UNDER_SOUND && after >= before * STEP_CARRIES_ON;
+        if !(corner && j >= around * UNDER_SOUND || step) {
             continue;
         }
         match out.last_mut() {
