@@ -693,7 +693,7 @@ fn sending_analog_again_changes_nothing() {
 fn a_bass_with_analog_replays_the_same_after_a_reset() {
     let mut m = BassModule::new();
     m.set_param(BassParam::Analog, 0.4);
-    let mut play = |m: &mut BassModule| {
+    let play = |m: &mut BassModule| {
         m.note_on(33, 0.9);
         render(m, secs(0.5), BLOCK_SIZE)
     };
