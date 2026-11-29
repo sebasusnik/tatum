@@ -25,6 +25,7 @@ use crate::wav::Audio;
 
 pub mod clean;
 pub mod draw;
+pub mod gate;
 pub mod inside;
 pub mod report;
 pub mod sustained;
@@ -185,6 +186,23 @@ pub struct Ridge {
 }
 
 impl Ridge {
+    /// The onset's own peak, and the frame of the ridge it is on: up to
+    /// where the ridge has fallen 6 dB from the most it reached, or 300 ms.
+    /// A ridge that is followed on into a later, louder sound has that
+    /// sound's level further along, and that is not this onset's.
+    pub fn onset_peak(&self, frame_s: f32) -> (usize, f32) {
+        let reach = ((0.3 / frame_s) as usize).max(2);
+        let (mut peak_i, mut peak) = (0usize, 0.0f32);
+        for (i, &p) in self.power.iter().enumerate().take(reach) {
+            if p > peak {
+                (peak_i, peak) = (i, p);
+            } else if p < 0.25 * peak {
+                break;
+            }
+        }
+        (peak_i, peak)
+    }
+
     /// The partial's frequency at sample `n`, held before and after.
     pub fn hz_at(&self, n: f64, hop: usize) -> f32 {
         let f = n / hop as f64 - self.frame as f64;
@@ -209,6 +227,9 @@ pub struct Event {
     pub over_floor_db: f32,
     pub ridge: Ridge,
     pub inside: inside::Inside,
+    /// The event it is an echo of, when it is one: a copy of that event one
+    /// or more of the file's delay intervals on, quieter by the delay's step.
+    pub repeat_of: Option<usize>,
 }
 
 /// Echoes found after the events.
@@ -232,6 +253,9 @@ pub struct Report {
     pub band_given: bool,
     pub events: Vec<Event>,
     pub delay: Option<Delay>,
+    /// Onsets in the events' band within 12 dB of the events that stand
+    /// under the event threshold: strikes the events do not count.
+    pub missed: usize,
     pub sustained: Option<sustained::Sustained>,
     pub clean: clean::Clean,
     /// Said before the figures when the file is read another way than usual.
@@ -311,7 +335,23 @@ pub fn measure(left: Vec<f32>, right: Vec<f32>, opts: &Options, native: bool) ->
     let kept = if survived.iter().all(|k| *k) { first } else { read_all(&survived) };
     let mut events = kept;
     inside::tails(&mut events);
+    gate::apply(&mut events, &found.weak, hop, opts.min_gap_ms);
     let delay = inside::delay(&ctx, &events, band);
+    inside::mark_repeats(&mut events, delay.as_ref());
+    let missed = {
+        let mut peaks: Vec<f32> = events.iter().map(|e| e.inside.alone.peak_power).collect();
+        peaks.sort_by(f32::total_cmp);
+        let typical = peaks.get(peaks.len() / 2).copied().unwrap_or(0.0);
+        let own = (4 * hop) as f32 + opts.min_gap_ms * 0.001 * SR;
+        found
+            .weak
+            .iter()
+            .filter(|w| w.hz >= band.0 && w.hz <= band.1 && w.power >= 0.063 * typical && typical > 0.0)
+            .filter(|w| !events.iter().any(|e| ((e.ridge.frame * hop) as f32 - w.n as f32).abs() <= own))
+            .map(|w| w.n / (8 * hop).max(1))
+            .collect::<std::collections::BTreeSet<_>>()
+            .len()
+    };
     // What holds is read when asked for, or when there are few events to
     // read instead; either way it is held against another file only when
     // both hold (`report::comparable`).
@@ -323,6 +363,7 @@ pub fn measure(left: Vec<f32>, right: Vec<f32>, opts: &Options, native: bool) ->
         band_given: opts.band.is_some(),
         events,
         delay,
+        missed,
         sustained,
         clean,
         note,
@@ -343,6 +384,8 @@ struct Found {
     floor: Floor,
     /// Every event's ridge and its level over the floor, dB.
     ridges: Vec<(Ridge, f32)>,
+    /// What starts at a lower threshold, events or not.
+    weak: Vec<gate::Weak>,
 }
 
 fn find(mono: &[f32], opts: &Options) -> Found {
@@ -357,7 +400,32 @@ fn find(mono: &[f32], opts: &Options) -> Found {
     let hop = size / 8;
     let s = Stft::new(mono, size, hop);
     let floor = Floor::new(&s);
-    let (b0, b1) = (s.bin(band.0), s.bin(band.1));
+    let ridges = onsets(&s, &floor, (s.bin(band.0), s.bin(band.1)), opts.min_gap_ms, opts.threshold_db, false);
+    // The same onset function again, `gate::WEAK_DB` lower and over every
+    // bin: what starts without being an event. A quieter strike the
+    // threshold misses still stops the figures that need an event alone.
+    // Over every bin, and in the events' own band again, where a quiet
+    // strike is not hidden by louder onsets elsewhere.
+    let lower = opts.threshold_db - gate::WEAK_DB;
+    let mut weak: Vec<gate::Weak> = [(s.bin(30.0), s.bin(top)), (s.bin(band.0), s.bin(band.1))]
+        .iter()
+        .flat_map(|&bins| onsets(&s, &floor, bins, opts.min_gap_ms, lower, true))
+        .map(|(r, _)| gate::Weak { n: r.frame * hop, hz: r.hz[0], power: r.onset_peak(s.frame_s()).1 })
+        .collect();
+    weak.sort_by(|a, b| a.n.cmp(&b.n).then(a.hz.total_cmp(&b.hz)));
+    Found { band, stft: s, floor, ridges, weak }
+}
+
+/// Every onset in bins `b0..=b1` that stands `threshold_db` over its floor,
+/// as the ridge of its strongest partial and its level over the floor, dB.
+fn onsets(
+    s: &Stft,
+    floor: &Floor,
+    (b0, b1): (usize, usize),
+    min_gap_ms: f32,
+    threshold_db: f32,
+    weak: bool,
+) -> Vec<(Ridge, f32)> {
     let frames = s.frames();
     let lag = ((0.008 / s.frame_s()).round() as usize).max(1);
     // How much each frame gains over the one `lag` before it, counting only
@@ -366,16 +434,24 @@ fn find(mono: &[f32], opts: &Options) -> Found {
     // hundreds beside it.
     // An onset is looked for from 6 dB under the threshold, so one that
     // only just makes it still has a rise to find.
-    let ratio = 10f32.powf(opts.threshold_db / 10.0);
+    let ratio = 10f32.powf(threshold_db / 10.0);
     let stand = 0.5 * ratio.sqrt();
-    let over = |t: usize, b: usize| (s.at(t, b).sqrt() - stand * floor.at(t, b).sqrt()).max(0.0);
+    // Both frames against the floor of the later one: the floor is read
+    // every tenth of a second, and where it steps down under a ring that
+    // is only dying away, the ring would gain on it without any sound.
+    let over = |t: usize, b: usize, f: f32| (s.at(t, b).sqrt() - stand * f).max(0.0);
     // Before the file there is nothing: an event in its first frames gains
     // against silence.
     let mut flux = vec![0.0f32; frames];
     for (t, v) in flux.iter_mut().enumerate() {
-        *v = (b0..=b1).map(|b| (over(t, b) - if t >= lag { over(t - lag, b) } else { 0.0 }).max(0.0)).sum();
+        *v = (b0..=b1)
+            .map(|b| {
+                let f = floor.at(t, b).sqrt();
+                (over(t, b, f) - if t >= lag { over(t - lag, b, f) } else { 0.0 }).max(0.0)
+            })
+            .sum();
     }
-    let gap = ((opts.min_gap_ms * 0.001 / s.frame_s()).ceil() as usize).max(1);
+    let gap = ((min_gap_ms * 0.001 / s.frame_s()).ceil() as usize).max(1);
     let peaks: Vec<usize> = (0..frames)
         .filter(|&t| {
             flux[t] > 0.0
@@ -419,19 +495,11 @@ fn find(mono: &[f32], opts: &Options) -> Found {
         let Some(b) = (b0..=b1).max_by(|&x, &y| (s.at(t, x) - was(t, x)).total_cmp(&(s.at(t, y) - was(t, y)))) else {
             continue;
         };
-        let ridge = follow(&s, &floor, t, b);
+        let ridge = follow(s, floor, t, b);
         // The onset's own peak: up to where the ridge has fallen 6 dB from
         // the most it reached, or 300 ms. A flutter of a bed that a ridge
         // follows on into a later, louder sound is not that sound's onset.
-        let reach = ((0.3 / s.frame_s()) as usize).max(2);
-        let (mut peak_i, mut peak) = (0usize, 0.0f32);
-        for (i, &p) in ridge.power.iter().enumerate().take(reach) {
-            if p > peak {
-                (peak_i, peak) = (i, p);
-            } else if p < 0.25 * peak {
-                break;
-            }
-        }
+        let (peak_i, peak) = ridge.onset_peak(s.frame_s());
         let peak_bin = s.bin(ridge.hz[peak_i]);
         let before = if t > lag {
             (b.saturating_sub(1)..=(b + 1).min(s.bins - 1)).map(|x| s.at(t - lag - 1, x)).fold(0.0f32, f32::max)
@@ -446,6 +514,18 @@ fn find(mono: &[f32], opts: &Options) -> Found {
         let under = floor.at(t + peak_i, peak_bin).max(0.1 * sounding(t, peak_bin));
         if peak < ratio * under || peak < 4.0 * before || ridge.hz.len() < 2 {
             continue;
+        }
+        // At the lower threshold, two partials of one ringing event that a
+        // short window does not part beat in the bins between them, and a
+        // bin there gains 6 dB with nothing starting. Something that
+        // starts adds to the 17 bins around it taken together; a beat
+        // only moves what is there from one bin to the next.
+        if weak && t > lag {
+            let (a, z) = (peak_bin.saturating_sub(8).max(1), (peak_bin + 8).min(s.bins - 1));
+            let held = |u: usize| (a..=z).map(|x| s.at(u, x) as f64).sum::<f64>();
+            if held((t + peak_i).min(frames - 1)) < 1.5 * held(t - lag - 1) {
+                continue;
+            }
         }
         let db = 10.0 * (peak / under).log10();
         starts.push((t, b));
@@ -487,7 +567,7 @@ fn find(mono: &[f32], opts: &Options) -> Found {
         k += 1;
         !gone[k - 1]
     });
-    Found { band, stft: s, floor, ridges }
+    ridges
 }
 
 /// The band nine tenths of the onsets' energy is in, a sixth of an octave
@@ -589,3 +669,5 @@ pub(crate) fn db(power: f32) -> f32 {
 mod tests;
 #[cfg(test)]
 mod tests_fuzz;
+#[cfg(test)]
+mod tests_gate;

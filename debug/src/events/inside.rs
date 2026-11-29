@@ -6,6 +6,7 @@
 //! under it or from its own decay's skirt, and nothing, with the reason,
 //! outside the estimator's domain.
 
+use super::gate::{self, Alone};
 use super::{db, Delay, Event, Floor, Ridge, Stft, SR};
 use crate::fft::fft;
 
@@ -122,8 +123,8 @@ pub struct Inside {
     pub stage2_decay_db_ms: Fig,
     /// How fast the whole sound falls, every partial together (its power
     /// from 20 Hz up), dB/ms: what a sound whose strongest partial changes
-    /// as it falls (an FM bell) still has. Its first stage when it falls in
-    /// two; withheld when its partials do not fall together as one decay.
+    /// as it falls (an FM bell) still has. Withheld when it falls in two
+    /// stages, or when its partials do not fall together as one decay.
     pub whole_decay_db_ms: Fig,
     /// The pitch as read, for the sheet and the other checks.
     pub start_hz: f32,
@@ -177,13 +178,127 @@ pub struct Inside {
     pub overlap: Option<&'static str>,
     /// The partial moved faster than the band that follows it.
     pub lost: bool,
-    /// The extent the spectral figures were read over, seconds: other events
-    /// in it make the event not alone.
-    pub(crate) span_s: (f32, f32),
+    /// From its start to where its partial is 40 dB down or back in the bed.
+    pub length: Fig,
+    /// What the isolation gate holds the event to.
+    pub alone: Alone,
+    /// Why each figure the gate refused, or that two readings disagreed
+    /// on, is not a number, with the numbers: (the measure's key, why).
+    pub refused: Vec<(&'static str, String)>,
     /// Level against the peak, dB, every millisecond from 10 ms before the start.
     pub level: Vec<f32>,
     /// (ms from the start, Hz).
     pub pitch: Vec<(f32, f32)>,
+}
+
+impl Inside {
+    /// The numbers behind a refusal of the figure under `key`: its own, or
+    /// those of the figure it is worked out from (a Q from the decay is
+    /// refused with the decay).
+    pub fn detail(&self, key: &str) -> Option<&str> {
+        let from: &[&str] = match key {
+            "ring_q" => &["decay_db_ms", "end_hz", "start_hz"],
+            "decay_r2" | "stage2_db" | "stage2_decay_db_ms" => &["decay_db_ms"],
+            "q" => &["bandwidth_hz", "start_hz", "end_hz"],
+            "bend_st" | "abs_bend_st" => &["end_hz", "start_hz"],
+            "length_ms" => &["t40_ms"],
+            _ => &[],
+        };
+        std::iter::once(&key).chain(from).find_map(|k| self.refused.iter().find(|w| w.0 == *k).map(|w| w.1.as_str()))
+    }
+
+    /// A gated figure by its measure's key.
+    pub(crate) fn fig_mut(&mut self, key: &str) -> Option<&mut Fig> {
+        Some(match key {
+            "burst_db" => &mut self.burst_db,
+            "t20_ms" => &mut self.t20_ms,
+            "t40_ms" => &mut self.t40_ms,
+            "length_ms" => &mut self.length,
+            "decay_db_ms" => &mut self.decay_db_ms,
+            "decay_r2" => &mut self.decay_r2,
+            "ring_q" => &mut self.ring_q,
+            "stage2_db" => &mut self.stage2_db,
+            "stage2_decay_db_ms" => &mut self.stage2_decay_db_ms,
+            "whole_decay_db_ms" => &mut self.whole_decay_db_ms,
+            "start_hz" => &mut self.start,
+            "end_hz" => &mut self.end,
+            "bend_st" => &mut self.bend,
+            "bandwidth_hz" => &mut self.bandwidth_hz,
+            "q" => &mut self.q,
+            "tonal_db" => &mut self.tonal_db,
+            "h2_db" => &mut self.h2_db,
+            "h3_db" => &mut self.h3_db,
+            "centroid_hz" => &mut self.centroid_hz,
+            "centroid_move_st" => &mut self.centroid_move_st,
+            "tail_db" => &mut self.tail_db,
+            _ => return None,
+        })
+    }
+}
+
+/// How close two readings of one figure have to be.
+#[derive(Clone, Copy)]
+enum Within {
+    /// One over the other within this ratio (1.1: 10%).
+    Ratio(f32),
+    /// Their difference within this, in the figure's unit.
+    Abs(f32),
+}
+
+/// A figure read twice, on two bands or two windows. The first reading
+/// when the two agree; when they do not, the estimate does not hold under
+/// the change and is not a number: `No(UNSTABLE)`, both readings noted
+/// under `key`. Two bounds the same way are the looser of the two, and a
+/// value with a bound it is inside is that bound. `strict`:
+/// a second reading that could not be taken at all is a disagreement too.
+#[allow(clippy::too_many_arguments)]
+fn stable(
+    key: &'static str,
+    first: Fig,
+    second: Fig,
+    within: Within,
+    unit: &str,
+    how: &str,
+    strict: bool,
+    refused: &mut Vec<(&'static str, String)>,
+) -> Fig {
+    let close = |a: f32, b: f32| match within {
+        Within::Ratio(r) => a > 0.0 && b > 0.0 && (a / b).max(b / a) <= r,
+        Within::Abs(d) => (a - b).abs() <= d,
+    };
+    let show = |f: Fig| match f {
+        Fig::Value(v) => format!("{v:.3}"),
+        Fig::AtMost(v) => format!("< {v:.3}"),
+        Fig::AtLeast(v) => format!("> {v:.3}"),
+        Fig::No(_) => "not readable".to_string(),
+    };
+    // A bound and a value on its side of it do not disagree, but the
+    // value is not confirmed: what both say is the bound.
+    let under = |v: f32, bound: f32| v <= bound || close(v, bound);
+    let over = |v: f32, bound: f32| v >= bound || close(v, bound);
+    let fig = match (first, second) {
+        (Fig::No(_), _) => return first,
+        (_, Fig::No(_)) if !strict => return first,
+        (Fig::Value(a), Fig::Value(b)) if close(a, b) => return first,
+        (Fig::AtMost(a), Fig::AtMost(b)) => return Fig::AtMost(a.max(b)),
+        (Fig::AtLeast(a), Fig::AtLeast(b)) => return Fig::AtLeast(a.min(b)),
+        (Fig::Value(a), Fig::AtMost(b)) | (Fig::AtMost(b), Fig::Value(a)) if under(a, b) => {
+            return Fig::AtMost(a.max(b))
+        }
+        (Fig::Value(a), Fig::AtLeast(b)) | (Fig::AtLeast(b), Fig::Value(a)) if over(a, b) => {
+            return Fig::AtLeast(a.min(b))
+        }
+        _ => Fig::No(gate::UNSTABLE),
+    };
+    let tol = match within {
+        Within::Ratio(r) => format!("{:.0}%", (r - 1.0) * 100.0),
+        Within::Abs(d) => format!("{d} {unit}"),
+    };
+    refused.push((
+        key,
+        format!("unstable: {} vs {} {unit} ({how}; they have to agree within {tol})", show(first), show(second)),
+    ));
+    fig
 }
 
 pub(crate) fn ifft(re: &mut [f64], im: &mut [f64]) {
@@ -404,7 +519,8 @@ struct Bed {
 /// the first two (the event before this one is in it, dying away), the bed
 /// is the last third alone: what the earlier event has left by then is
 /// what this one starts on, and what it was at its loudest is not.
-fn bed_spectrum(s: &Stft, before: usize) -> Option<Bed> {
+fn bed_spectrum(s: &Stft, before: usize, other: bool) -> Option<Bed> {
+    // (`other` is for the gate's second reading: see below.)
     let last = (before.checked_sub(s.size / 2)? / s.hop).min(s.frames() - 1);
     let count = ((0.6 / s.frame_s()) as usize).max(8).min(last + 1);
     if count < 6 {
@@ -417,6 +533,8 @@ fn bed_spectrum(s: &Stft, before: usize) -> Option<Bed> {
     };
     let after_another = count >= 2 * third && power(last + 1 - third, last) < 0.25 * power(first, last - third);
     let (first, count) = if after_another { (last + 1 - third, third) } else { (first, count) };
+    // `other`: the last half of that alone, for a second reading against it.
+    let (first, count) = if other { (last + 1 - (count / 2).max(3), (count / 2).max(3)) } else { (first, count) };
     let mut mean = vec![0.0f64; s.bins];
     let mut sq = vec![0.0f64; s.bins];
     for u in first..=last {
@@ -607,12 +725,47 @@ pub(crate) fn read(c: &Ctx, ridge: &Ridge, over_floor_db: f32, onsets: &[(usize,
         let closest = strong.windows(2).map(|w| w[1] - w[0]).filter(|d| *d >= 3).min();
         closest.map_or(0.0, |d| 800.0 / (d as f32 * s.bin_hz()))
     };
+    // Another partial that starts with it in the attack's band, within
+    // 26 dB of its strongest (a 2nd harmonic 15 dB down), beats with it
+    // through the rise: 2.4 ms read 2.72. The attack is then read in a
+    // band of the partial alone, two thirds of it to one and a half times
+    // it, which rises in 1.1 periods of its own: a value from three times
+    // that, a bound (the band cannot rise faster than the sound) under it.
+    let others = {
+        let u = ((start + s.size / 4) / hop).min(s.frames() - 1);
+        let was = (start.saturating_sub(s.size / 2) / hop).min(u);
+        let (ka, kb) = (s.bin(0.5 * f_on).max(1), s.bin(wide_hi).min(s.bins - 2));
+        let own = s.bin(f_on);
+        let top = (ka..=kb).map(|k| s.at(u, k)).fold(0.0f32, f32::max);
+        (ka..=kb).any(|k| {
+            let p = s.at(u, k);
+            k.abs_diff(own) > 3
+                && (k as f32 * s.bin_hz() < f_on / 1.7 || k as f32 * s.bin_hz() > f_on * 1.7)
+                && p >= 0.0025 * top
+                && p >= s.at(u, k - 1)
+                && p > s.at(u, k + 1)
+                && p >= 10.0 * c.floor.at(u, k)
+                && (was == u || p >= 4.0 * s.at(was, k))
+        })
+    };
+    // The rise as the wide band shows it, where that band resolves one:
+    // what the event's own envelope is modelled from, whether or not it
+    // is printed as the attack.
+    let rise_ms = (0.1 * (wp - w_bed) >= 3.0 * w_stray && attack >= 1.25 * attack_floor_ms(f_on).max(beat_floor_ms))
+        .then_some(attack);
     let attack_ms = if 0.1 * (wp - w_bed) < 3.0 * w_stray {
         Fig::No("its start is within 20 dB of the bed in its band: the 10% point is in the bed")
     } else if attack < 1.25 * attack_floor_ms(f_on).max(beat_floor_ms) {
         // The band cannot rise faster than this at this pitch: the truth is
         // anywhere under what was read.
         Fig::AtMost(attack)
+    } else if others {
+        let alone = smooth(band(&c.mono[wa..wb], f_on / 1.5, f_on * 1.5));
+        match ten_ninety(&alone, w_rel(early), last) {
+            Some(ms) if ms >= 3.0 * 1100.0 / f_on.max(1.0) => Fig::Value(ms),
+            Some(ms) => Fig::AtMost(ms),
+            None => Fig::No("other partials start with it in the attack's band, and it does not rise over the bed in a band of its own"),
+        }
     } else {
         Fig::Value(attack)
     };
@@ -650,6 +803,20 @@ pub(crate) fn read(c: &Ctx, ridge: &Ridge, over_floor_db: f32, onsets: &[(usize,
     // has risen: the event is never taken to start after its own peak.
     let begin = rel(start, level.len()).min(pk_i);
 
+    // The same partial again in a band half as wide again. What is read
+    // along a partial that is alone comes out the same there; noise, a bed
+    // or a neighbour in the band does not (`gate`, the third check).
+    let mut refused: Vec<(&'static str, String)> = Vec::new();
+    let band2 = "in its own band and in one half as wide again";
+    let cutoff2 = 1.5 * cutoff;
+    let tr2 = track_path(c, &tr.hz, from, cutoff2);
+    let level2: Vec<f32> = (0..tr2.l.len()).map(|i| tr2.level(i)).collect();
+    let pk2 = (pk_i.saturating_sub(smear / 2)..=(pk_i + smear / 2).min(level2.len() - 1))
+        .fold(0.0f32, |m, i| m.max(level2[i]))
+        .max(1e-30);
+    let bed_part2 = &level2[a..b];
+    let bed2 = rms(bed_part2);
+
     // The fall.
     let gone = pk * 0.01;
     let end = (pk_i..=rel(ridge_end, level.len()))
@@ -678,7 +845,7 @@ pub(crate) fn read(c: &Ctx, ridge: &Ridge, over_floor_db: f32, onsets: &[(usize,
     let all_fit = line(&points);
     // The rounded top of the peak (the band's own smear, over its first
     // 1.5 dB) is left out of the line.
-    let points: Vec<(f32, f32)> = {
+    let (points, fit_from, fit_to) = {
         let mut used =
             points.iter().position(|p| p.1 < -10.0).unwrap_or(points.len()).clamp(6.min(points.len()), points.len());
         let top = points.iter().position(|p| p.1 < -1.5).filter(|&t| t + 6 <= used).unwrap_or(0);
@@ -687,7 +854,7 @@ pub(crate) fn read(c: &Ctx, ridge: &Ridge, over_floor_db: f32, onsets: &[(usize,
                 used += 1;
             }
         }
-        points[top..used].to_vec()
+        (points[top..used].to_vec(), pk_i + top * step, pk_i + used * step)
     };
     let fit = line(&points).filter(|f| points.len() >= 6 && f.slope < 0.0);
     let fastest = fastest_decay(f_mid);
@@ -740,11 +907,37 @@ pub(crate) fn read(c: &Ctx, ridge: &Ridge, over_floor_db: f32, onsets: &[(usize,
         }
         Some(f) => Fig::Value(-f.slope),
     };
+    // The line through the same stretch of the fall in the wider band.
+    let decay_db_ms = match (decay_db_ms, line(&points)) {
+        (Fig::Value(_), Some(one)) => {
+            let again: Vec<(f32, f32)> = (fit_from..fit_to.min(level2.len()))
+                .step_by(step)
+                .map(|i| (to_ms(i - pk_i), 20.0 * (level2[i] / pk2).max(1e-6).log10()))
+                .collect();
+            let two = line(&again).map_or(Fig::No("no line"), |l| Fig::Value(-l.slope));
+            let held = stable(
+                "decay_db_ms",
+                Fig::Value(-one.slope),
+                two,
+                Within::Ratio(1.1),
+                "dB/ms",
+                band2,
+                true,
+                &mut refused,
+            );
+            if matches!(held, Fig::No(_)) {
+                held
+            } else {
+                decay_db_ms
+            }
+        }
+        _ => decay_db_ms,
+    };
     let deepest = deep.last().map_or(0.0, |p| 10.0 * p.1.log10()) as f32;
     // Struck with no rise the band can follow, the peak is the start: the
     // band's smear puts its own peak a few ms on, where a fast first stage
     // has already fallen. Levels are held against the peak there.
-    let true_peak = if matches!(attack_ms, Fig::Value(_)) { pk_i } else { begin.min(pk_i) };
+    let true_peak = if rise_ms.is_some() { pk_i } else { begin.min(pk_i) };
     let back_ms = to_ms(pk_i - true_peak) as f64;
     // Both stages at that peak, dB against the band's own peak: the first
     // as its line gives it, the second as fitted (as if there from the start).
@@ -786,7 +979,7 @@ pub(crate) fn read(c: &Ctx, ridge: &Ridge, over_floor_db: f32, onsets: &[(usize,
         (Fig::Value(_), Some(_)) => Fig::Value(all_fit.map_or(1.0, |f| f.r2)),
         _ => Fig::No("the decay is not read"),
     };
-    let fall_to = |ratio: f32| -> Fig {
+    let fall_in = |level: &[f32], pk: f32, bed: f32, ratio: f32| -> Fig {
         if pk * ratio <= bed * 1.4 {
             return Fig::No("the bed is reached first");
         }
@@ -804,7 +997,10 @@ pub(crate) fn read(c: &Ctx, ridge: &Ridge, over_floor_db: f32, onsets: &[(usize,
                 }
             }),
         };
-        let reach = if stages.is_some() { deep_lim } else { end };
+        // As far as its level is read: the event's own end is where it is
+        // 40 dB under its peak as the band shows it, a reading or two short
+        // of 40 dB under the peak the decay itself had.
+        let reach = deep_lim;
         match (pk_i..=reach).find(|&i| level[i] < top * ratio) {
             None if cut_short => Fig::No("the next event near its pitch comes first"),
             None => Fig::No("it does not fall that far before it ends"),
@@ -823,7 +1019,11 @@ pub(crate) fn read(c: &Ctx, ridge: &Ridge, over_floor_db: f32, onsets: &[(usize,
             Some(i) => Fig::Value(to_ms(i - true_peak)),
         }
     };
-    let (t20_ms, t40_ms) = (fall_to(0.1), fall_to(0.01));
+    let (t20_ms, t40_ms) = (fall_in(&level, pk, bed, 0.1), fall_in(&level, pk, bed, 0.01));
+    let again = |key, first: Fig, ratio: f32, refused: &mut Vec<(&'static str, String)>| {
+        stable(key, first, fall_in(&level2, pk2, bed2, ratio), Within::Ratio(1.1), "ms", band2, true, refused)
+    };
+    let (t20_ms, t40_ms) = (again("t20_ms", t20_ms, 0.1, &mut refused), again("t40_ms", t40_ms, 0.01, &mut refused));
     // Where the fitted decay is 20 dB down: what comes after is the tail.
     let direct_end = match fit {
         Some(f) => (pk_i + samples(((-20.0 - f.intercept) / f.slope).max(0.0))).min(end.max(pk_i)),
@@ -843,7 +1043,7 @@ pub(crate) fn read(c: &Ctx, ridge: &Ridge, over_floor_db: f32, onsets: &[(usize,
     let v1 = (v0..=end).rev().find(|&i| level[i] >= quiet).unwrap_or(v0).max(v0);
     let stride = ((v1 - v0) / 400).max(samples(1.0).min(if swept { samples(0.5) } else { usize::MAX })).max(1);
     let half = if swept { stride.max(samples(0.5)) } else { stride.max(samples(1.5)) };
-    let read_hz = |i: usize| -> f32 {
+    let read_hz = |tr: &Tracked, i: usize| -> f32 {
         let (a, b) = (i.saturating_sub(half).max(1), (i + half).min(level.len() - 1));
         let (mut re, mut im) = (0.0f64, 0.0f64);
         for k in a..=b {
@@ -855,9 +1055,22 @@ pub(crate) fn read(c: &Ctx, ridge: &Ridge, over_floor_db: f32, onsets: &[(usize,
     };
     let pitch: Vec<(f32, f32, f32)> = (v0..=v1)
         .step_by(stride)
-        .map(|i| (to_ms(from + i) - to_ms(start), read_hz(i), tr.hz[i]))
+        .map(|i| (to_ms(from + i) - to_ms(start), read_hz(&tr, i), tr.hz[i]))
         .filter(|p| p.1 > 5.0 && p.1 < SR / 2.0)
         .collect();
+    let pitch2: Vec<f32> =
+        (v0..=v1).step_by(stride).map(|i| read_hz(&tr2, i)).filter(|p| *p > 5.0 && *p < SR / 2.0).collect();
+    // How far each reading is from the middle one of the three around it:
+    // a partial's readings move smoothly, however far it glides; noise in
+    // the band reads anywhere in it from one to the next.
+    let scatter_cents = if pitch.len() < 5 {
+        0.0
+    } else {
+        (1..pitch.len() - 1)
+            .map(|i| (1200.0 * (pitch[i].1 / median(&mut [pitch[i - 1].1, pitch[i].1, pitch[i + 1].1])).log2()).abs())
+            .sum::<f32>()
+            / (pitch.len() - 2) as f32
+    };
     // Lost: the reading sits half the band off the tone that follows it.
     let lost = pitch.iter().filter(|p| (p.1 - p.2).abs() > 0.5 * cutoff).count() * 4 > pitch.len().max(1);
     let pitch: Vec<(f32, f32)> = pitch.iter().map(|p| (p.0, p.1)).collect();
@@ -865,6 +1078,7 @@ pub(crate) fn read(c: &Ctx, ridge: &Ridge, over_floor_db: f32, onsets: &[(usize,
     let ends = (pitch.len() / 20).max((3.0 / to_ms(stride)).ceil() as usize).clamp(1, pitch.len());
     // The start over its first 3 ms of readings (a glide later on is not in it).
     let mut start_hz = median(&mut pitch[..ends].iter().map(|p| p.1).collect::<Vec<_>>());
+    let first_read_hz = start_hz;
     // Over its first 3 ms of readings: what a glide's start is held to.
     let first_ends = pitch.iter().take_while(|p| p.0 <= pitch[0].0 + 3.0).count().clamp(1, ends);
     let early_hz = median(&mut pitch[..first_ends].iter().map(|p| p.1).collect::<Vec<_>>());
@@ -953,7 +1167,9 @@ pub(crate) fn read(c: &Ctx, ridge: &Ridge, over_floor_db: f32, onsets: &[(usize,
     let (start_fig, end_fig, bend) = if lost {
         let no = Fig::No("the partial moves faster than its band follows it");
         (no, no, no)
-    } else if too_fast {
+    } else if too_fast && to_ms(v1 - v0) < 4.0 * to_ms(smear) {
+        // A fast first stage over a long second one still has a pitch: the
+        // band's own ringing is over within a few of its periods.
         let no = Fig::No("its decay is faster than its band follows: the pitch would be the band's own ringing");
         (no, no, no)
     } else if read_cycles < 4.0 {
@@ -970,6 +1186,43 @@ pub(crate) fn read(c: &Ctx, ridge: &Ridge, over_floor_db: f32, onsets: &[(usize,
         (bound, Fig::Value(end_hz), b)
     } else {
         (Fig::Value(start_hz), Fig::Value(end_hz), Fig::Value(bend_st))
+    };
+    // The same readings in the wider band: the end always, the start on a
+    // steady note (a glide's first readings average over the band's own
+    // time, which differs between the two; its start is held against its
+    // first whole cycle instead).
+    let (start_fig, end_fig, bend) = if pitch2.is_empty() || matches!(end_fig, Fig::No(_)) {
+        (start_fig, end_fig, bend)
+    } else {
+        let n2 = ends.min(pitch2.len());
+        let end2 = median(&mut pitch2[pitch2.len() - n2..].to_vec());
+        let start2 = median(&mut pitch2[..n2].to_vec());
+        let end_held =
+            stable("end_hz", end_fig, Fig::Value(end2), Within::Ratio(1.01), "Hz", band2, true, &mut refused);
+        let start_held = if bends {
+            start_fig
+        } else {
+            let held = stable(
+                "start_hz",
+                Fig::Value(first_read_hz),
+                Fig::Value(start2),
+                Within::Ratio(1.01),
+                "Hz",
+                band2,
+                true,
+                &mut refused,
+            );
+            if matches!(held, Fig::No(_)) {
+                held
+            } else {
+                start_fig
+            }
+        };
+        let bend = match (start_held, end_held) {
+            (Fig::No(why), _) | (_, Fig::No(why)) => bend.withhold(why),
+            _ => bend,
+        };
+        (start_held, end_held, bend)
     };
     let mid = {
         let (a, b) = (pitch.len() * 9 / 20, (pitch.len() * 11 / 20 + 1).min(pitch.len()));
@@ -997,18 +1250,28 @@ pub(crate) fn read(c: &Ctx, ridge: &Ridge, over_floor_db: f32, onsets: &[(usize,
     let (width_hz, peak_off) = width(&tr, begin, w_end);
     let f_peak = (tr.hz[pk_i] + peak_off).max(1.0);
     let window_floor = 0.886 * SR / (w_end - begin).max(1) as f32;
+    let width_fig = |w: f32| if w < 1.5 * window_floor { Fig::AtMost(w) } else { Fig::Value(w) };
     let bandwidth_hz = if lost {
         Fig::No("the partial moves faster than its band follows it")
+    } else if bend_st.abs() > 0.5 {
+        // With the glide taken out by the tracker, what is left is as wide
+        // as the tracker's own miss: a bound from it does not hold.
+        Fig::No("its pitch bends more than half a semitone: its width with the glide taken out is the tracker's, not the partial's")
     } else if too_fast {
         // The band clips a decay faster than it follows: wider than read.
         Fig::AtLeast(width_hz)
-    } else if width_hz < 1.5 * window_floor {
-        Fig::AtMost(width_hz)
     } else {
-        Fig::Value(width_hz)
+        let again = width_fig(width(&tr2, begin, w_end).0);
+        stable("bandwidth_hz", width_fig(width_hz), again, Within::Ratio(1.15), "Hz", band2, true, &mut refused)
     };
     // Both Qs are its frequency over something: with no pitch read, no Q.
-    let no_pitch = |f: Fig| if let Fig::No(why) = start_fig { f.withhold(why) } else { f };
+    // The width's is at the partial's peak; the decay's at the pitch it
+    // ends on, where a resonator that glides has settled.
+    let no_pitch = |f: Fig| match (start_fig, end_fig) {
+        (Fig::No(why), _) | (_, Fig::No(why)) => f.withhold(why),
+        _ => f,
+    };
+    let f_ring = if matches!(end_fig, Fig::Value(_)) { end_hz } else { f_peak };
     // The width of a partial that falls in two stages is neither stage's.
     let bandwidth_hz = if stages.is_some() {
         bandwidth_hz.withhold("two stages: the partial's width is neither stage's")
@@ -1016,7 +1279,7 @@ pub(crate) fn read(c: &Ctx, ridge: &Ridge, over_floor_db: f32, onsets: &[(usize,
         bandwidth_hz
     };
     let q = no_pitch(bandwidth_hz.map_down(|w| f_peak / w.max(1e-3)));
-    let ring_q = no_pitch(decay_db_ms.map_down(|r| std::f32::consts::PI * f_peak * 8.686 / (r * 1000.0)));
+    let ring_q = no_pitch(decay_db_ms.map_down(|r| std::f32::consts::PI * f_ring * 8.686 / (r * 1000.0)));
     let decay_db_ms =
         if lost { decay_db_ms.withhold("the partial moves faster than its band follows it") } else { decay_db_ms };
 
@@ -1031,10 +1294,20 @@ pub(crate) fn read(c: &Ctx, ridge: &Ridge, over_floor_db: f32, onsets: &[(usize,
     // (the most skirt), and the energy's own time constant.
     let energy: f64 = level[begin..=end.max(begin)].iter().map(|v| (*v as f64).powi(2)).sum();
     let tau = 2.0 * energy / (pk as f64).powi(2) / SR as f64;
-    let ramp = attack_ms.value().map_or(0.0, |a| a as f64 / 800.0);
+    let ramp = rise_ms.map_or(0.0, |a| a as f64 / 800.0);
     let skirt_known = matches!(decay_db_ms, Fig::Value(_));
-    let spectral = spectral(c, from, fa, fb, start, reach, f_mid, tau, ramp, path_at);
-    let (mut tonal_db, mut h2_db, mut h3_db, centroid_hz, centroid_move_st) = spectral;
+    // Twice: against the bed as read, and against the bed read over the
+    // last half of the same stretch alone. Over a bed that holds still the
+    // two are one; over one that moves, what is taken off is a guess, and
+    // they part.
+    let one = spectral(c, from, fa, fb, start, reach, f_mid, tau, ramp, path_at, false);
+    let two = spectral(c, from, fa, fb, start, reach, f_mid, tau, ramp, path_at, true);
+    let beds = "against the bed over the stretch read before it and over the last half of that";
+    let mut tonal_db = stable("tonal_db", one.0, two.0, Within::Abs(2.0), "dB", beds, true, &mut refused);
+    let mut h2_db = stable("h2_db", one.1, two.1, Within::Abs(2.0), "dB", beds, true, &mut refused);
+    let mut h3_db = stable("h3_db", one.2, two.2, Within::Abs(2.0), "dB", beds, true, &mut refused);
+    let centroid_hz = stable("centroid_hz", one.3, two.3, Within::Ratio(1.03), "Hz", beds, true, &mut refused);
+    let centroid_move_st = stable("centroid_move_st", one.4, two.4, Within::Abs(1.0), "st", beds, true, &mut refused);
     if !skirt_known {
         // The partial's own skirt is modelled from its decay; a decay not
         // read leaves it unknown, and it is most of the rest.
@@ -1080,21 +1353,36 @@ pub(crate) fn read(c: &Ctx, ridge: &Ridge, over_floor_db: f32, onsets: &[(usize,
         // band above holds 10 to 15 ms on, brought back to the start in
         // the proportion the event itself (its wide band) fell or rose in
         // between, is taken off; a burst is what the start holds beyond it.
-        let (la, lb) = (w_rel(start + 2 * five), w_rel(start + 3 * five));
         let wide_power = |a: usize, b: usize| wide[a..b.max(a)].iter().map(|v| (*v as f64).powi(2)).sum::<f64>();
-        let (first, later) = (wide_power(a, b), wide_power(la, lb));
-        let lasting = if lb > la && later > 0.01 * first && first > 0.0 {
-            Some((power(&above, la, lb) - mean).max(0.0) * first / later)
-        } else {
-            None
+        let first = wide_power(a, b);
+        let raw = power(&above, a, b) - mean - own;
+        let unsure = 3.0 * stray + 0.5 * own + 1e-7 * it;
+        // With what lasts read `k` times 5 ms on; `None` when the event is
+        // over by then.
+        let with_lasting = |k: usize| -> Option<Fig> {
+            let (la, lb) = (w_rel(start + k * five), w_rel(start + (k + 1) * five));
+            let later = wide_power(la, lb);
+            (lb > la && later > 0.01 * first && first > 0.0).then(|| {
+                let l = (power(&above, la, lb) - mean).max(0.0) * first / later;
+                share_db(raw - l, unsure + 0.25 * l + 3.0 * stray * first / later, it)
+            })
         };
         if it <= 0.0 || !stray.is_finite() {
             Fig::No("nothing of the resonance in its first 5 ms, or no bed before it to take off")
         } else {
-            let raw = power(&above, a, b) - mean - own;
-            let unsure = 3.0 * stray + 0.5 * own + 1e-7 * it;
-            match lasting {
-                Some(l) => share_db(raw - l, unsure + 0.25 * l + 3.0 * stray * first / later, it),
+            match with_lasting(2) {
+                // Again with what lasts read 5 ms later: what is taken off
+                // as lasting is a guess when the two part.
+                Some(one) => stable(
+                    "burst_db",
+                    one,
+                    with_lasting(3).unwrap_or(Fig::No("over by then")),
+                    Within::Abs(3.0),
+                    "dB",
+                    "with what lasts read 10-15 ms and 15-20 ms after its start",
+                    false,
+                    &mut refused,
+                ),
                 // Over within 10 ms: what is above it cannot be told from
                 // its harmonics, and is at most a burst.
                 None => match share_db(raw, unsure, it) {
@@ -1142,9 +1430,30 @@ pub(crate) fn read(c: &Ctx, ridge: &Ridge, over_floor_db: f32, onsets: &[(usize,
 
     // What is left after it, beyond what its own decay still leaves.
     let rate_se = stages.as_ref().map(|st| 0.01 * st.r1);
-    let tail_db = tail(&level, bed_part, begin, pk_i, pk, direct_end, fit, decay_db_ms, &points, rate_se, cutoff, ramp);
+    let tail_in = |level: &[f32], bed_part: &[f32], pk: f32, cutoff: f32| {
+        tail(level, bed_part, begin, pk_i, pk, direct_end, fit, decay_db_ms, &points, rate_se, cutoff, ramp)
+    };
+    let tail_db = stable(
+        "tail_db",
+        tail_in(&level, bed_part, pk, cutoff),
+        tail_in(&level2, bed_part2, pk2, cutoff2),
+        Within::Abs(3.0),
+        "dB",
+        band2,
+        true,
+        &mut refused,
+    );
 
-    let whole_decay_db_ms = whole_decay(c.mono, from, to, start, until, f_mid);
+    let whole_decay_db_ms = stable(
+        "whole_decay_db_ms",
+        whole_decay(c.mono, from, to, start, until, f_mid, 4.0),
+        whole_decay(c.mono, from, to, start, until, f_mid, 6.0),
+        Within::Ratio(1.1),
+        "dB/ms",
+        "its power averaged over four cycles and over six",
+        false,
+        &mut refused,
+    );
 
     let curve_from = begin.saturating_sub(samples(10.0));
     let curve: Vec<f32> = (curve_from..=end.max(curve_from))
@@ -1184,12 +1493,77 @@ pub(crate) fn read(c: &Ctx, ridge: &Ridge, over_floor_db: f32, onsets: &[(usize,
         None
     };
 
+    // What the gate holds the event to: how far it stands over everything
+    // that sounded before it, where its own partial rises again, and how
+    // far each figure reads.
+    let after = |i: usize| to_ms((from + i).saturating_sub(start));
+    let reaches = |ratio: f32| (pk_i..=end.max(pk_i)).find(|&i| level[i] < pk * ratio).unwrap_or(end.max(pk_i));
+    let scan_to = (direct_end + samples(400.0)).min(level.len() - 1);
+    let mut rose: Vec<(f32, f32)> = Vec::new();
+    let (mut least, mut i) = (pk, pk_i);
+    while i <= scan_to && rose.len() < 16 {
+        let v = level[i];
+        if v < least {
+            least = v;
+        } else if v > 1.41 * least && v > 1e-3 * pk && v > 2.0 * bed {
+            // To the top of the rise.
+            let mut j = i;
+            while j < scan_to && level[j + 1] >= level[j] {
+                j += 1;
+            }
+            rose.push((after(j), 20.0 * (level[j] / pk).log10()));
+            (least, i) = (level[j], j);
+        }
+        i += samples(0.25).max(1);
+    }
+    let peak_frame = ((from + pk_i) / hop).min(s.frames() - 1);
+    let over_wide_db = match bed_spectrum(s, start.saturating_sub(s.size / 4), false) {
+        Some(b) => {
+            let before: f64 = b.mean.iter().skip(1).sum();
+            let now: f64 = s.row(peak_frame).iter().skip(1).map(|p| *p as f64).sum();
+            (10.0 * (now / before.max(1e-30)).max(1e-10).log10()).min(99.0) as f32
+        }
+        None => 99.0,
+    };
+    // The band's own low-pass rings ahead of the event's onset, 45 dB and
+    // more under its peak, into the stretch the bed is read from. Where
+    // nothing louder than that is there, what the event stands over is read
+    // two of the band's periods further back, clear of its own ringing.
+    let over_before_db = {
+        let (a, b) = (
+            rel(early.saturating_sub(samples(120.0) + 3 * smear), level.len()),
+            rel(early.saturating_sub(2 * smear), level.len()),
+        );
+        if over_bed_db >= 40.0 && b > a + samples(20.0) {
+            // (An event before it dying away is louder further back: the
+            // nearer reading holds then.)
+            (20.0 * (pk / rms(&level[a..b]).max(pk * 1e-5)).log10()).min(99.0).max(over_bed_db)
+        } else {
+            over_bed_db
+        }
+    };
+    let alone = Alone {
+        over_before_db,
+        over_wide_db,
+        peak_power: ridge.onset_peak(s.frame_s()).1,
+        rises: rose,
+        fall_ms: after(fit_to.min(level.len() - 1)),
+        to20_ms: after(reaches(0.1)),
+        to40_ms: after(end.max(pk_i)),
+        pitch_ms: after(v1),
+        span_ms: to_ms((fb * hop + s.size / 2).saturating_sub(start)),
+        tail_ms: after(direct_end) + 400.0,
+        smear_ms: 2000.0 / cutoff,
+        scatter_cents,
+    };
+
     let start_s = start as f32 / SR;
     Some(Event {
         start_s,
         end_s: (from + end).max(start + 1) as f32 / SR,
         over_floor_db,
         ridge,
+        repeat_of: None,
         inside: Inside {
             attack_ms,
             burst_db,
@@ -1226,11 +1600,37 @@ pub(crate) fn read(c: &Ctx, ridge: &Ridge, over_floor_db: f32, onsets: &[(usize,
             centroid_move_st,
             overlap,
             lost,
-            span_s: ((fa * hop).saturating_sub(s.size / 2) as f32 / SR, (fb * hop + s.size / 2) as f32 / SR),
+            length: Fig::Value(to_ms((from + end).max(start + 1) - start)),
+            alone,
+            refused,
             level: curve,
             pitch,
         },
     })
+}
+
+/// Milliseconds from 10% to 90% of the peak of `level` between `from` and
+/// `to`, the crossings placed between samples; `None` with no peak there.
+fn ten_ninety(level: &[f32], from: usize, to: usize) -> Option<f32> {
+    let to = to.min(level.len().checked_sub(1)?);
+    let (top_i, top) =
+        (from.min(to)..=to).fold((from.min(to), 0.0f32), |m, i| if level[i] > m.1 { (i, level[i]) } else { m });
+    if top <= 0.0 {
+        return None;
+    }
+    let mut t10 = top_i;
+    while t10 > 0 && level[t10] > 0.1 * top {
+        t10 -= 1;
+    }
+    let t90 = (t10..=top_i).find(|&i| level[i] >= 0.9 * top).unwrap_or(top_i);
+    let cross = |i: usize, v: f32| {
+        if i == 0 || i >= level.len() || level[i] <= level[i - 1] {
+            i as f32
+        } else {
+            i as f32 - 1.0 + ((v - level[i - 1]) / (level[i] - level[i - 1])).clamp(0.0, 1.0)
+        }
+    };
+    Some((cross(t90, 0.9 * top) - cross(t10 + 1, 0.1 * top)).max(0.0) * 1000.0 / SR)
 }
 
 /// The fall of the whole sound from `start` to `until`: its power from
@@ -1238,9 +1638,9 @@ pub(crate) fn read(c: &Ctx, ridge: &Ridge, over_floor_db: f32, onsets: &[(usize,
 /// averaged over four cycles of `hz` (4 to 40 ms; partials beat against
 /// each other faster than that or are not told apart), the level before
 /// it taken off. A line through its first 30 dB when every reading is
-/// within 1 dB of it; the first of two stages when two are found.
-fn whole_decay(x: &[f32], from: usize, to: usize, start: usize, until: usize, hz: f32) -> Fig {
-    let smooth_ms = (4000.0 / hz.max(1.0)).clamp(4.0, 40.0);
+/// within 1 dB of it; nothing when it falls in two stages.
+fn whole_decay(x: &[f32], from: usize, to: usize, start: usize, until: usize, hz: f32, cycles: f32) -> Fig {
+    let smooth_ms = (cycles * 1000.0 / hz.max(1.0)).clamp(cycles, 10.0 * cycles);
     let smooth = samples(smooth_ms).max(2);
     let z = band(&x[from..to], 20.0, 0.47 * SR);
     let mut sum = vec![0.0f64; z.len() + 1];
@@ -1277,7 +1677,9 @@ fn whole_decay(x: &[f32], from: usize, to: usize, start: usize, until: usize, hz
         .step_by(step.max((b - pk_i) / 400))
         .map(|i| (to_ms(i - pk_i) as f64, (level(i) - bed) / pk))
         .take_while(|p| p.1 > 1e-6 && p.1 * pk > bed)
-        .filter(|p| p.1 < 0.708)
+        // From 1.5 dB down, and from where the average is all after the
+        // peak: nearer, it still has the rise in it, and reads steep.
+        .filter(|p| p.1 < 0.708 && p.0 >= 0.5 * smooth_ms as f64)
         .collect();
     let first: Vec<(f32, f32)> =
         deep.iter().map(|p| (p.0 as f32, (10.0 * p.1.log10()) as f32)).take_while(|p| p.1 > -30.0).collect();
@@ -1287,14 +1689,15 @@ fn whole_decay(x: &[f32], from: usize, to: usize, start: usize, until: usize, hz
     };
     let too_fast = |rate: f32| rate > 8.686 / (3.0 * smooth_ms);
     let fast = Fig::No("as a whole it falls within 12 cycles of its pitch (or 12 ms): partials beating against each other are not averaged out in less");
-    if let Some(st) = stages(&deep, -fit.slope as f64) {
-        return if st.crossing_db() > -10.0 {
-            Fig::No("two stages: the second takes over before the first has fallen 10 dB")
-        } else if too_fast(st.r1 as f32) {
-            fast
-        } else {
-            Fig::Value(st.r1 as f32)
-        };
+    // Two stages are looked for around the rate of the first 10 dB of the
+    // fall: a line through 30 dB of a fall in two stages is neither's.
+    let top: Vec<(f32, f32)> = first.iter().copied().take_while(|p| p.1 > -10.0).collect();
+    let r0 = line(&top).filter(|l| top.len() >= 4 && l.slope < 0.0).map_or(-fit.slope, |l| -l.slope);
+    // In two stages the first is not read from the whole sound: its power
+    // averaged over a few cycles reads the first stage 3 to 7% fast, more
+    // than is stated for it. The partial's own decay has both stages.
+    if stages(&deep, r0 as f64).is_some() {
+        return Fig::No("the sound as a whole falls in two stages: its first stage is read from its partial (the decay row), not from here");
     }
     if too_fast(-fit.slope) {
         return fast;
@@ -1387,11 +1790,12 @@ fn spectral(
     tau: f64,
     ramp: f64,
     path_at: impl Fn(usize) -> f32,
+    other_bed: bool,
 ) -> (Fig, Fig, Fig, Fig, Fig) {
     let s = c.stft;
     let bin_hz = s.bin_hz();
     let none = |why: &'static str| (Fig::No(why), Fig::No(why), Fig::No(why), Fig::No(why), Fig::No(why));
-    let Some(bed) = bed_spectrum(s, start.saturating_sub(s.size / 4)) else {
+    let Some(bed) = bed_spectrum(s, start.saturating_sub(s.size / 4), other_bed) else {
         return none("the bed before it is not in the file: it starts too near the beginning");
     };
     let n = fb + 1 - fa;
@@ -1641,6 +2045,12 @@ fn tail(
     let slower = model((fit.slope + 3.0 * se as f32).min(-1e-6));
     let unsure_direct: f64 =
         (ta..tb).map(|i| (slower[i] - direct[i]).abs()).sum::<f64>() + 0.05 * (ta..tb).map(|i| direct[i]).sum::<f64>();
+    // The model is the decay carried on: where the level itself has left
+    // it by the time it is 20 dB down (a top held flat by clipping, a fall
+    // that is no exponential), what it says of the 400 ms after is off by
+    // as much again.
+    let off = ((level[direct_end] as f64).powi(2) / direct[direct_end].max(1e-30)).max(1e-3);
+    let unsure_direct = unsure_direct + (off.max(1.0 / off) - 1.0).min(1e3) * (ta..tb).map(|i| direct[i]).sum::<f64>();
     let width = (tb - ta) as f64;
     let span = (SR / (2.0 * cutoff)) as f64;
     let unsure_bed =
@@ -1838,6 +2248,11 @@ pub(crate) fn stages(points: &[(f64, f64)], r0: f64) -> Option<Stages> {
         }
     }
     let (miss, st) = best?;
+    // A first stage on the edge of the rates searched is where the search
+    // stopped, not a rate that was found.
+    if st.r1 > 2.4 * r0 || st.r1 < 0.42 * r0 {
+        return None;
+    }
     let lift = st.at_db(t_end) - (st.first_db() - st.r1 * t_end);
     (miss <= 0.5 * miss_one && miss_one - miss >= 0.5 && st.r2 < 0.6 * st.r1 && lift >= 2.0).then_some(st)
 }
@@ -1963,8 +2378,6 @@ pub(crate) fn tails(events: &mut [Event]) {
             // octave starting there is in the tail's band.
             j != i && t > e.start_s + 0.005 && t <= until && (12.0 * (hz / e.inside.end_hz).log2()).abs() < 12.0
         });
-        let (a, b) = e.inside.span_s;
-        let inside_it = starts.iter().enumerate().any(|(j, &(t0, t1, _))| j != i && t0 < b && t1 > a);
         // The one before it near its pitch was cut short by it: this one
         // starts on that one's ring, which its bed, its decay and its fall
         // are read against.
@@ -1974,15 +2387,22 @@ pub(crate) fn tails(events: &mut [Event]) {
                 let near = (12.0 * (starts[j].2 / e.inside.start_hz).log2()).abs() < 4.0;
                 near && (e.start_s - starts[j].1) < 0.05 && (c || starts[j].1 > e.start_s - 0.005)
             });
+        // Another event sounding while it does, at another pitch, is the
+        // gate's to weigh, figure by figure: by how loud it is against this
+        // one and whether it starts inside what the figure reads.
         if on_a_ring {
             e.inside.overlap = Some("it starts while the event before it near its pitch still rings");
-        } else if e.inside.overlap.is_none() && inside_it {
-            e.inside.overlap = Some("another event sounds while it does");
         }
         let x = &mut e.inside;
-        if !x.tail_clear {
-            x.tail_db = x.tail_db.withhold("another event within an octave of it starts in the 400 ms after it");
-        }
+        x.length = if x.lost {
+            Fig::No("the partial moves faster than its band follows it")
+        } else {
+            match x.overlap {
+                Some(o) if o.starts_with("the next event") => Fig::AtLeast(x.length.any().unwrap_or(0.0)),
+                Some(o) if o.starts_with("it starts while") || o.starts_with("its level falls and rises") => Fig::No(o),
+                _ => x.length,
+            }
+        };
         if let Some(why) = x.overlap {
             for f in [
                 &mut x.tonal_db,
@@ -2017,12 +2437,16 @@ pub(crate) fn tails(events: &mut [Event]) {
 }
 
 /// Echoes. Candidate intervals are where the band's spectrogram, the floor
-/// taken off, matches itself later in time; each event is then looked for
-/// again one and two intervals on, along its own partial: a repeat has to be
-/// a quieter copy of the event (its level curve shaped the same) and the
-/// second quieter than the first. The interval most events confirm wins; on
-/// one pitch on a grid, an interval on the grid's half steps cannot be told
-/// from the notes and is marked so.
+/// taken off, matches itself later in time. Spacing alone is never a
+/// repeat: each event is looked for again one interval on, along its own
+/// partial, and what is found there has to be a copy of it -- its
+/// demodulated wave correlating with the event's own over 30 ms, its level
+/// curve shaped the same, a peak of its own that rises out of a 3 dB dip
+/// (not the edge of whatever comes next) -- and quieter. An interval is a
+/// delay when that holds after three events or more and half of those that
+/// are not themselves repeats, the copies quieter by one step (within 2 dB
+/// of their median). On one pitch on a grid, an interval on the grid's
+/// half steps cannot be told from the notes and is marked so.
 pub(crate) fn delay(c: &Ctx, events: &[Event], band: (f32, f32)) -> Option<Delay> {
     if events.len() < 2 {
         return None;
@@ -2035,8 +2459,18 @@ pub(crate) fn delay(c: &Ctx, events: &[Event], band: (f32, f32)) -> Option<Delay
         .map(|(t, b)| (s.at(t, b).sqrt() - 2.0 * c.floor.at(t, b).sqrt()).max(0.0))
         .collect();
     let width = b1 - b0 + 1;
-    let mut lengths: Vec<f32> = events.iter().map(|e| e.end_s - e.start_s).collect();
-    let typical = median(&mut lengths);
+    // An event matches itself for as long as it holds its level: intervals
+    // are looked for from where the typical one is 10 dB down (an echo
+    // inside the event's own ring is still a rise out of a dip).
+    let mut falls: Vec<f32> = events
+        .iter()
+        .map(|e| {
+            let top = e.inside.level.iter().position(|v| *v >= -0.01).unwrap_or(0);
+            let down = e.inside.level[top..].iter().position(|v| *v < -10.0).unwrap_or(e.inside.level.len() - top);
+            down as f32 * 0.001
+        })
+        .collect();
+    let typical = median(&mut falls);
     let shortest = ((typical.max(0.04) / s.frame_s()) as usize).max(2);
     let longest = ((LONGEST_DELAY_S / s.frame_s()) as usize).min(frames / 2);
     if longest <= shortest + 4 {
@@ -2055,67 +2489,117 @@ pub(crate) fn delay(c: &Ctx, events: &[Event], band: (f32, f32)) -> Option<Delay
     let mut dev: Vec<f32> = m[shortest..].iter().map(|v| (v - base).abs()).collect();
     let mad = median(&mut dev);
     let near = ((0.02 / s.frame_s()) as usize).max(1);
+    // Where the match stands over its middle by two of its own deviations
+    // and is the most within 20 ms: only a place to look. What makes an
+    // interval a delay is decided on the events, below.
     let stands = |d: usize| {
-        m[d] > base + 6.0 * mad
+        m[d] > base + 2.0 * mad
             && m[d] > 0.03
             && (d.saturating_sub(near).max(shortest)..=(d + near).min(longest)).all(|u| m[u] <= m[d])
     };
     let mut candidates: Vec<usize> = (shortest..=longest).filter(|&d| stands(d)).collect();
-    candidates.sort_by(|a, b| m[*b].total_cmp(&m[*a]));
+    candidates.sort_by(|a, b| m[*b].total_cmp(&m[*a]).then(a.cmp(b)));
     candidates.truncate(8);
+    // And where three pairs of events or more, the later the quieter and
+    // near the earlier one's pitch, are one interval apart: a delay's
+    // repeats are events too.
+    let level_of = |e: &Event| db(e.inside.alone.peak_power);
+    let mut apart: Vec<f32> = Vec::new();
+    for (i, e) in events.iter().enumerate() {
+        for f in &events[i + 1..] {
+            let d = f.start_s - e.start_s;
+            if d > LONGEST_DELAY_S {
+                break;
+            }
+            let near_pitch = (12.0 * (f.inside.start_hz / e.inside.start_hz).log2()).abs() < 1.0;
+            if d >= shortest as f32 * s.frame_s() && near_pitch && level_of(f) < level_of(e) - 1.0 {
+                apart.push(d);
+            }
+        }
+    }
+    apart.sort_by(f32::total_cmp);
+    let mut i = 0;
+    while i < apart.len() {
+        let j = (i..apart.len()).find(|&j| apart[j] > apart[i] + 0.006).unwrap_or(apart.len());
+        if j - i >= 3 {
+            let d = ((apart[(i + j) / 2] / s.frame_s()).round() as usize).clamp(shortest, longest);
+            if !candidates.iter().any(|c| c.abs_diff(d) <= near) {
+                candidates.push(d);
+            }
+        }
+        i = j;
+    }
 
     let look = samples(15.0) + s.hop;
     let onsets: Vec<usize> = events.iter().map(|e| (e.start_s * SR) as usize).collect();
     let lands_on_note = |n: usize| onsets.iter().any(|&o| o.abs_diff(n) <= look);
+    let level_db = level_of;
     let mut best: Option<(usize, Delay)> = None;
     let mut all: Vec<Delay> = Vec::new();
     for &d in &candidates {
         let lag = d as f64 * s.hop as f64;
-        let mut intervals = Vec::new();
-        let (mut firsts, mut nexts) = (Vec::new(), Vec::new());
+        // The events that are themselves one interval after a louder one
+        // near their pitch: repeats, at this interval, not sources.
+        let is_repeat = |j: usize| {
+            events[..j].iter().enumerate().any(|(i, f)| {
+                onsets[j].abs_diff(onsets[i] + lag as usize) <= look
+                    && level_db(&events[j]) < level_db(f) - 1.0
+                    && (12.0 * (events[j].inside.start_hz / f.inside.start_hz).log2()).abs() < 1.0
+            })
+        };
+        let sources = (0..events.len()).filter(|&j| !is_repeat(j)).count();
+        let mut found: Vec<(f32, f32, Option<f32>)> = Vec::new();
         for e in events {
             let peak_n = (e.start_s * SR) as usize + samples(e.inside.attack_ms.any().unwrap_or(0.0));
             let cutoff = cutoff_for(e.inside.start_hz);
-            let Some((own, own_at, own_curve)) = echo(c, e, 0.0, peak_n, look, cutoff) else { continue };
-            let floor = own * 10f32.powf(-e.inside.over_bed_db / 20.0);
-            let Some((one, at, one_curve)) = echo(c, e, lag, peak_n + lag as usize, look, cutoff) else { continue };
-            // A quieter copy: at least 1 dB down, shaped like the event, and
-            // a rise of its own -- the level dips 3 dB under it on the way
-            // there. A decay is shaped like itself later on, and is no echo.
-            if one < 2.0 * floor || one > 0.89 * own || shape_match(&own_curve, &one_curve) < 0.8 {
+            let Some(own) = echo(c, e, 0.0, peak_n, look, cutoff) else { continue };
+            let floor = own.level * 10f32.powf(-e.inside.over_bed_db / 20.0);
+            let Some(one) = echo(c, e, lag, peak_n + lag as usize, look, cutoff) else { continue };
+            // A quieter copy: at least 1 dB down, a peak of its own inside
+            // where it was looked for, shaped like the event, and the same
+            // wave. A decay is shaped like itself later on, and the rise
+            // of the next note is no peak: neither is an echo.
+            if one.level < 2.0 * floor || one.level > 0.89 * own.level || one.at_edge {
                 continue;
             }
-            if !dips_before(c, e, lag, own_at, at, one, cutoff) {
+            if shape_match(&own.curve, &one.curve) < 0.8 || wave_match(&own.wave, &one.wave) < 0.8 {
+                continue;
+            }
+            if !dips_before(c, e, lag, own.at, one.at, one.level, cutoff) {
                 continue;
             }
             let second = echo(c, e, 2.0 * lag, peak_n + 2 * lag as usize, look, cutoff);
-            if let Some((two, _, _)) = second {
+            let mut next = None;
+            if let Some(two) = second {
                 // The next repeat quieter again, unless a note of its own lands there.
-                if two > 1.12 * one && !lands_on_note((e.start_s * SR) as usize + 2 * lag as usize) {
+                if two.level > 1.12 * one.level && !lands_on_note((e.start_s * SR) as usize + 2 * lag as usize) {
                     continue;
                 }
-                if two >= 2.0 * floor && two <= 0.89 * one {
-                    nexts.push(20.0 * (two / one).log10());
+                if two.level >= 2.0 * floor && two.level <= 0.89 * one.level && !two.at_edge {
+                    next = Some(20.0 * (two.level / one.level).log10());
                 }
             }
-            firsts.push(20.0 * (one / own).log10());
-            intervals.push((at as f32 - own_at as f32) * 1000.0 / SR);
+            found.push((20.0 * (one.level / own.level).log10(), (one.at as f32 - own.at as f32) * 1000.0 / SR, next));
         }
-        if firsts.len() < 2 || firsts.len() * 10 < events.len() * 3 {
+        // Quieter by one step: the copies within 2 dB of their median.
+        let step = median(&mut found.iter().map(|f| f.0).collect::<Vec<_>>());
+        found.retain(|f| (f.0 - step).abs() <= 2.0);
+        if found.len() < 3 || found.len() * 2 < sources {
             continue;
         }
-        let found = Delay {
-            interval_ms: median(&mut intervals),
-            first_db: median(&mut firsts),
+        let mut nexts: Vec<f32> = found.iter().filter_map(|f| f.2).collect();
+        let this = Delay {
+            interval_ms: median(&mut found.iter().map(|f| f.1).collect::<Vec<_>>()),
+            first_db: step,
             per_repeat_db: (nexts.len() >= 2).then(|| median(&mut nexts)),
-            confirmed: firsts.len(),
+            confirmed: found.len(),
             of: events.len(),
             ambiguous: None,
         };
-        if best.as_ref().is_none_or(|(_, b)| found.confirmed > b.confirmed) {
-            best = Some((d, found.clone()));
+        if best.as_ref().is_none_or(|(_, b)| this.confirmed > b.confirmed) {
+            best = Some((d, this.clone()));
         }
-        all.push(found);
+        all.push(this);
     }
     let (_, mut found) = best?;
     // Twice the delay is its second repeat, and matches too: half of what
@@ -2127,13 +2611,28 @@ pub(crate) fn delay(c: &Ctx, events: &[Event], band: (f32, f32)) -> Option<Delay
     }
     // One pitch on a grid: an interval on the grid's half steps lands where
     // the notes and each other's repeats are, and is not told from them.
-    let mut hz: Vec<f32> = events.iter().map(|e| e.inside.start_hz).collect();
+    // The notes are the events that are not themselves a quieter copy one
+    // interval after another.
+    let interval_s = found.interval_ms * 0.001;
+    let notes: Vec<&Event> = events
+        .iter()
+        .enumerate()
+        .filter(|(j, e)| {
+            !events[..*j].iter().any(|f| {
+                (e.start_s - f.start_s - interval_s).abs() <= 0.018
+                    && level_db(e) < level_db(f) - 1.0
+                    && (12.0 * (e.inside.start_hz / f.inside.start_hz).log2()).abs() < 1.0
+            })
+        })
+        .map(|(_, e)| e)
+        .collect();
+    let mut hz: Vec<f32> = notes.iter().map(|e| e.inside.start_hz).collect();
     let mid_hz = median(&mut hz);
-    let one_pitch = events.iter().filter(|e| (12.0 * (e.inside.start_hz / mid_hz).log2()).abs() < 1.0).count() * 5
-        >= events.len() * 4;
-    let mut gaps: Vec<f32> = events.windows(2).map(|w| (w[1].start_s - w[0].start_s) * 1000.0).collect();
+    let one_pitch = notes.iter().filter(|e| (12.0 * (e.inside.start_hz / mid_hz).log2()).abs() < 1.0).count() * 5
+        >= notes.len() * 4;
+    let mut gaps: Vec<f32> = notes.windows(2).map(|w| (w[1].start_s - w[0].start_s) * 1000.0).collect();
     let ioi = median(&mut gaps);
-    let on_grid = gaps.iter().filter(|g| (*g / ioi - 1.0).abs() < 0.05).count() * 2 >= gaps.len();
+    let on_grid = !gaps.is_empty() && gaps.iter().filter(|g| (*g / ioi - 1.0).abs() < 0.05).count() * 2 >= gaps.len();
     let tol = to_ms(look);
     let half_steps = found.interval_ms / (0.5 * ioi);
     if one_pitch && on_grid && ioi > 0.0 && (half_steps - half_steps.round()).abs() * 0.5 * ioi < tol {
@@ -2141,15 +2640,15 @@ pub(crate) fn delay(c: &Ctx, events: &[Event], band: (f32, f32)) -> Option<Delay
             Some("its interval is a multiple of half the note spacing, on one pitch: it cannot be told from the notes");
     } else {
         // On any pitches: when most events have another starting one
-        // interval on, about as loud over its floor as they are, that is
-        // the next note, not a repeat.
+        // interval on, about as loud as they are, that is the next note,
+        // not a repeat.
         let mut diffs: Vec<f32> = events
             .iter()
             .filter_map(|e| {
                 events
                     .iter()
                     .find(|f| ((f.start_s - e.start_s) * 1000.0 - found.interval_ms).abs() < tol)
-                    .map(|f| f.over_floor_db - e.over_floor_db)
+                    .map(|f| level_db(f) - level_db(e))
             })
             .collect();
         if diffs.len() * 2 >= events.len() && median(&mut diffs) > -1.5 {
@@ -2158,6 +2657,34 @@ pub(crate) fn delay(c: &Ctx, events: &[Event], band: (f32, f32)) -> Option<Delay
         }
     }
     Some(found)
+}
+
+/// Mark the events that are repeats of an earlier one: a whole number of
+/// delay intervals after it (within 18 ms), near its pitch, and quieter
+/// than it by the delay's steps (within 4 dB of the first repeat's loss
+/// and what each later one loses). A repeat of a repeat is a repeat of its
+/// source.
+pub(crate) fn mark_repeats(events: &mut [Event], delay: Option<&Delay>) {
+    let Some(d) = delay.filter(|d| d.ambiguous.is_none() && d.first_db <= -1.5) else { return };
+    let look_s = 0.018;
+    let level: Vec<f32> = events.iter().map(|e| db(e.inside.alone.peak_power)).collect();
+    let per = d.per_repeat_db.unwrap_or(d.first_db);
+    for j in 1..events.len() {
+        // One interval on, or several where the repeats between were not
+        // events of their own (under another note, or under the threshold).
+        let source = (0..j).find(|&i| {
+            let near_pitch = (12.0 * (events[j].inside.start_hz / events[i].inside.start_hz).log2()).abs() < 1.0;
+            near_pitch
+                && (1..=6).any(|k| {
+                    let after = events[j].start_s - events[i].start_s - k as f32 * d.interval_ms * 0.001;
+                    let step = d.first_db + (k - 1) as f32 * per;
+                    after.abs() <= look_s && (level[j] - level[i] - step).abs() <= 4.0
+                })
+        });
+        if let Some(i) = source {
+            events[j].repeat_of = Some(events[i].repeat_of.unwrap_or(i));
+        }
+    }
 }
 
 /// Repeats are looked for up to this far after an event.
@@ -2198,19 +2725,60 @@ pub(crate) fn dips_before(c: &Ctx, e: &Event, shift: f64, a: usize, b: usize, on
     i < j && (i..j).any(|k| tr.level(k) < one / 1.41)
 }
 
+/// How alike two stretches of a demodulated wave are, whatever the phase
+/// and the level between them: the size of their complex correlation. A
+/// copy of an event reads 1; noise, or another note's rise, does not.
+fn wave_match(a: &[(f32, f32)], b: &[(f32, f32)]) -> f32 {
+    let n = a.len().min(b.len());
+    if n < 8 {
+        return 0.0;
+    }
+    let (mut re, mut im, mut aa, mut bb) = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
+    for (x, y) in a[..n].iter().zip(&b[..n]) {
+        let (x, y) = ((x.0 as f64, x.1 as f64), (y.0 as f64, y.1 as f64));
+        re += x.0 * y.0 + x.1 * y.1;
+        im += x.1 * y.0 - x.0 * y.1;
+        aa += x.0 * x.0 + x.1 * x.1;
+        bb += y.0 * y.0 + y.1 * y.1;
+    }
+    if aa <= 0.0 || bb <= 0.0 {
+        return 0.0;
+    }
+    ((re * re + im * im).sqrt() / (aa * bb).sqrt()) as f32
+}
+
+/// What is found along an event's partial one shift later.
+struct Echo {
+    /// Its level at its loudest within the look, and the sample that is on.
+    level: f32,
+    at: usize,
+    /// Its loudest is on the edge of where it was looked for and the level
+    /// goes on rising past it: the side of something else, not a peak.
+    at_edge: bool,
+    /// The level from the peak over the next 30 ms, every millisecond.
+    curve: Vec<f32>,
+    /// The demodulated wave over the same 30 ms, eight times a millisecond.
+    wave: Vec<(f32, f32)>,
+}
+
 /// The level along `e`'s partial moved `shift` samples later, at its
-/// loudest within `look` samples of `around`, where that is, and the level
-/// curve from there over the next 30 ms, every millisecond.
-fn echo(c: &Ctx, e: &Event, shift: f64, around: usize, look: usize, cutoff: f32) -> Option<(f32, usize, Vec<f32>)> {
+/// loudest within `look` samples of `around`.
+fn echo(c: &Ctx, e: &Event, shift: f64, around: usize, look: usize, cutoff: f32) -> Option<Echo> {
     let pad = (2.0 * SR / cutoff) as usize + look + samples(30.0);
     let (from, to) = (around.saturating_sub(pad), (around + pad).min(c.mono.len()));
     if around + look >= c.mono.len() || to <= from + 2 * look {
         return None;
     }
     let tr = track(c, &e.ridge, c.stft.hop, shift, from, to, cutoff);
-    let (a, b) = (around.saturating_sub(look).saturating_sub(from), (around + look - from).min(tr.l.len() - 1));
+    let last = tr.l.len() - 1;
+    let (a, b) = (around.saturating_sub(look).saturating_sub(from).min(last), (around + look - from).min(last));
     let (i, v) = (a..=b).fold((a, 0.0f32), |m, i| if tr.level(i) > m.1 { (i, tr.level(i)) } else { m });
-    let curve: Vec<f32> =
-        (i..(i + samples(30.0)).min(tr.l.len())).step_by(samples(1.0).max(1)).map(|k| tr.level(k)).collect();
-    Some((v, from + i, curve))
+    // Still rising a millisecond past the edge: not a peak.
+    let past = samples(1.0).max(1);
+    let at_edge =
+        (i + past > b && tr.level((i + past).min(last)) > v) || (i < a + past && tr.level(i.saturating_sub(past)) > v);
+    let end = (i + samples(30.0)).min(tr.l.len());
+    let curve: Vec<f32> = (i..end).step_by(samples(1.0).max(1)).map(|k| tr.level(k)).collect();
+    let wave: Vec<(f32, f32)> = (i..end).step_by(samples(0.125).max(1)).map(|k| tr.mono(k)).collect();
+    Some(Echo { level: v, at: from + i, at_edge, curve, wave })
 }

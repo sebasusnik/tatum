@@ -22,15 +22,53 @@ pub struct Measure {
     /// measure's own unit, or as a ratio when `ratio`.
     pub least: f32,
     pub ratio: bool,
-    /// What one event's reading can be off by inside the measure's domain:
-    /// with fewer than `FEW` events on a side there is no spread to hold a
-    /// difference against, and it has to be larger than this.
-    pub error: f32,
+    /// What one reading of it can be off by where it is a value: its
+    /// stated tolerance, in its unit or as a ratio. Two files differ in it
+    /// only past both readings' tolerances together and `MARGIN` more.
+    pub tol: f32,
 }
 
-/// Under this many events on either side, differences are held against
-/// each measure's own error, not against A's spread.
+/// A difference between two files is one only past the sum of both
+/// readings' tolerances times this.
+pub const MARGIN: f32 = 1.5;
+
+/// Under this many events with the figure as a value (or as a bound) on
+/// either side, nothing is said about a difference in it.
+pub const MIN_EVENTS: usize = 3;
+
+/// How many events a figure read once for a whole file counts as.
 pub const FEW: usize = 4;
+
+/// The difference a row has to show: past both tolerances and the margin,
+/// and never under the least worth a line.
+pub fn gate(least: f32, ratio: bool, tol_a: f32, tol_b: f32) -> f32 {
+    if ratio {
+        least.max((MARGIN * (tol_a.max(1.0).ln() + tol_b.max(1.0).ln())).exp())
+    } else {
+        least.max(MARGIN * (tol_a + tol_b))
+    }
+}
+
+/// A figure that has a second, independent estimator: a difference in it
+/// is said only when the second shows it too. `same`: the two move the
+/// same way (a Q by decay and a Q by width; a faster decay is a shorter
+/// fall). `strict`: with the second not measurable on both files, nothing
+/// is said; otherwise the first stands alone there.
+pub struct Second {
+    pub key: &'static str,
+    pub by: &'static str,
+    pub same: bool,
+    pub strict: bool,
+}
+
+pub const SECONDS: &[Second] = &[
+    Second { key: "decay_db_ms", by: "t20_ms", same: false, strict: true },
+    Second { key: "t20_ms", by: "decay_db_ms", same: false, strict: true },
+    Second { key: "ring_q", by: "q", same: true, strict: true },
+    Second { key: "q", by: "ring_q", same: true, strict: true },
+    Second { key: "whole_decay_db_ms", by: "decay_db_ms", same: true, strict: false },
+    Second { key: "tail_db", by: "stage2_db", same: true, strict: false },
+];
 
 #[allow(clippy::too_many_arguments)]
 const fn m(
@@ -40,58 +78,75 @@ const fn m(
     get: fn(&Event) -> Fig,
     least: f32,
     ratio: bool,
-    error: f32,
+    tol: f32,
 ) -> Measure {
-    Measure { key, label, unit, get, least, ratio, error }
+    Measure { key, label, unit, get, least, ratio, tol }
 }
 
 fn length(e: &Event) -> Fig {
-    let ms = (e.end_s - e.start_s) * 1000.0;
-    if e.inside.lost {
-        Fig::No("the partial moves faster than its band follows it")
-    } else if e.inside.overlap.is_some_and(|o| o.starts_with("the next event")) {
-        Fig::AtLeast(ms)
-    } else if let Some(why) =
-        e.inside.overlap.filter(|o| o.starts_with("it starts while") || o.starts_with("its level falls and rises"))
-    {
-        Fig::No(why)
-    } else {
-        Fig::Value(ms)
+    e.inside.length
+}
+
+/// What an event stands over in its band is a bed only when it holds:
+/// the ring of the event before it, still falling, is that event.
+fn over_bed(e: &Event) -> Fig {
+    match e.inside.overlap {
+        Some(o) if o.starts_with("it starts while") => Fig::No(
+            "what sounds in its band before it is falling: the event before it still rings there, and that is no bed",
+        ),
+        _ => Fig::Value(e.inside.over_bed_db),
     }
 }
 
 pub const MEASURES: &[Measure] = &[
-    m("over_floor_db", "over its floor", "dB", |e| Fig::Value(e.over_floor_db), 4.0, false, 6.0),
-    m("length_ms", "length", "ms", length, 1.3, true, 1.5),
-    m("attack_ms", "attack 10-90%", "ms", |e| e.inside.attack_ms, 1.5, true, 1.6),
-    m("burst_db", "burst over the resonance", "dB", |e| e.inside.burst_db, 4.0, false, 8.0),
-    m("t20_ms", "fall to -20 dB", "ms", |e| e.inside.t20_ms, 1.3, true, 1.3),
-    m("t40_ms", "fall to -40 dB", "ms", |e| e.inside.t40_ms, 1.3, true, 1.3),
-    m("decay_db_ms", "decay (its first stage)", "dB/ms", |e| e.inside.decay_db_ms, 1.3, true, 1.3),
-    m("decay_r2", "decay straightness", "r2", |e| e.inside.decay_r2, 0.1, false, 0.2),
-    m("stage2_db", "second stage, at the peak", "dB", |e| e.inside.stage2_db, 4.0, false, 4.0),
-    m("stage2_decay_db_ms", "second stage's decay", "dB/ms", |e| e.inside.stage2_decay_db_ms, 1.3, true, 1.3),
-    m("whole_decay_db_ms", "decay of the whole sound", "dB/ms", |e| e.inside.whole_decay_db_ms, 1.3, true, 1.3),
-    m("start_hz", "start pitch", "Hz", |e| e.inside.start, 1.12, true, 1.12),
-    m("end_hz", "end pitch", "Hz", |e| e.inside.end, 1.12, true, 1.12),
-    m("bend_st", "bend", "st", |e| e.inside.bend, 1.0, false, 2.0),
-    m("abs_bend_st", "bend, either way", "st", |e| abs(e.inside.bend), 1.0, false, 2.0),
-    m("bandwidth_hz", "-3 dB width", "Hz", |e| e.inside.bandwidth_hz, 1.4, true, 1.5),
-    m("q", "Q (f / width)", "", |e| e.inside.q, 1.4, true, 1.5),
-    m("ring_q", "Q (from the decay)", "", |e| e.inside.ring_q, 1.4, true, 1.4),
-    m("tonal_db", "partial over the rest", "dB", |e| e.inside.tonal_db, 3.0, false, 6.0),
-    m("h2_db", "2nd harmonic", "dB", |e| e.inside.h2_db, 5.0, false, 6.0),
-    m("h3_db", "3rd harmonic", "dB", |e| e.inside.h3_db, 5.0, false, 6.0),
-    m("over_bed_db", "over the bed in its band", "dB", |e| Fig::Value(e.inside.over_bed_db), 4.0, false, 4.0),
-    m("in_mix_db", "against the whole mix", "dB", |e| e.inside.in_mix_db, 3.0, false, 4.0),
-    m("pan_db", "left over right", "dB", |e| Fig::Value(e.inside.pan_db), 2.0, false, 2.0),
-    m("off_centre_db", "off centre, either side", "dB", |e| Fig::Value(e.inside.pan_db.abs()), 2.0, false, 2.0),
-    m("side_mid_db", "side over mid in its band", "dB", |e| e.inside.side_mid_db, 4.0, false, 6.0),
-    m("corr", "L/R correlation in its band", "", |e| e.inside.corr, 0.15, false, 0.3),
-    m("tail_db", "tail beyond its decay", "dB", |e| e.inside.tail_db, 4.0, false, 6.0),
-    m("centroid_hz", "centroid at the peak", "Hz", |e| e.inside.centroid_hz, 1.25, true, 1.25),
-    m("centroid_move_st", "centroid by -12 dB", "st", |e| e.inside.centroid_move_st, 2.0, false, 3.0),
+    m("over_floor_db", "over its floor", "dB", |e| Fig::Value(e.over_floor_db), 4.0, false, 2.0),
+    m("length_ms", "length", "ms", length, 1.3, true, 1.1),
+    m("attack_ms", "attack 10-90%", "ms", |e| e.inside.attack_ms, 1.5, true, 1.1),
+    m("burst_db", "burst over the resonance", "dB", |e| e.inside.burst_db, 4.0, false, 2.0),
+    m("t20_ms", "fall to -20 dB", "ms", |e| e.inside.t20_ms, 1.3, true, 1.05),
+    m("t40_ms", "fall to -40 dB", "ms", |e| e.inside.t40_ms, 1.3, true, 1.08),
+    m("decay_db_ms", "decay (its first stage)", "dB/ms", |e| e.inside.decay_db_ms, 1.3, true, 1.03),
+    m("decay_r2", "decay straightness", "r2", |e| e.inside.decay_r2, 0.1, false, 0.05),
+    m("stage2_db", "second stage, at the peak", "dB", |e| e.inside.stage2_db, 4.0, false, 1.5),
+    m("stage2_decay_db_ms", "second stage's decay", "dB/ms", |e| e.inside.stage2_decay_db_ms, 1.3, true, 1.05),
+    m("whole_decay_db_ms", "decay of the whole sound", "dB/ms", |e| e.inside.whole_decay_db_ms, 1.3, true, 1.05),
+    m("start_hz", "start pitch", "Hz", |e| e.inside.start, 1.12, true, 1.015),
+    m("end_hz", "end pitch", "Hz", |e| e.inside.end, 1.12, true, 1.015),
+    m("bend_st", "bend", "st", |e| e.inside.bend, 1.0, false, 0.3),
+    m("abs_bend_st", "bend, either way", "st", |e| abs(e.inside.bend), 1.0, false, 0.3),
+    m("bandwidth_hz", "-3 dB width", "Hz", |e| e.inside.bandwidth_hz, 1.4, true, 1.05),
+    m("q", "Q (f / width)", "", |e| e.inside.q, 1.4, true, 1.05),
+    m("ring_q", "Q (from the decay)", "", |e| e.inside.ring_q, 1.4, true, 1.03),
+    m("tonal_db", "partial over the rest", "dB", |e| e.inside.tonal_db, 3.0, false, 1.0),
+    m("h2_db", "2nd harmonic", "dB", |e| e.inside.h2_db, 5.0, false, 2.0),
+    m("h3_db", "3rd harmonic", "dB", |e| e.inside.h3_db, 5.0, false, 2.0),
+    m("over_bed_db", "over the bed in its band", "dB", over_bed, 4.0, false, 1.5),
+    m("in_mix_db", "against the whole mix", "dB", |e| e.inside.in_mix_db, 3.0, false, 1.5),
+    m("pan_db", "left over right", "dB", |e| Fig::Value(e.inside.pan_db), 2.0, false, 0.5),
+    m("off_centre_db", "off centre, either side", "dB", |e| Fig::Value(e.inside.pan_db.abs()), 2.0, false, 0.5),
+    m("side_mid_db", "side over mid in its band", "dB", |e| e.inside.side_mid_db, 4.0, false, 2.0),
+    m("corr", "L/R correlation in its band", "", |e| e.inside.corr, 0.15, false, 0.1),
+    m("tail_db", "tail beyond its decay", "dB", |e| e.inside.tail_db, 4.0, false, 1.5),
+    m("centroid_hz", "centroid at the peak", "Hz", |e| e.inside.centroid_hz, 1.25, true, 1.05),
+    m("centroid_move_st", "centroid by -12 dB", "st", |e| e.inside.centroid_move_st, 2.0, false, 1.0),
 ];
+
+/// One reading's tolerance in a file: a glide's start is read within 8%
+/// (and its bend within 1.5 st), a steady note's within 1.5%. A bound has
+/// none: it is what holds whatever the reading was off by.
+fn tol_in(r: &Report, me: &Measure) -> f32 {
+    if matches!(population(r, me), Summary::AtMost(..) | Summary::AtLeast(..)) {
+        return if me.ratio { 1.0 } else { 0.0 };
+    }
+    let mut bends: Vec<f32> = r.events.iter().map(|e| e.inside.bend_st.abs()).collect();
+    bends.sort_by(f32::total_cmp);
+    let glides = bends.get(bends.len() / 2).is_some_and(|b| *b > 1.0);
+    match me.key {
+        "start_hz" if glides => 1.08,
+        "bend_st" | "abs_bend_st" if glides => 1.5,
+        _ => me.tol,
+    }
+}
 
 fn abs(f: Fig) -> Fig {
     match f {
@@ -124,13 +179,16 @@ impl Summary {
     }
 }
 
-/// The events a measure is taken over.
-fn over(r: &Report) -> Vec<&Event> {
-    r.events.iter().collect()
+/// The events a measure is taken over: every event that is not the echo
+/// of another. A delay's repeats are found as events too; they are the
+/// delay's, and a file with a delay on it does not have more notes, nor
+/// quieter ones.
+pub fn heard(r: &Report) -> Vec<&Event> {
+    r.events.iter().filter(|e| e.repeat_of.is_none()).collect()
 }
 
 pub fn population(r: &Report, measure: &Measure) -> Summary {
-    summarize(over(r).into_iter().map(measure.get))
+    summarize(heard(r).into_iter().map(measure.get))
 }
 
 pub fn summarize(figs: impl Iterator<Item = Fig>) -> Summary {
@@ -201,16 +259,29 @@ fn fig_cell(f: Fig) -> String {
 }
 
 fn head(r: &Report, name: &str) -> String {
-    format!(
+    let repeats = r.events.len() - heard(r).len();
+    let mut o = format!(
         "{name}: {:.1} s, {} event{} in {:.0}-{:.0} Hz ({}), {} a second",
         r.seconds,
-        r.events.len(),
-        if r.events.len() == 1 { "" } else { "s" },
+        heard(r).len(),
+        if heard(r).len() == 1 { "" } else { "s" },
         r.band.0,
         r.band.1,
         if r.band_given { "the band given" } else { "where the onsets are" },
-        n(r.events.len() as f32 / r.seconds.max(1e-3))
-    )
+        n(heard(r).len() as f32 / r.seconds.max(1e-3))
+    );
+    if repeats > 0 {
+        let _ = write!(o, "; {repeats} more are repeats of those (a delay) and are not counted or measured as events");
+    }
+    if r.missed > 0 {
+        let _ = write!(
+            o,
+            "; {} more onset{} within 12 dB of the events stand under the event threshold (`--threshold`) and are not events",
+            r.missed,
+            if r.missed == 1 { "" } else { "s" }
+        );
+    }
+    o
 }
 
 fn shapes(r: &Report) -> String {
@@ -276,6 +347,19 @@ fn summary_cells(s: &Summary, unit: &str) -> (String, String, String) {
     }
 }
 
+/// The numbers behind a reason the gate gave, from the first event it gave
+/// it on.
+fn example(r: &Report, me: &Measure, why: &str) -> String {
+    if !super::gate::is_gate_reason(why) {
+        return String::new();
+    }
+    heard(r)
+        .into_iter()
+        .filter(|e| matches!((me.get)(e), Fig::No(w) if w == why))
+        .find_map(|e| e.inside.detail(me.key).map(|w| format!(" (the event at {:.3} s: {w})", e.start_s)))
+        .unwrap_or_default()
+}
+
 /// What `tatum events <wav>` prints.
 pub fn describe(r: &Report, name: &str, first: usize) -> String {
     let mut o = String::new();
@@ -288,7 +372,7 @@ pub fn describe(r: &Report, name: &str, first: usize) -> String {
         for me in MEASURES {
             let s = population(r, me);
             if let Summary::No(why) = s {
-                let _ = writeln!(o, "  {:<26} not measurable here: {why}", me.label);
+                let _ = writeln!(o, "  {:<26} not measurable here: {why}{}", me.label, example(r, me, why));
                 continue;
             }
             let (mid, range, count) = summary_cells(&s, me.unit);
@@ -311,13 +395,21 @@ pub fn describe(r: &Report, name: &str, first: usize) -> String {
         if alone < r.events.len() {
             let _ = writeln!(
                 o,
-                "  {:<26} {} of {} events overlap another: purity, harmonics, centroid, tail and width are not read on those",
+                "  {:<26} {} of {} events overlap another near their pitch: purity, harmonics, centroid, tail and width are not read on those",
                 "overlap",
                 r.events.len() - alone,
                 r.events.len()
             );
         }
-        let _ = writeln!(o, "first {} events", first.min(r.events.len()));
+        let gated = r.events.iter().filter(|e| e.inside.refused.is_empty()).count();
+        let _ = writeln!(
+            o,
+            "  {:<26} {} of {} events pass every check of the isolation gate; a figure refused on an event is `-` below and says why above",
+            "alone",
+            gated,
+            r.events.len()
+        );
+        let _ = writeln!(o, "first {} events", first.min(heard(r).len()));
         let _ = writeln!(
             o,
             "  {:>3} {:>8} {:>7} {:>7} {:>7} {:>7} {:>6} {:>7} {:>6} {:>6} {:>6} {:>6} {:>6} {:>6}",
@@ -336,7 +428,7 @@ pub fn describe(r: &Report, name: &str, first: usize) -> String {
             "L-R",
             "tail"
         );
-        for (i, e) in r.events.iter().take(first).enumerate() {
+        for (i, e) in heard(r).into_iter().take(first).enumerate() {
             let x = &e.inside;
             let _ = writeln!(
                 o,
@@ -407,8 +499,10 @@ fn describe_sustained(s: &Sustained) -> String {
         Some(h) => {
             let _ = writeln!(
                 o,
-                "  partials over the rest     {:.1} dB; between them, {:.0} dB under the strongest (per bin)",
-                h, s.noise_db
+                "  partials over the rest     {}{:.1} dB; between them, {:.0} dB under the strongest (per bin)",
+                if h >= HNR_TOP_DB { "> " } else { "" },
+                h,
+                s.noise_db
             );
         }
         None => {
@@ -460,15 +554,24 @@ pub struct Row {
     pub b: Summary,
     /// B less A; for a ratio measure, B over A. Only between two spreads.
     pub difference: Option<f32>,
-    /// Where one side is a bound: the least B is past A by (B less A, or B
-    /// over A), when the bound alone decides it; `None` when it does not.
+    /// Where one side is a bound and the other a value: the least B is
+    /// past A by (B less A, or B over A), when the bound alone decides it;
+    /// `None` when it does not.
     pub at_least: Option<f32>,
     pub ratio: bool,
-    /// Off by enough to matter: outside A's own spread and by more than the
-    /// measure's least, or, with few events, by more than its own error.
+    /// A difference to speak of: both sides values (or a bound against a
+    /// value that decides) from `MIN_EVENTS` events or more each, each
+    /// median outside the other's middle half, off by more than both
+    /// readings' tolerances and the margin, and shown by the figure's
+    /// second estimator where it has one.
     pub flagged: bool,
-    /// How many times the gate it is: what the advice is sorted by.
+    /// Off by all that, but the second estimator (its label) does not show
+    /// it: nothing is said.
+    pub unconfirmed: Option<&'static str>,
+    /// How many times the gate it is: what the lines are sorted by.
     pub weight: f32,
+    /// Which way: 1 when B is past A, -1 when short of it, 0 when neither.
+    pub way: i8,
 }
 
 /// What a summary says the median lies between: a spread's middle half,
@@ -482,10 +585,23 @@ fn range_of(s: &Summary) -> Option<(f32, f32)> {
     }
 }
 
-/// Where a side is a bound: how far B is past A for certain, signed (B less
-/// A, or B over A for a ratio), and how many gates that is; `None` when the
-/// bound leaves it open. "Under -30 dB" against -12 dB is at least 18 more.
+/// How many events a summary stands on.
+fn count_of(s: &Summary) -> usize {
+    match *s {
+        Summary::Spread(x) => x.n,
+        Summary::AtMost(_, k) | Summary::AtLeast(_, k) => k,
+        Summary::No(_) => 0,
+    }
+}
+
+/// A bound against a value: how far B is past A for certain, signed (B
+/// less A, or B over A for a ratio), and how many gates that is; `None`
+/// when the bound leaves it open, or when both sides are bounds. "Under
+/// -30 dB" against -12 dB is at least 18 more.
 fn decided(a: &Summary, b: &Summary, gate: f32, ratio: bool) -> Option<(f32, f32)> {
+    if a.spread().is_none() && b.spread().is_none() {
+        return None;
+    }
     let ((alo, ahi), (blo, bhi)) = (range_of(a)?, range_of(b)?);
     if ratio {
         let up = (blo > 0.0 && ahi > 0.0 && ahi.is_finite()).then(|| blo / ahi).filter(|r| *r >= gate);
@@ -498,36 +614,32 @@ fn decided(a: &Summary, b: &Summary, gate: f32, ratio: bool) -> Option<(f32, f32
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn row(key: &str, label: &str, unit: &'static str, a: Summary, b: Summary, least: f32, ratio: bool, error: f32) -> Row {
+fn row(key: &str, label: &str, unit: &'static str, a: Summary, b: Summary, gate: f32, ratio: bool) -> Row {
     let (av, bv) = (a.spread(), b.spread());
-    // A difference is held against the larger of the least worth a line and
-    // what one event's reading can be off by: a bias every event shares is
-    // not in A's spread.
-    let gate = error.max(least);
+    let enough = count_of(&a) >= MIN_EVENTS && count_of(&b) >= MIN_EVENTS;
     let mut at_least = None;
-    let (difference, weight, flagged) = match (av, bv) {
+    let (difference, weight, flagged, way) = match (av, bv) {
         (Some(x), Some(y)) => {
-            let few = x.n < FEW || y.n < FEW;
-            // With few events there is no spread: only what is past the
-            // estimator's own error counts.
-            let outside = few || y.median < x.low || y.median > x.high;
+            // Each median outside the other's middle half: two files whose
+            // own events vary as much as the files differ do not differ.
+            let outside = (y.median < x.low || y.median > x.high) && (x.median < y.low || x.median > y.high);
+            let way = if y.median > x.median { 1 } else { -1 };
             if ratio && x.median > 0.0 && y.median > 0.0 {
                 let r = y.median / x.median;
                 let w = r.ln().abs() / gate.ln();
-                (Some(r), w, outside && w >= 1.0)
+                (Some(r), w, enough && outside && w >= 1.0, way)
             } else {
                 let d = y.median - x.median;
                 let w = d.abs() / gate;
-                (Some(d), w, outside && w >= 1.0)
+                (Some(d), w, enough && outside && w >= 1.0, way)
             }
         }
         _ => match decided(&a, &b, gate, ratio) {
             Some((d, w)) => {
                 at_least = Some(d);
-                (None, w, true)
+                (None, w, enough, if (ratio && d > 1.0) || (!ratio && d > 0.0) { 1 } else { -1 })
             }
-            None => (None, 0.0, false),
+            None => (None, 0.0, false, 0),
         },
     };
     // Over silence both stand as far as the file's bit depth goes: 60 dB
@@ -541,7 +653,36 @@ fn row(key: &str, label: &str, unit: &'static str, a: Summary, b: Summary, least
     } else {
         ratio && av.zip(bv).is_some_and(|(a, b)| a.median > 0.0 && b.median > 0.0)
     };
-    Row { key: key.into(), label: label.into(), unit, a, b, difference, at_least, ratio, flagged, weight }
+    Row {
+        key: key.into(),
+        label: label.into(),
+        unit,
+        a,
+        b,
+        difference,
+        at_least,
+        ratio,
+        flagged,
+        unconfirmed: None,
+        weight,
+        way,
+    }
+}
+
+/// Hold every flagged row that has a second estimator to it: the second
+/// has to be off the same way by half its own gate or more.
+fn confirm(rows: &mut [Row]) {
+    let seen: Vec<(String, f32, i8, bool)> =
+        rows.iter().map(|r| (r.key.clone(), r.weight, r.way, r.difference.is_some() || r.at_least.is_some())).collect();
+    for r in rows.iter_mut().filter(|r| r.flagged) {
+        let Some(second) = SECONDS.iter().find(|s| s.key == r.key) else { continue };
+        let Some((_, weight, way, read)) = seen.iter().find(|s| s.0 == second.by) else { continue };
+        let shows = *read && *weight >= 0.5 && (*way == r.way) == second.same;
+        if (*read || second.strict) && !shows {
+            r.flagged = false;
+            r.unconfirmed = MEASURES.iter().find(|m| m.key == second.by).map(|m| m.label);
+        }
+    }
 }
 
 fn one(v: Option<f32>, why: &'static str) -> Summary {
@@ -551,12 +692,23 @@ fn one(v: Option<f32>, why: &'static str) -> Summary {
     }
 }
 
+/// Onsets under the event threshold that are no event's own, within
+/// 20 dB of the events: strikes the count of events leaves out.
+fn count_why(r: &Report) -> Option<&'static str> {
+    (r.missed > 0).then_some(
+        "onsets as loud as the events stand under the event threshold and are not counted: the count is not the sound's",
+    )
+}
+
 /// Every measure of both files. A is the one B is held against.
 pub fn rows(a: &Report, b: &Report) -> Vec<Row> {
     let mut out = Vec::new();
     if !a.events.is_empty() || !b.events.is_empty() {
-        let per = |r: &Report| one(Some(r.events.len() as f32 / r.seconds.max(1e-3)), "no events");
-        out.push(row("per_second", "events a second", "", per(a), per(b), 1.3, true, 1.3));
+        let per = |r: &Report| match count_why(r) {
+            Some(why) => Summary::No(why),
+            None => one(Some(heard(r).len() as f32 / r.seconds.max(1e-3)), "no events"),
+        };
+        out.push(row("per_second", "events a second", "", per(a), per(b), 1.3, true));
         for me in MEASURES {
             out.push(row(
                 me.key,
@@ -564,47 +716,45 @@ pub fn rows(a: &Report, b: &Report) -> Vec<Row> {
                 me.unit,
                 population(a, me),
                 population(b, me),
-                me.least,
+                gate(me.least, me.ratio, tol_in(a, me), tol_in(b, me)),
                 me.ratio,
-                me.error,
             ));
         }
         let (da, db) = (delay_trusted(a), delay_trusted(b));
         let why = "no repeats, or repeats that are a pattern or cannot be told from the notes";
+        let d = |x: Option<f32>| one(x, why);
         out.push(row(
             "repeat_ms",
             "repeats every",
             "ms",
-            one(da.map(|d| d.interval_ms), why),
-            one(db.map(|d| d.interval_ms), why),
+            d(da.map(|d| d.interval_ms)),
+            d(db.map(|d| d.interval_ms)),
             1.03,
             true,
-            1.03,
         ));
         out.push(row(
             "repeat_first_db",
             "first repeat",
             "dB",
-            one(da.map(|d| d.first_db), why),
-            one(db.map(|d| d.first_db), why),
+            d(da.map(|d| d.first_db)),
+            d(db.map(|d| d.first_db)),
             3.0,
             false,
-            3.0,
         ));
         out.push(row(
             "repeat_loss_db",
             "each repeat after",
             "dB",
-            one(da.and_then(|d| d.per_repeat_db), why),
-            one(db.and_then(|d| d.per_repeat_db), why),
+            d(da.and_then(|d| d.per_repeat_db)),
+            d(db.and_then(|d| d.per_repeat_db)),
             1.5,
             false,
-            1.5,
         ));
     }
     if let (Some(x), Some(y)) = (&a.sustained, &b.sustained) {
         out.extend(sustained_rows(x, y));
     }
+    confirm(&mut out);
     out
 }
 
@@ -691,7 +841,7 @@ fn sustained_rows(x: &Sustained, y: &Sustained) -> Vec<Row> {
         return out;
     }
     let mut add = |key: String, label: String, unit: &'static str, p: Summary, q: Summary, least: f32, ratio: bool| {
-        out.push(row(&key, &label, unit, p, q, least, ratio, least));
+        out.push(row(&key, &label, unit, p, q, least, ratio));
     };
     let v = |v: f32| one(Some(v), "-");
     if how.same_note {
@@ -701,8 +851,15 @@ fn sustained_rows(x: &Sustained, y: &Sustained) -> Vec<Row> {
         let (fa, fb) = (mid(x, |p| p.fm_cents), mid(y, |p| p.fm_cents));
         // A vibrato spreads each partial over the bins beside it: what lies
         // between the partials is then not noise, and is not compared.
-        if (fa - fb).abs() < 8.0 {
-            let h = |s: &Sustained| one(s.hnr_db, "no partial stands over what is between them");
+        // So does a tremolo: its side lines stand between the partials too.
+        let (aa, ab) = (mid(x, |p| p.am_db), mid(y, |p| p.am_db));
+        if (fa - fb).abs() < 8.0 && (aa - ab).abs() < 2.0 {
+            // At the top of what is read it is a bound: nothing found
+            // between the partials at all.
+            let h = |s: &Sustained| match s.hnr_db {
+                Some(h) if h >= HNR_TOP_DB => Summary::AtLeast(HNR_TOP_DB, FEW),
+                h => one(h, "no partial stands over what is between them"),
+            };
             add("sus_hnr_db".into(), "held: partials over the rest".into(), "dB", h(x), h(y), 3.0, false);
             add(
                 "sus_noise_db".into(),
@@ -779,6 +936,10 @@ fn sustained_rows(x: &Sustained, y: &Sustained) -> Vec<Row> {
     out
 }
 
+/// The partials stand at most this far over what is between them, as read:
+/// with nothing between them at all the figure stops here, and is a bound.
+pub const HNR_TOP_DB: f32 = 89.5;
+
 /// Third-octave levels this far under the whole and below are as good as
 /// nothing: the band is empty, and "lift it 98 dB" is not advice.
 pub const THIRD_FLOOR_DB: f32 = -100.0;
@@ -826,7 +987,13 @@ pub fn against(a: &Report, b: &Report, name_a: &str, name_b: &str) -> String {
             summary_cell(&r.a, r.unit),
             summary_cell(&r.b, r.unit),
             d,
-            if r.flagged { "  *" } else { "" }
+            if r.flagged {
+                "  *"
+            } else if r.unconfirmed.is_some() {
+                "  ?"
+            } else {
+                ""
+            }
         );
         for (which, s) in [("A", &r.a), ("B", &r.b)] {
             if let Summary::No(why) = s {
@@ -836,16 +1003,13 @@ pub fn against(a: &Report, b: &Report, name_a: &str, name_b: &str) -> String {
             }
         }
     }
-    let few = a.events.len() < FEW || b.events.len() < FEW;
     let _ = writeln!(
         o,
-        "  * {}; n/m: not measurable here; < and >: bounds, advised on only where the bound alone decides (>= and <=: at least that far)",
-        if few {
-            "fewer than 4 events on a side: off by more than the measure's own error on one event"
-        } else {
-            "outside A's own middle half, and by enough to matter"
-        }
+        "  *: a difference: {MIN_EVENTS} events or more a side with the figure as a value (or a bound against a value that decides: >= and <=, at least that far), each median outside the other file's middle half, off by more than both readings' tolerances and half as much again, and shown by the figure's second estimator where it has one. ?: off by that much, but the second estimator does not show it: nothing is said. n/m: not measurable here"
     );
+    for r in rows.iter().filter(|r| r.unconfirmed.is_some()) {
+        let _ = writeln!(o, "  ? {}: not shown by {}", r.label, r.unconfirmed.unwrap_or_default());
+    }
     if !unread.is_empty() {
         let _ = writeln!(o, "not measurable here:");
         for u in unread {
@@ -866,7 +1030,7 @@ pub fn against(a: &Report, b: &Report, name_a: &str, name_b: &str) -> String {
     if lines.is_empty() {
         let _ = writeln!(o, "nothing differs by enough to matter");
     } else {
-        let _ = writeln!(o, "what differs most, B against A:");
+        let _ = writeln!(o, "what differs most, B against A (what was measured, not what causes it):");
         for l in lines {
             let _ = writeln!(o, "  - {l}");
         }
@@ -890,27 +1054,6 @@ fn moves(v: f32) -> &'static str {
     }
 }
 
-/// What to change in B, from how A's (`x`) and B's (`y`) centroids move as
-/// their events fall: by what each one does, not only by which is lower.
-fn centroid_move_advice(x: f32, y: f32) -> &'static str {
-    match (moves(x), moves(y)) {
-        ("darken", "darken") if y < x => "both darken, B more: less filter envelope on B, or a slower one",
-        ("darken", "darken") => "both darken, A more: more filter envelope on B, falling faster",
-        ("darken", _) => "A darkens and B does not: a filter envelope on B, its cutoff falling with the level",
-        (_, "darken") => "B darkens and A does not: less filter envelope on B, or none",
-        ("brighten", "brighten") if y > x => {
-            "both brighten, B more: B's low end dies faster than A's (less body, or a shorter low partial)"
-        }
-        ("brighten", "brighten") => "both brighten, A more: A's low end dies faster than its top",
-        ("brighten", _) => {
-            "A brightens as it falls (its low end dies first, or noise or a reverb outlasts its partial) and B does not"
-        }
-        (_, _) => {
-            "B brightens as it falls (its low end dies first, or noise or a reverb outlasts its partial) and A does not"
-        }
-    }
-}
-
 /// Whether a file's side over mid is what its events' pan alone gives a
 /// single coherent source, ((g - 1) / (g + 1))^2 with g the left over right
 /// gain, within 2 dB: no width beyond the pan.
@@ -926,50 +1069,44 @@ fn only_pan(r: &Report) -> bool {
     }
 }
 
-/// What to change in B when it is past A (`more`) or short of it, for the
-/// measures a bound can decide.
-fn remedy(key: &str, more: bool) -> Option<&'static str> {
+/// What a difference in a measure is, in words: B past A, or short of it.
+/// What was measured, never what might have caused it.
+fn in_words(key: &str, more: bool) -> Option<&'static str> {
     Some(match (key, more) {
-        ("tail_db", true) => "B keeps more after its decay: less reverb or delay send, a shorter one, or no slow second stage",
-        ("tail_db", false) => "A keeps more after its decay: more of the part in the reverb or delay",
-        ("stage2_db", true) => {
-            "B has a slower second stage under its first that A has not (or lower): a reverb or delay on it, or an envelope with a slow second stage; less send, or a lower sustain"
-        }
-        ("stage2_db", false) => {
-            "A has a slower second stage under its first that B has not (or lower): more reverb send, or an envelope with a slow second stage"
-        }
-        ("burst_db", true) => {
-            "there is a click or noise at the start that A does not have; soften the exciter (low-pass it, less noise in it, a few ms of attack)"
-        }
-        ("burst_db", false) => "A starts with a click or noise that B has not: a brighter or noisier exciter",
-        ("tonal_db", true) => "B is purer than A: A's events carry more beside their partial (noise, other partials)",
-        ("tonal_db", false) => {
-            "B carries more beside its partial: less noise in the exciter, less reverb on it, less drive, or fewer partials in the source"
-        }
-        ("h2_db" | "h3_db", true) => {
-            "fewer harmonics in the source (a sine or triangle for a pulse or saw, less drive, a lower cutoff)"
-        }
-        ("h2_db" | "h3_db", false) => "A has more harmonics: a richer wave or some drive",
-        ("attack_ms", true) => "a shorter `attack`, or a harder exciter",
-        ("attack_ms", false) => "a longer `attack` on the envelope, or a low-pass on what strikes the resonator",
-        ("decay_db_ms", true) => "B rings shorter: more `resonance`, or a longer decay",
-        ("decay_db_ms", false) => "B rings longer: less `resonance`, or a shorter decay",
-        ("t20_ms" | "t40_ms" | "length_ms", true) => "B rings longer: less `resonance`, or a shorter decay",
-        ("t20_ms" | "t40_ms" | "length_ms", false) => "B rings shorter: more `resonance`, or a longer decay",
-        ("ring_q" | "q", true) => "lower the `resonance`",
-        ("ring_q" | "q", false) => "raise the `resonance`",
-        ("side_mid_db", true) => "B is wider: less stereo spread on the events",
-        ("side_mid_db", false) => "B is narrower: more stereo spread on the events (chorus, a stereo delay, voices panned apart)",
-        ("centroid_hz", true) => "B is brighter: a lower cutoff after the source, or less in the exciter",
-        ("centroid_hz", false) => "B is darker: open the cutoff",
+        ("tail_db", true) => "B keeps more in its band after its decay",
+        ("tail_db", false) => "A keeps more in its band after its decay",
+        ("stage2_db", true) => "B has a slower stage under its first that A has not, or has lower",
+        ("stage2_db", false) => "A has a slower stage under its first that B has not, or has lower",
+        ("burst_db", true) => "B starts with more above its partial",
+        ("burst_db", false) => "A starts with more above its partial",
+        ("tonal_db", true) => "B's events carry less beside their partial",
+        ("tonal_db", false) => "B's events carry more beside their partial",
+        ("h2_db" | "h3_db", true) => "B has more of it",
+        ("h2_db" | "h3_db", false) => "B has less of it",
+        ("attack_ms", true) => "B rises slower",
+        ("attack_ms", false) => "B rises faster",
+        ("decay_db_ms" | "whole_decay_db_ms", true) => "B dies away faster",
+        ("decay_db_ms" | "whole_decay_db_ms", false) => "B rings longer",
+        ("t20_ms" | "t40_ms" | "length_ms", true) => "B rings longer",
+        ("t20_ms" | "t40_ms" | "length_ms", false) => "B dies away faster",
+        ("ring_q" | "q", true) => "B's partial is the narrower, its resonance the sharper",
+        ("ring_q" | "q", false) => "B's partial is the broader, its resonance the duller",
+        ("bandwidth_hz", true) => "B's partial is the broader",
+        ("bandwidth_hz", false) => "B's partial is the narrower",
+        ("side_mid_db", true) => "B's events are wider",
+        ("side_mid_db", false) => "B's events are narrower",
+        ("centroid_hz", true) => "B is brighter at its peak",
+        ("centroid_hz", false) => "B is darker at its peak",
+        ("start_hz" | "end_hz", true) => "B is higher",
+        ("start_hz" | "end_hz", false) => "B is lower",
         _ => return None,
     })
 }
 
-/// A bound and a value, or two bounds, that decide a difference, as a sentence.
+/// A bound against a value that decides a difference, as a sentence.
 fn bound_line(r: &Row) -> Option<String> {
     let d = r.at_least?;
-    let more = if r.ratio { d > 1.0 } else { d > 0.0 };
+    let more = r.way > 0;
     let by = if r.ratio {
         if more {
             format!("at least {} times A's", n(d))
@@ -981,7 +1118,7 @@ fn bound_line(r: &Row) -> Option<String> {
     };
     let mut line =
         format!("{}: B {} against A {}: B is {by}", r.label, summary_cell(&r.b, r.unit), summary_cell(&r.a, r.unit));
-    if let Some(what) = remedy(&r.key, more) {
+    if let Some(what) = in_words(&r.key, more) {
         line.push_str(": ");
         line.push_str(what);
     }
@@ -993,13 +1130,7 @@ fn thirds_lines(flagged: &[&Row]) -> Vec<String> {
     let thirds: Vec<&&Row> = flagged.iter().filter(|r| r.key.starts_with("sus_third_")).collect();
     let mut out = Vec::new();
     for more in [false, true] {
-        let side: Vec<&&&Row> = thirds
-            .iter()
-            .filter(|r| {
-                let d = r.difference.or(r.at_least).unwrap_or(0.0);
-                (d > 0.0) == more
-            })
-            .collect();
+        let side: Vec<&&&Row> = thirds.iter().filter(|r| (r.way > 0) == more).collect();
         if side.is_empty() {
             continue;
         }
@@ -1009,7 +1140,7 @@ fn thirds_lines(flagged: &[&Row]) -> Vec<String> {
         let bounded = side.iter().any(|r| r.at_least.is_some());
         let names: Vec<&str> = side.iter().map(|r| r.label.trim_start_matches("held: 1/3 octave ")).collect();
         out.push(format!(
-            "held spectrum, against its own level: B is {} A's in {} third octave{} ({}), by {}{} dB{}: {}",
+            "held spectrum, against its own level: B is {} A's in {} third octave{} ({}), by {}{} dB{}",
             if more { "over" } else { "under" },
             side.len(),
             if side.len() == 1 { "" } else { "s" },
@@ -1017,32 +1148,54 @@ fn thirds_lines(flagged: &[&Row]) -> Vec<String> {
             if (most - least).abs() < 0.5 { String::new() } else { format!("{}..", n(least)) },
             n(most),
             if bounded { ", at least, where one of them has nothing there" } else { "" },
-            if more {
-                "cut there in B, or less of what puts it there"
-            } else {
-                "lift there in B, or more of what puts it there"
-            }
         ));
     }
     out
 }
 
-/// The flagged rows as sentences, the furthest off first.
+/// The flagged rows as sentences, the furthest off first. Each says what
+/// was measured in both files and which way they differ; none says what
+/// to turn, because a difference has more than one cause and the tool
+/// measures only the difference. The one exception is a figure that is
+/// its cause: a delay's time, send and feedback, read from repeats that
+/// are copies of their events.
 pub fn advice(a: &Report, b: &Report, rows: &[Row], _name_b: &str) -> Vec<String> {
     let mut flagged: Vec<&Row> = rows.iter().filter(|r| r.flagged).collect();
     flagged.sort_by(|x, y| y.weight.total_cmp(&x.weight));
-    let has = |key: &str| flagged.iter().any(|r| r.key == key && r.difference.is_some());
+    let has = |key: &str| flagged.iter().any(|r| r.key == key);
+    let cell = |key: &str, side: u8| {
+        rows.iter().find(|r| r.key == key).map(|r| summary_cell(if side == 0 { &r.a } else { &r.b }, r.unit))
+    };
     let mut out = Vec::new();
     // The width, octave by octave, is one thing to say; so is the spectrum.
     let sides: Vec<&&Row> = flagged.iter().filter(|r| r.key.starts_with("sus_side_")).collect();
     let mut said_width = false;
     let mut said_thirds = false;
     for r in &flagged {
+        if out.len() >= 12 {
+            break;
+        }
         if r.key.starts_with("sus_third_") {
             if !said_thirds {
                 said_thirds = true;
                 out.extend(thirds_lines(&flagged));
             }
+            continue;
+        }
+        // One thing said once: the decay by its rate (its fall time beside
+        // it), the Q by the decay (its width beside it), the level by the
+        // mix where there is one.
+        let said_elsewhere = match r.key.as_str() {
+            "t20_ms" => has("decay_db_ms"),
+            "q" => has("ring_q"),
+            "over_bed_db" => has("in_mix_db"),
+            "whole_decay_db_ms" => has("decay_db_ms") || has("t20_ms"),
+            "bend_st" => has("abs_bend_st"),
+            "pan_db" => has("off_centre_db"),
+            "bandwidth_hz" => has("q") || has("ring_q"),
+            _ => false,
+        };
+        if said_elsewhere {
             continue;
         }
         if r.at_least.is_some() {
@@ -1059,26 +1212,34 @@ pub fn advice(a: &Report, b: &Report, rows: &[Row], _name_b: &str) -> Vec<String
                     |f: fn(&Row) -> Option<f32>| spread(sides.iter().filter_map(|r| f(r))).map_or(0.0, |s| s.median);
                 let (wa, wb) = (mid(|r| r.a.median()), mid(|r| r.b.median()));
                 out.push(format!(
-                    "width: over {} octaves B's side sits {} dB against its mid, A's {} dB: {}",
+                    "width: over {} octaves B's side sits {} dB against its mid, A's {} dB: B is {}",
                     sides.len(),
                     n(wb),
                     n(wa),
                     if wb < wa {
                         if wb < -60.0 {
-                            "B is mono: a stereo reverb or chorus on it, voices panned apart"
+                            "mono"
                         } else {
-                            "B is narrower: more stereo reverb or chorus, voices panned apart"
+                            "narrower"
                         }
                     } else {
-                        "B is wider: less stereo effect"
+                        "wider"
                     }
                 ));
             }
             continue;
         }
         let more = y > x;
+        let words = in_words(&r.key, more).unwrap_or("");
         let line = match r.key.as_str() {
-            "over_bed_db" | "in_mix_db" if r.key == "in_mix_db" || !has("in_mix_db") => {
+            // What stood in its band before an event may be a bed, or the
+            // event before it: what was measured is the level over it.
+            "over_bed_db" => format!(
+                "B's events start {} dB over what was still sounding in their own band, A's {} dB over",
+                n(y),
+                n(x)
+            ),
+            "in_mix_db" => {
                 let place = |v: f32| {
                     if v >= 0.0 {
                         format!("{} dB over", n(v))
@@ -1086,223 +1247,163 @@ pub fn advice(a: &Report, b: &Report, rows: &[Row], _name_b: &str) -> Vec<String
                         format!("{} dB under", n(-v))
                     }
                 };
-                let what = if r.key == "in_mix_db" { "the mix around them" } else { "the bed in their own band" };
                 format!(
-                    "level: B's events sit {} {what}; A's sit {}: {}",
+                    "level: B's events sit {} the mix around them; A's sit {}: B's stand {} dB {} against it",
                     place(y),
                     place(x),
-                    if more {
-                        format!("take the part down about {:.0} dB, or put more under it", y - x)
-                    } else {
-                        format!("bring the part up about {:.0} dB", x - y)
-                    }
+                    n((y - x).abs()),
+                    if more { "higher" } else { "lower" }
                 )
             }
-            "attack_ms" => format!(
-                "attack {} ms against {} ms: {}",
-                n(y),
-                n(x),
-                if more {
-                    "a shorter `attack`, or a harder exciter"
-                } else {
-                    "a longer `attack` on the envelope, or a low-pass on what strikes the resonator"
-                }
-            ),
+            "attack_ms" => format!("attack {} ms against {} ms: {words}", n(y), n(x)),
             "burst_db" => format!(
-                "the first 5 ms carry {} dB above the resonance, beyond what its own onset puts there, against {} dB: {}",
+                "the first 5 ms carry {} dB above the partial, beyond what its own onset puts there, against {} dB: {words}",
+                n(y),
+                n(x)
+            ),
+            "decay_db_ms" => format!(
+                "decay {} dB/ms against {} (the fall to -20 dB: {} against {}): {words}",
                 n(y),
                 n(x),
-                if more {
-                    "there is a click or noise at the start that A does not have; soften the exciter (low-pass it, less noise in it, a few ms of attack)"
-                } else {
-                    "A starts with more above its resonance; a brighter or noisier exciter"
-                }
+                cell("t20_ms", 1).unwrap_or_default(),
+                cell("t20_ms", 0).unwrap_or_default()
             ),
-            "decay_db_ms" | "t20_ms" if r.key == "decay_db_ms" || !has("decay_db_ms") => {
-                let unit = if r.key == "t20_ms" { "ms to -20 dB" } else { "dB/ms" };
-                let longer = if r.key == "t20_ms" { more } else { !more };
-                format!(
-                    "decay {} {unit} against {}: B rings {}: {}",
-                    n(y),
-                    n(x),
-                    if longer { "longer" } else { "shorter" },
-                    if longer { "less `resonance`, or a shorter decay" } else { "more `resonance`, or a longer decay" }
-                )
-            }
-            // Said where the partial's own decay has nothing to say: a
-            // sound whose strongest partial changes as it falls.
-            "whole_decay_db_ms" if !has("decay_db_ms") && !has("t20_ms") => format!(
-                "the whole sound falls {} dB/ms against {}: {}",
-                n(y),
-                n(x),
-                if more {
-                    "B dies away faster: a longer decay or release on its level"
-                } else {
-                    "B dies away slower: a shorter decay or release on its level"
-                }
-            ),
-            "ring_q" | "q" if r.key == "ring_q" || !has("ring_q") => format!(
-                "resonance Q {:.0} against {:.0}{}: {}",
+            "t20_ms" => format!("fall to -20 dB {} ms against {} ms: {words}", n(y), n(x)),
+            "whole_decay_db_ms" => format!("the whole sound falls {} dB/ms against {}: {words}", n(y), n(x)),
+            "ring_q" => format!(
+                "Q {:.0} against {:.0} from the decay ({} against {} from the partial's width): {words}",
                 y,
                 x,
-                if r.key == "ring_q" { " (from the decay)" } else { " (from the partial's width)" },
-                if more { "lower the `resonance`" } else { "raise the `resonance`" }
+                cell("q", 1).unwrap_or_default(),
+                cell("q", 0).unwrap_or_default()
             ),
+            "q" => format!("Q {:.0} against {:.0} from the partial's width: {words}", y, x),
             "tonal_db" => format!(
-                "the partial stands {} dB over the rest of the event (bed and its own skirt taken off) against {} dB: {}",
+                "the partial stands {} dB over the rest of what the event adds (bed and its own skirt taken off) against {} dB: {words}",
                 n(y),
-                n(x),
-                if more {
-                    "B is purer than A: A's events carry more beside their partial (noise, other partials)"
-                } else {
-                    "B carries more beside its partial: less noise in the exciter, less reverb on it, less drive, or fewer partials in the source"
-                }
+                n(x)
             ),
             "h2_db" | "h3_db" => format!(
-                "{} harmonic at {} dB against {} dB: {}",
+                "{} harmonic at {} dB against {} dB, each against its partial: {words}",
                 if r.key == "h2_db" { "2nd" } else { "3rd" },
                 n(y),
-                n(x),
-                if more {
-                    "fewer harmonics in the source (a sine or triangle for a pulse or saw, less drive, a lower cutoff)"
-                } else {
-                    "A has more harmonics: a richer wave or some drive"
-                }
+                n(x)
             ),
-            "off_centre_db" => format!(
-                "B's events sit {} dB off centre, A's {} dB: {}",
-                n(y),
-                n(x),
-                if more { "narrower panning" } else { "pan the events apart, or a ping-pong delay on them" }
-            ),
+            "off_centre_db" => format!("B's events sit {} dB off centre, A's {} dB", n(y), n(x)),
+            "pan_db" => format!("left over right {} dB against {} dB", n(y), n(x)),
             // A level difference alone puts side in: that is the pan, said on its own line.
             "side_mid_db" if only_pan(a) && only_pan(b) => continue,
-            "side_mid_db" => format!(
-                "side over mid in the events' band {} dB against {} dB: {}",
-                n(y),
-                n(x),
-                if more {
-                    "B is wider: less stereo spread on the events (chorus, a stereo delay, voices panned apart)"
-                } else {
-                    "B is narrower: more stereo spread on the events (chorus, a stereo delay, voices panned apart)"
-                }
-            ),
+            "side_mid_db" => {
+                format!("side over mid in the events' band {} dB against {} dB: {words}", n(y), n(x))
+            }
             "tail_db" => {
                 let share = |v: f32| 100.0 * 10f32.powf(v / 10.0);
-                if more {
-                    format!(
-                        "after its decay B keeps {:.1}% of an event's energy beyond what the decay itself leaves ({} dB), A {:.1}% ({} dB): less reverb or delay send, a shorter one, or no slow second stage",
-                        share(y), n(y), share(x), n(x)
-                    )
-                } else {
-                    format!(
-                        "beyond its decay B keeps {:.1}% of an event's energy ({} dB), A {:.1}% ({} dB): more of the part in the reverb or delay",
-                        share(y), n(y), share(x), n(x)
-                    )
-                }
+                format!(
+                    "after its decay B keeps {:.1}% of an event's energy in its band beyond what the decay itself leaves ({} dB), A {:.1}% ({} dB): {words}",
+                    share(y),
+                    n(y),
+                    share(x),
+                    n(x)
+                )
             }
-            "centroid_hz" => format!(
-                "brightness: the events' centroid is {:.0} Hz against {:.0} Hz: {}",
-                y,
-                x,
-                if more {
-                    "B is brighter: a lower cutoff after the source, or less in the exciter"
-                } else {
-                    "B is darker: open the cutoff"
-                }
+            "stage2_db" => format!(
+                "a slower stage under the first: at {} dB against {} dB, each against its peak",
+                n(y),
+                n(x)
             ),
+            "stage2_decay_db_ms" => format!("the second stage falls {} dB/ms against {}", n(y), n(x)),
+            "centroid_hz" => format!("brightness: the events' centroid is {:.0} Hz against {:.0} Hz: {words}", y, x),
             "centroid_move_st" => format!(
-                "the centroid moves {} st over an event against {} st: B's events {} as they fall, A's {}: {}",
+                "the centroid moves {} st over an event's fall against {} st: B's events {} as they fall, A's {}",
                 n(y),
                 n(x),
                 moves(y),
-                moves(x),
-                centroid_move_advice(x, y)
+                moves(x)
             ),
             "abs_bend_st" => format!("bend {} st against {} st, either way", n(y), n(x)),
-            "start_hz" => format!("start pitch {:.0} Hz against {:.0} Hz", y, x),
-            "length_ms" => format!("length {:.0} ms against {:.0} ms", y, x),
+            "bend_st" => format!("bend {} st against {} st", n(y), n(x)),
+            "start_hz" => format!("start pitch {:.0} Hz against {:.0} Hz: {words}", y, x),
+            "end_hz" => format!("end pitch {:.0} Hz against {:.0} Hz: {words}", y, x),
+            "length_ms" => format!("length {:.0} ms against {:.0} ms: {words}", y, x),
             "per_second" => format!("{} events a second against {}", n(y), n(x)),
+            // Read from repeats that are copies of their events: these are
+            // the delay's own time, send and feedback.
             "repeat_ms" => format!("repeats every {:.1} ms against {:.1} ms: the delay's time", y, x),
             "repeat_first_db" => {
                 format!("the first repeat is {} dB down against {} dB: the delay's send", n(-y), n(-x))
             }
             "repeat_loss_db" => format!("each repeat loses {} dB against {} dB: the delay's feedback", n(-y), n(-x)),
             "sus_hnr_db" => format!(
-                "partials stand {} dB over what is between them against {} dB: {}",
+                "held: partials stand {} dB over what is between them against {} dB: B has {} between its partials",
                 n(y),
                 n(x),
-                if more {
-                    "A has more noise or more motion between its partials"
-                } else {
-                    "B is noisier between its partials"
-                }
+                if more { "less" } else { "more" }
             ),
+            "sus_noise_db" => format!(
+                "held: between the partials, {} dB against {} dB, each under its strongest partial",
+                n(y),
+                n(x)
+            ),
+            "sus_partials" => format!("held: {:.0} partials found against {:.0}", y, x),
             "sus_am_db" => format!(
-                "the partials' level swings {} dB against {} dB: {}",
+                "held: the partials' level swings {} dB against {} dB: B's move {}",
                 n(y),
                 n(x),
-                if more {
-                    "less tremolo, beating or filter motion"
-                } else {
-                    "A's partials move more: detune for beats, or an LFO on level or cutoff"
-                }
+                if more { "more" } else { "less" }
             ),
             "sus_fm_cents" => format!(
-                "the partials' pitch swings {:.0} cents against {:.0}: {}",
+                "held: the partials' pitch swings {:.0} cents against {:.0}: B's move {}",
                 y,
                 x,
-                if more { "less vibrato or detune" } else { "more vibrato or detune" }
+                if more { "more" } else { "less" }
             ),
             "sus_flux" => format!(
-                "the spectrum changes {} a frame against {}: {}",
+                "held: the spectrum changes {} a frame against {}: B {}",
                 n(y),
                 n(x),
-                if more { "B moves more than A" } else { "B is more static than A" }
+                if more { "moves more" } else { "is more static" }
             ),
             "sus_centroid_hz" => format!(
-                "the held sound's centroid is {:.0} Hz against {:.0} Hz: {}",
+                "held: the centroid is {:.0} Hz against {:.0} Hz: B is {}",
                 y,
                 x,
-                if more {
-                    "B is brighter: a lower cutoff, or fewer harmonics in the source"
-                } else {
-                    "B is darker: open the cutoff, or a brighter source"
-                }
+                if more { "brighter" } else { "darker" }
             ),
             "sus_centroid_wander_st" => format!(
-                "the held sound's centroid wanders {} st against {} st (its standard deviation over time): {}",
+                "held: the centroid wanders {} st against {} st (its standard deviation over time): B's spectrum {}",
                 n(y),
                 n(x),
-                if more {
-                    "B's spectrum moves more: less filter motion (a slower or shallower LFO or `auto` on the cutoff)"
-                } else {
-                    "B's spectrum holds still: some filter motion (an LFO or `auto` on the cutoff)"
-                }
+                if more { "moves more" } else { "holds stiller" }
             ),
             k if k.starts_with("sus_side_") => format!(
-                "{}: {} dB against {} dB: {}",
+                "{}: {} dB against {} dB: B is {} there",
                 r.label,
                 n(y),
                 n(x),
-                if more { "B is wider there: less stereo effect in that octave" } else { "B is narrower there: more stereo effect in that octave" }
+                if more { "wider" } else { "narrower" }
             ),
             _ => continue,
         };
         out.push(line);
-        if out.len() >= 12 {
-            break;
-        }
     }
-    let enough = a.events.len() >= FEW && b.events.len() >= FEW;
-    match (delay_trusted(a), delay_trusted(b)) {
-        (Some(d), None) if enough && b.delay.is_none() => out.push(format!(
-            "A repeats its events every {:.1} ms ({} dB down); B has no repeats: a delay at that time",
+    // Repeats in one file and none in the other: said when the repeats are
+    // copies of their events, quieter by a steady step, on most of them.
+    let enough = heard(a).len() >= MIN_EVENTS && heard(b).len() >= MIN_EVENTS;
+    let found = |d: &super::Delay| {
+        format!(
+            "every {:.1} ms, the first {} dB down (after {} of {} events)",
             d.interval_ms,
-            n(-d.first_db)
-        )),
+            n(-d.first_db),
+            d.confirmed,
+            d.of
+        )
+    };
+    match (delay_trusted(a), delay_trusted(b)) {
+        (Some(d), None) if enough && b.delay.is_none() => {
+            out.push(format!("A's events repeat {}; no repeats are found in B", found(d)))
+        }
         (None, Some(d)) if enough && a.delay.is_none() => {
-            out.push(format!("B repeats its events every {:.1} ms; A has no repeats found", d.interval_ms))
+            out.push(format!("B's events repeat {}; no repeats are found in A", found(d)))
         }
         _ => {}
     }
@@ -1371,13 +1472,15 @@ fn json_report(r: &Report, name: &str) -> String {
     let mut o = String::from("{");
     let _ = write!(
         o,
-        "\"file\":{},\"seconds\":{},\"band_hz\":[{},{}],\"band_given\":{},\"events_per_second\":{},\"note\":{}",
+        "\"file\":{},\"seconds\":{},\"band_hz\":[{},{}],\"band_given\":{},\"events_per_second\":{},\"repeats_not_counted\":{},\"onsets_under_threshold\":{},\"note\":{}",
         jstr(name),
         js(r.seconds),
         js(r.band.0),
         js(r.band.1),
         r.band_given,
-        js(r.events.len() as f32 / r.seconds.max(1e-3)),
+        js(heard(r).len() as f32 / r.seconds.max(1e-3)),
+        r.events.len() - heard(r).len(),
+        r.missed,
         r.note.map_or("null".into(), jstr)
     );
     o.push_str(",\"measures\":{");
@@ -1417,13 +1520,14 @@ fn json_report(r: &Report, name: &str) -> String {
     for (i, e) in r.events.iter().enumerate() {
         let _ = write!(
             o,
-            "{}{{\"start_s\":{},\"end_s\":{},\"shape\":{},\"tail_clear\":{},\"overlap\":{}",
+            "{}{{\"start_s\":{},\"end_s\":{},\"shape\":{},\"tail_clear\":{},\"overlap\":{},\"repeat_of\":{}",
             if i == 0 { "" } else { "," },
             js(e.start_s),
             js(e.end_s),
             jstr(e.inside.shape.word()),
             e.inside.tail_clear,
-            e.inside.overlap.map_or("null".into(), jstr)
+            e.inside.overlap.map_or("null".into(), jstr),
+            e.repeat_of.map_or("null".into(), |k| k.to_string())
         );
         let mut limits = Vec::new();
         for me in MEASURES {
@@ -1433,7 +1537,15 @@ fn json_report(r: &Report, name: &str) -> String {
                 Fig::Value(_) => {}
                 Fig::AtMost(v) => limits.push(format!("{}:{{\"at_most\":{}}}", jstr(me.key), js(v))),
                 Fig::AtLeast(v) => limits.push(format!("{}:{{\"at_least\":{}}}", jstr(me.key), js(v))),
-                Fig::No(why) => limits.push(format!("{}:{{\"why\":{}}}", jstr(me.key), jstr(why))),
+                Fig::No(why) => {
+                    let detail = e.inside.detail(me.key).filter(|_| super::gate::is_gate_reason(why));
+                    limits.push(format!(
+                        "{}:{{\"why\":{},\"detail\":{}}}",
+                        jstr(me.key),
+                        jstr(why),
+                        detail.map_or("null".into(), jstr)
+                    ))
+                }
             }
         }
         let _ = write!(o, ",\"limits\":{{{}}}", limits.join(","));
@@ -1591,7 +1703,7 @@ pub fn json_against(a: &Report, b: &Report, name_a: &str, name_b: &str) -> Strin
     for (i, r) in rows.iter().enumerate() {
         let _ = write!(
             o,
-            "{}{{\"key\":{},\"label\":{},\"unit\":{},\"a\":{},\"b\":{},\"a_limit\":{},\"b_limit\":{},\"{}\":{},\"at_least\":{},\"flagged\":{}}}",
+            "{}{{\"key\":{},\"label\":{},\"unit\":{},\"a\":{},\"b\":{},\"a_limit\":{},\"b_limit\":{},\"{}\":{},\"at_least\":{},\"flagged\":{},\"unconfirmed_by\":{}}}",
             if i == 0 { "" } else { "," },
             jstr(&r.key),
             jstr(&r.label),
@@ -1603,7 +1715,8 @@ pub fn json_against(a: &Report, b: &Report, name_a: &str, name_b: &str) -> Strin
             if r.ratio { "b_over_a" } else { "b_less_a" },
             jo(r.difference),
             jo(r.at_least),
-            r.flagged
+            r.flagged,
+            r.unconfirmed.map_or("null".into(), jstr)
         );
     }
     let lines: Vec<String> = advice(a, b, &rows, name_of(name_b)).iter().map(|l| jstr(l)).collect();

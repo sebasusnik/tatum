@@ -450,22 +450,44 @@ fn zipper(rest: &[f32], x: &[f32], level: f32) -> Option<Zipper> {
         // middle block of all that sound: a note starting lands on one
         // place once, a held modulation steps there every time.
         let mut at: Vec<Vec<f32>> = vec![Vec::new(); p];
+        // The same from every other block, and from the blocks between: a
+        // step that is in the render is at one place in both; a handful of
+        // misses that fall on one place by chance (the corners of a few
+        // clipped notes) are not.
+        let mut halves: [Vec<Vec<f32>>; 2] = [vec![Vec::new(); p], vec![Vec::new(); p]];
         for (n, r) in rest.iter().enumerate() {
             if sounding[n / win] {
                 at[n % p].push(r.abs());
+                halves[(n / p) % 2][n % p].push(r.abs());
             }
         }
         if at.iter().any(|v| v.len() < 20) {
             continue;
         }
-        let mut mid: Vec<f32> = at
-            .iter_mut()
-            .map(|v| {
-                let k = v.len() / 2;
-                *v.select_nth_unstable_by(k, f32::total_cmp).1
-            })
-            .collect();
+        let middles = |at: &mut [Vec<f32>]| -> Vec<f32> {
+            at.iter_mut()
+                .map(|v| {
+                    if v.is_empty() {
+                        return 0.0;
+                    }
+                    let k = v.len() / 2;
+                    *v.select_nth_unstable_by(k, f32::total_cmp).1
+                })
+                .collect()
+        };
+        let mut mid = middles(&mut at);
         let top = mid.iter().fold(0.0f32, |m, v| m.max(*v));
+        let place = |mid: &[f32]| (0..mid.len()).max_by(|&a, &b| mid[a].total_cmp(&mid[b])).unwrap_or(0);
+        let stands = |mid: &[f32]| {
+            let mut sorted = mid.to_vec();
+            sorted.sort_by(f32::total_cmp);
+            mid[place(mid)] >= 4.0 * sorted[sorted.len() / 2].max(1e-12)
+        };
+        let (even, odd) = (middles(&mut halves[0]), middles(&mut halves[1]));
+        let apart = place(&even).abs_diff(place(&odd));
+        if !stands(&even) || !stands(&odd) || apart.min(p - apart) > 1 {
+            continue;
+        }
         // A wave whose own period is the block's, or a few blocks', repeats
         // its miss on the same places in the block.
         if (1..=8).any(|m| periodic_at(x, &sounding, win, m * p)) {
@@ -700,19 +722,37 @@ fn fold_lines(x: &[f32], hint: f32) -> Result<NoteFolds, &'static str> {
         return Err("not examined: no note stands where one was looked for");
     }
     // Taken up the harmonics, each read to its own bin: k f to a bin is f to
-    // a k-th of one.
+    // a k-th of one. Only a harmonic that stands 10 dB over the bins
+    // around it is read: under noise the strongest bin near where a weak
+    // one should be is the noise's, and following it walks the note off (a
+    // 110 Hz saw under noise 30 dB down read 112 Hz, and its own harmonics
+    // then stood where the folds of that note would land).
+    let mut read: Vec<(f64, f64)> = vec![(1.0, f as f64)];
     let mut k = 2usize;
     while (k as f32) * f < 0.45 * SR && k <= 200 {
         let at = k as f32 * f;
-        match peak_near(&p, at, (2.0 * bin).max(0.002 * at), bin) {
-            Some(hz) if p[(hz / bin).round() as usize] > 1e-8 * p[(f / bin).round() as usize] => f = hz / k as f32,
-            _ => {}
+        if let Some(hz) = peak_near(&p, at, (2.0 * bin).max(0.002 * at), bin).filter(|hz| stands(&p, *hz, bin)) {
+            read.push((k as f64, hz as f64));
+            // Every harmonic read so far, through the origin.
+            f = (read.iter().map(|(k, hz)| k * hz).sum::<f64>() / read.iter().map(|(k, _)| k * k).sum::<f64>()) as f32;
         }
         k += 1;
     }
     if f < 20.0 {
         return Err("not examined: no note found");
     }
+    // The note, and how unsure it is: from how far its harmonics lie off
+    // their multiples of it, and never surer than a tenth of a bin on the
+    // highest one read.
+    let kk: f64 = read.iter().map(|(k, _)| k * k).sum();
+    let note = read.iter().map(|(k, hz)| k * hz).sum::<f64>() / kk;
+    let top = read.iter().fold(1.0f64, |m, r| m.max(r.0));
+    let miss: f64 = read.iter().map(|(k, hz)| (hz - k * note).powi(2)).sum::<f64>() / (read.len().max(2) - 1) as f64;
+    let unsure = (miss / kk).sqrt().max(0.1 * bin as f64 / top);
+    if read.len() < 3 {
+        return Err("not examined: under three harmonics of the note stand over what is around them, too few to place its folds by");
+    }
+    let f = note as f32;
     let r = SR % f;
     let off = r.min(f - r);
     // Six bins between a fold and the nearest harmonic: past the window's
@@ -745,11 +785,21 @@ fn fold_lines(x: &[f32], hint: f32) -> Result<NoteFolds, &'static str> {
     let mut worst = (0usize, 0.0f32, 0.0f64);
     let mut floors = Vec::new();
     for k in first..first + 300 {
-        let up = (k as f32 * f) % SR;
+        let up = ((k as f64 * note) % SR as f64) as f32;
         let fold = if up > SR / 2.0 { SR - up } else { up };
         let kb = at(fold);
-        let harmonic = (fold / f).round() * f;
-        if kb < 30 || kb + 30 >= p.len() || (fold - harmonic).abs() < 5.0 * bin {
+        let nearest = (fold / f).round();
+        let harmonic = nearest * f;
+        // Where harmonic k lands is as unsure as k times the note; past a
+        // bin and a half the place examined is not where it would be.
+        let place = k as f64 * unsure;
+        if place > 1.5 * bin as f64 {
+            break;
+        }
+        // A fold is a line that is not one of the note's own harmonics:
+        // five bins clear of the nearest, and of how unsure both are.
+        let clear = 5.0 * bin as f64 + place + nearest as f64 * unsure;
+        if kb < 30 || kb + 30 >= p.len() || ((fold - harmonic).abs() as f64) < clear {
             continue;
         }
         examined += 1;
@@ -779,7 +829,9 @@ fn fold_lines(x: &[f32], hint: f32) -> Result<NoteFolds, &'static str> {
         }
     }
     if examined == 0 {
-        return Err("not examined: its folds land outside what the spectrum resolves");
+        return Err(
+            "not examined: its folds land on its own harmonics, or the note is not read closely enough to place them",
+        );
     }
     floors.sort_by(f64::total_cmp);
     let floor_db = db((10.0 * 3.0 * floors[floors.len() / 2] / fundamental.max(1e-30)) as f32);

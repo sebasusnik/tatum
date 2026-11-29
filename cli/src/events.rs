@@ -12,8 +12,12 @@ use crate::analyze::seconds;
 const USAGE: &str = "usage: tatum events <a.wav> [--against <b.wav>] [--from 1:04] [--to 1:36] [--b-from S] [--b-to S]
                     [--band LO HI] [--min-gap MS] [--threshold DB] [--sustained] [--first N]
                     [--png sheet.png] [--show N] [--json]
-  --against    measure a second file the same way: a table of both, and what differs most
-               (A is the reference; --from/--to trim A, --b-from/--b-to trim B)
+  --against    measure a second file the same way: a table of both, and the differences
+               measured between them (differences, not their causes; from three events a
+               side that are each alone). A is the reference; --from/--to trim A,
+               --b-from/--b-to trim B
+  For clean, isolated, tonal events: a sound of ours rendered solo. Not for reading an
+  instrument inside a mix: there most figures are `not measurable here`, and say why.
   --band       look for events between two frequencies in Hz (default: where the onsets are)
   --min-gap    onsets closer than this are one event (default 30 ms)
   --threshold  how far over its bin's floor an event has to stand (default 24 dB)

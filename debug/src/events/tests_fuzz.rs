@@ -44,13 +44,17 @@ fn file(rng: &mut Rng, case: u32, rate: u32) -> (Vec<f32>, Vec<f32>, &'static st
         1 => ("dc", vec![amp; len]),
         2 => ("square", (0..len).map(|i| if (i / (period / 2).max(1)) % 2 == 0 { amp } else { -amp }).collect()),
         3 => ("noise", (0..len).map(|_| amp * noise.unit()).collect()),
-        4 => ("sine to the last sample", (0..len).map(|i| amp * (std::f32::consts::TAU * hz * i as f32 / SR).sin()).collect()),
+        4 => (
+            "sine to the last sample",
+            (0..len).map(|i| amp * (std::f32::consts::TAU * hz * i as f32 / SR).sin()).collect(),
+        ),
         5 => ("impulses", (0..len).map(|i| if i % period == 0 { amp } else { 0.0 }).collect()),
         6 => {
             // Pings wherever they fall, the last one cut by the end.
             let mut x = vec![0.0f32; len];
             for _ in 0..1 + rng.below(6) {
-                let (at, f, tau) = (rng.below(len as u32) as usize, 40.0 + rng.below(9000) as f32, 1.0 + rng.below(200) as f32);
+                let (at, f, tau) =
+                    (rng.below(len as u32) as usize, 40.0 + rng.below(9000) as f32, 1.0 + rng.below(200) as f32);
                 for (i, v) in x[at..].iter_mut().enumerate() {
                     let t = i as f32 / SR;
                     *v += amp * (-t * 1000.0 / tau).exp() * (std::f32::consts::TAU * f * t).sin();
@@ -60,26 +64,37 @@ fn file(rng: &mut Rng, case: u32, rate: u32) -> (Vec<f32>, Vec<f32>, &'static st
         }
         7 => {
             // A swell that is loudest at the last sample.
-            ("swell", (0..len).map(|i| amp * (i as f32 / len as f32).powi(3) * (std::f32::consts::TAU * hz * i as f32 / SR).sin()).collect())
+            (
+                "swell",
+                (0..len)
+                    .map(|i| amp * (i as f32 / len as f32).powi(3) * (std::f32::consts::TAU * hz * i as f32 / SR).sin())
+                    .collect(),
+            )
         }
         8 => {
             // Noise in bursts over a tone.
-            ("bursts over a tone", (0..len)
-                .map(|i| {
-                    let tone = 0.1 * amp * (std::f32::consts::TAU * hz * i as f32 / SR).sin();
-                    tone + if (i / period.max(50)) % 4 == 0 { amp * noise.unit() } else { 0.0 }
-                })
-                .collect())
+            (
+                "bursts over a tone",
+                (0..len)
+                    .map(|i| {
+                        let tone = 0.1 * amp * (std::f32::consts::TAU * hz * i as f32 / SR).sin();
+                        tone + if (i / period.max(50)) % 4 == 0 { amp * noise.unit() } else { 0.0 }
+                    })
+                    .collect(),
+            )
         }
         _ => {
             // A glide that leaves the file.
             let mut phase = 0.0f32;
-            ("glide", (0..len)
-                .map(|i| {
-                    phase = (phase + hz * (1.0 + 8.0 * i as f32 / len as f32) / SR).fract();
-                    amp * (std::f32::consts::TAU * phase).sin()
-                })
-                .collect())
+            (
+                "glide",
+                (0..len)
+                    .map(|i| {
+                        phase = (phase + hz * (1.0 + 8.0 * i as f32 / len as f32) / SR).fract();
+                        amp * (std::f32::consts::TAU * phase).sin()
+                    })
+                    .collect(),
+            )
         }
     };
     let right = match rng.below(4) {

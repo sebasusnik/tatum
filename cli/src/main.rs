@@ -144,15 +144,16 @@ COMMANDS:
               bands to take down or bring up, the density, the low end's
               width. --solo kick compares one part against the reference;
               --bars picks the stretch of the song.
-    events    What each event of a sound is like inside, on no grid and over
-              whatever bed runs under it: attack, decay, the bend of its
-              pitch, the width and Q of its resonance, how much of it is its
-              partial, harmonics, its level over the bed and in the mix,
-              where it sits between the speakers, the tail after it, echoes;
-              for what holds (--sustained) the partials and how each moves;
-              and what should not be in a render (aliasing, steps, zipper).
-              --against measures a second WAV the same way and says what
-              differs most; --png puts the events of both on one sheet.
+    events    What each event of a clean, isolated, tonal sound is like
+              inside (a part rendered solo; not an instrument in a mix, where
+              most of it is refused and says why): attack, decay, the bend of
+              its pitch, the width and Q of its partial, how much of it is its
+              partial, harmonics, where it sits between the speakers, what is
+              left after it, echoes; for what holds (--sustained) the partials
+              and how each moves; and what should not be in a render
+              (aliasing, steps, zipper). --against measures a second WAV the
+              same way and states the differences measured, not their causes;
+              --png puts the events of both on one sheet.
     design    A sound designer in the browser, served from this machine,
               for one instrument graph or one module (beats, bass, fm, keys):
               a knob for every argument and parameter, nodes added, removed

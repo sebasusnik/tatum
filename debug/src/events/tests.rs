@@ -4,22 +4,22 @@ use super::*;
 use std::f32::consts::TAU;
 
 /// The same noise every run, -1..1.
-struct Noise(u32);
+pub(super) struct Noise(pub u32);
 
 impl Noise {
-    fn next(&mut self) -> f32 {
+    pub(super) fn next(&mut self) -> f32 {
         self.0 = self.0.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
         (self.0 >> 8) as f32 / 8_388_608.0 - 1.0
     }
 }
 
-fn at(s: f32) -> usize {
+pub(super) fn at(s: f32) -> usize {
     (s * SR) as usize
 }
 
 /// A sine struck at `when`: it rises in a straight line over `attack_ms`,
 /// falls with time constant `tau_ms`, and bends `st_per_s` semitones a second.
-fn ping(out: &mut [f32], when: f32, hz: f32, tau_ms: f32, amp: f32, attack_ms: f32, st_per_s: f32) {
+pub(super) fn ping(out: &mut [f32], when: f32, hz: f32, tau_ms: f32, amp: f32, attack_ms: f32, st_per_s: f32) {
     let start = at(when);
     let mut phase = 0.0f32;
     for i in 0..at(tau_ms * 0.012).min(out.len() - start) {
@@ -32,7 +32,7 @@ fn ping(out: &mut [f32], when: f32, hz: f32, tau_ms: f32, amp: f32, attack_ms: f
 
 /// A pitch that falls from `f0` towards `f1` with time constant `tau_f_ms`,
 /// struck at full level and falling with `tau_a_ms`: a kick's body, a zap.
-fn sweep(out: &mut [f32], when: f32, f0: f32, f1: f32, tau_f_ms: f32, tau_a_ms: f32, amp: f32) {
+pub(super) fn sweep(out: &mut [f32], when: f32, f0: f32, f1: f32, tau_f_ms: f32, tau_a_ms: f32, amp: f32) {
     let start = at(when);
     let mut phase = 0.0f64;
     for i in 0..at(tau_a_ms * 0.008).min(out.len() - start) {
@@ -52,30 +52,51 @@ fn bed(seconds: f32, noise: f32, pad: f32) -> Vec<f32> {
         .collect()
 }
 
-fn hiss(x: &mut [f32], amp: f32, seed: u32) {
+pub(super) fn hiss(x: &mut [f32], amp: f32, seed: u32) {
     let mut n = Noise(seed);
     for v in x.iter_mut() {
         *v += amp * n.next();
     }
 }
 
-fn run(x: Vec<f32>) -> Report {
+pub(super) fn run(x: Vec<f32>) -> Report {
     measure(x.clone(), x, &Options::default(), true)
 }
 
-fn val(f: Fig, what: &str) -> f32 {
+pub(super) fn val(f: Fig, what: &str) -> f32 {
     match f {
         Fig::Value(v) => v,
         other => panic!("{what}: {other:?}"),
     }
 }
 
-fn median_of(r: &Report, key: &str) -> Summary {
+/// Why each event's figures are not numbers, for a failing test to print.
+#[allow(dead_code)]
+pub(super) fn whys(r: &Report) -> String {
+    r.events
+        .iter()
+        .map(|e| {
+            let x = &e.inside;
+            format!(
+                "at {:.3} s: over bed {:.0}, wide {:.0}, scatter {:.0} c, rises {:?}, overlap {:?}\n{}",
+                e.start_s,
+                x.alone.over_before_db,
+                x.alone.over_wide_db,
+                x.alone.scatter_cents,
+                x.alone.rises,
+                x.overlap,
+                x.refused.iter().map(|(k, w)| format!("    {k}: {w}\n")).collect::<String>()
+            )
+        })
+        .collect()
+}
+
+pub(super) fn median_of(r: &Report, key: &str) -> Summary {
     let me = report::MEASURES.iter().find(|m| m.key == key).unwrap();
     report::population(r, me)
 }
 
-fn advice_of(a: &Report, b: &Report) -> Vec<String> {
+pub(super) fn advice_of(a: &Report, b: &Report) -> Vec<String> {
     let rows = report::rows(a, b);
     report::advice(a, b, &rows, "b.wav")
 }
@@ -301,8 +322,14 @@ fn a_bend_is_followed_to_a_few_cents() {
     assert!(expect < -2.0, "the readings span {first}..{last} ms");
     assert!((e.inside.bend_st - expect).abs() < 0.2, "bend {} for {expect}", e.inside.bend_st);
     assert_eq!(e.inside.shape, inside::Shape::Straight);
-    // The glide is taken out of the width: it is the decay's, 8 Hz, not the 250 Hz swept.
-    assert!(val(e.inside.bandwidth_hz, "width") < 16.0, "width {:?}", e.inside.bandwidth_hz);
+    // A width with the glide taken out is as wide as the tracker's own miss:
+    // on a note that bends there is none, and no Q from one.
+    for f in [e.inside.bandwidth_hz, e.inside.q] {
+        assert!(matches!(f, Fig::No(why) if why.starts_with("its pitch bends")), "{f:?}");
+    }
+    // The decay's Q is at the pitch it ends on.
+    let ring = val(e.inside.ring_q, "ring Q");
+    assert!((ring / (std::f32::consts::PI * e.inside.end_hz * 0.040) - 1.0).abs() < 0.03, "{ring}");
 }
 
 /// A start pitch is the truth within 8%, or a bound the truth is inside --
@@ -488,8 +515,19 @@ fn purity_and_harmonics_hold_as_the_bed_rises_until_they_are_withheld() {
                 assert!((m - mv_0[k]).abs() < 1.0, "bed {bed_db}: the centroid moves {m} st for {}", mv_0[k]);
             }
         }
-        if bed_db <= -20.0 {
-            assert_eq!(values, 6, "bed {bed_db}: the 2nd harmonic stands 30 dB over the bed and is not read");
+        // Read wherever the event stands 30 dB over the whole bed (the gate's
+        // need for what is read from the whole spectrum); with the bed 20 dB
+        // under it and louder, never a number.
+        if bed_db <= -40.0 {
+            assert_eq!(values, 6, "bed {bed_db}: the 2nd harmonic stands clear of the bed and is not read");
+        }
+        if bed_db >= -20.0 {
+            assert_eq!(values, 0, "bed {bed_db}: {}", whys(&r));
+            for e in &r.events {
+                for f in [e.inside.h2_db, e.inside.tonal_db, e.inside.centroid_hz, e.inside.burst_db] {
+                    assert!(matches!(f, Fig::No(why) if gate::is_gate_reason(why)), "bed {bed_db}: {f:?}");
+                }
+            }
         }
         last_values = values;
     }
@@ -562,7 +600,7 @@ fn alone_the_mix_is_not_read_and_a_decay_change_is_advised_as_a_decay() {
     assert!(lines.iter().any(|l| l.starts_with("decay")), "{lines:?}");
     for l in &lines {
         assert!(
-            l.starts_with("decay") || l.starts_with("resonance Q") || l.starts_with("length"),
+            l.starts_with("decay") || l.starts_with("Q ") || l.starts_with("length"),
             "only the decay changed: {l}"
         );
     }
@@ -873,7 +911,7 @@ fn one_or_two_events_are_held_against_the_estimators_error_not_a_spread() {
 
 /// A held sawtooth with 50 ms fades: naive (it folds) or summed from its
 /// harmonics up to 20 kHz (it does not).
-fn saw(f0: f32, seconds: f32, naive: bool) -> Vec<f32> {
+pub(super) fn saw(f0: f32, seconds: f32, naive: bool) -> Vec<f32> {
     let top = (20_000.0f32.min(0.45 * SR) / f0) as usize;
     (0..at(seconds))
         .map(|i| {
@@ -1146,12 +1184,12 @@ fn against_flags_what_was_changed_and_nothing_in_a_file_against_itself() {
     let lines = report::advice(&a, &b, &rows, "b.wav");
     for l in &lines {
         assert!(
-            ["decay", "resonance Q", "length", "the centroid moves"].iter().any(|p| l.starts_with(p)),
+            ["decay", "Q ", "length", "fall to", "the centroid moves"].iter().any(|p| l.starts_with(p)),
             "a decay change: {l}"
         );
     }
     let text = report::against(&a, &b, "a.wav", "b.wav");
-    assert!(text.contains("resonance Q") && text.contains("raise the `resonance`"), "{text}");
+    assert!(text.contains("B dies away faster") && !text.contains("`resonance`"), "{text}");
 
     // And 9 dB quieter over the same bed.
     let quiet: Vec<f32> = {
@@ -1169,7 +1207,7 @@ fn against_flags_what_was_changed_and_nothing_in_a_file_against_itself() {
 }
 
 #[test]
-fn the_centroid_advice_names_the_file_that_moves() {
+fn the_centroid_line_says_what_each_file_does_and_no_cause() {
     let empty = run(vec![0.0; at(1.0)]);
     let spread = |v: f32| Summary::Spread(Spread { median: v, low: v, high: v, n: 6 });
     let line = |x: f32, y: f32| {
@@ -1183,26 +1221,30 @@ fn the_centroid_advice_names_the_file_that_moves() {
             at_least: None,
             ratio: false,
             flagged: true,
+            unconfirmed: None,
             weight: 1.0,
+            way: if y > x { 1 } else { -1 },
         }];
         report::advice(&empty, &empty, &rows, "b.wav").remove(0)
     };
-    // A holds, B brightens: nothing of A darkening.
+    // What each file's events do as they fall, by what each one does and
+    // not by which is lower; and never why: a centroid that falls with the
+    // level is a filter envelope, or a low partial that outlasts the rest,
+    // or a reverb darker than the event, and the tool cannot tell which.
     let l = line(0.25, 13.2);
-    assert!(l.contains("B's events brighten") && l.contains("A's keep their brightness"), "{l}");
-    assert!(l.contains("B brightens as it falls") && !l.contains("filter envelope"), "{l}");
-    // Both brighten, B less: B does not "darken more", and no filter envelope is asked for.
+    assert!(l.contains("B's events brighten as they fall, A's keep their brightness"), "{l}");
     let l = line(6.0, 3.0);
-    assert!(l.contains("B's events brighten") && l.contains("A's brighten"), "{l}");
-    assert!(l.contains("both brighten, A more") && !l.contains("darker"), "{l}");
+    assert!(l.contains("B's events brighten as they fall, A's brighten"), "{l}");
     let l = line(-3.5, 4.5);
-    assert!(l.contains("B's events brighten") && l.contains("A's darken"), "{l}");
-    assert!(l.contains("A darkens and B does not: a filter envelope on B"), "{l}");
-    // Both darken, B more: less envelope on B, never more.
+    assert!(l.contains("B's events brighten as they fall, A's darken"), "{l}");
     let l = line(-2.0, -8.0);
-    assert!(l.contains("both darken, B more: less filter envelope on B"), "{l}");
-    let l = line(0.0, -6.0);
-    assert!(l.contains("B darkens and A does not"), "{l}");
+    assert!(l.contains("-8.00 st over an event's fall against -2.00 st") && l.contains("B's events darken"), "{l}");
+    for (x, y) in [(0.25, 13.2), (6.0, 3.0), (-3.5, 4.5), (-2.0, -8.0), (0.0, -6.0)] {
+        let l = line(x, y);
+        for cause in ["filter", "envelope", "reverb", "cutoff", "low end"] {
+            assert!(!l.contains(cause), "{l}");
+        }
+    }
 }
 
 #[test]
@@ -1320,7 +1362,7 @@ fn a_band_under_15_hz_is_refused() {
 
 /// A held sawtooth summed from its harmonics up to `top` Hz, with 50 ms
 /// fades and a vibrato of `vib` (Hz, cents peak to peak).
-fn held_saw(f0: f32, seconds: f32, top: f32, amp: f32, vib: Option<(f32, f32)>) -> Vec<f32> {
+pub(super) fn held_saw(f0: f32, seconds: f32, top: f32, amp: f32, vib: Option<(f32, f32)>) -> Vec<f32> {
     let count = (top / f0) as usize;
     let mut phase = 0.0f64;
     (0..at(seconds))
@@ -1336,11 +1378,11 @@ fn held_saw(f0: f32, seconds: f32, top: f32, amp: f32, vib: Option<(f32, f32)>) 
         .collect()
 }
 
-fn held(x: Vec<f32>) -> Report {
+pub(super) fn held(x: Vec<f32>) -> Report {
     measure(x.clone(), x, &Options { sustained: true, ..Options::default() }, true)
 }
 
-fn sines(freqs: &[f32], seconds: f32, amp: f32) -> Vec<f32> {
+pub(super) fn sines(freqs: &[f32], seconds: f32, amp: f32) -> Vec<f32> {
     (0..at(seconds))
         .map(|i| {
             let t = i as f32 / SR;
@@ -1373,8 +1415,8 @@ fn held_sounds_are_compared_only_as_what_they_are() {
     // A vibrato on B: more pitch swing, and B is not called noisier.
     let vib = held(held_saw(110.0, 4.0, 15_000.0, 0.3, Some((5.5, 50.0))));
     let lines = advice_of(&a, &vib);
-    assert!(lines.iter().any(|l| l.contains("pitch swings") && l.contains("less vibrato")), "{lines:?}");
-    assert!(!lines.iter().any(|l| l.contains("noisier")), "{lines:?}");
+    assert!(lines.iter().any(|l| l.contains("pitch swings") && l.contains("B's move more")), "{lines:?}");
+    assert!(!lines.iter().any(|l| l.contains("between its partials") || l.contains("nois")), "{lines:?}");
     // A chord against one of its notes: not the same sound, not compared as one.
     let chord: Vec<f32> = {
         let (x, y, z) = (
@@ -1457,7 +1499,7 @@ fn every_row_has_its_own_key_and_held_rows_their_own_words() {
     };
     let swept = held(swept);
     let lines = advice_of(&still, &swept);
-    assert!(lines.iter().any(|l| l.starts_with("the held sound's centroid wanders")), "{lines:?}");
+    assert!(lines.iter().any(|l| l.starts_with("held: the centroid wanders")), "{lines:?}");
     assert!(!lines.iter().any(|l| l.contains("event")), "{lines:?}");
 }
 
@@ -1660,6 +1702,20 @@ fn a_chord_is_several_notes_and_never_aliasing() {
             && (s.notes.len() == 1 || words.starts_with("one note, its partials in series a few cents apart")),
         "{words}"
     );
+    // Two voices 12 cents apart are one note with two series, and the one
+    // case where a held sound has a note and is still not examined for
+    // folds: the harmonics of each voice stand off the multiples of the
+    // note between them, where that note's folds would be looked for.
+    // (A chord has no one note at all, and is not examined for that.)
+    let wide: Vec<f32> = {
+        let (x, y) = (held_saw(110.0, 4.0, 15_000.0, 0.2, None), held_saw(111.5, 4.0, 15_000.0, 0.2, None));
+        x.iter().zip(&y).map(|(a, b)| a + b).collect()
+    };
+    let r = held(wide);
+    let s = r.sustained.as_ref().unwrap();
+    assert!(s.f0.is_some() && s.notes.len() > 1, "{:?} {:?}", s.f0, s.notes);
+    assert!(r.clean.alias.is_none(), "{:?}", r.clean.findings());
+    assert!(r.clean.alias_unread.is_some_and(|w| w.contains("not one note")), "{:?}", r.clean.lines());
 }
 
 #[test]
@@ -1676,7 +1732,7 @@ fn held_naive_notes_fold_at_their_own_level_high_and_low() {
     }
 }
 
-fn pink(n: usize, seed: u32) -> Vec<f32> {
+pub(super) fn pink(n: usize, seed: u32) -> Vec<f32> {
     let mut r = Noise(seed);
     let mut b = [0.0f32; 7];
     (0..n)
@@ -1755,12 +1811,14 @@ fn a_note_struck_again_while_the_one_before_is_in_the_bed_window_keeps_its_spect
         }
     }
     // Struck while the one before is still within 40 dB at its pitch: not
-    // read, and the reason is the ring, not a bed.
+    // read, and the reason is what it stands over, with the numbers.
     let r = run(plucks(1000.0, 50.0, 0.1, 6, 0.3, nothing));
     assert_eq!(r.events.len(), 6);
     assert!(r.events[0].inside.h2_db.value().is_some());
     for e in &r.events[1..] {
-        assert!(matches!(e.inside.h2_db, Fig::No(why) if why.starts_with("it starts while")), "{:?}", e.inside.h2_db);
+        assert_eq!(e.inside.h2_db, Fig::No(gate::UNDER), "{}", whys(&r));
+        let why = &e.inside.refused.iter().find(|w| w.0 == "h2_db").unwrap().1;
+        assert!(why.contains("dB over what was sounding in its band") && why.contains("needs 40"), "{why}");
     }
 }
 
@@ -1794,7 +1852,12 @@ fn noise_that_comes_with_the_event_is_not_its_harmonics() {
     let dry = run(plucks(1000.0, 25.0, 0.0, 4, 1.2, nothing));
     let lines = advice_of(&dry, &wet);
     assert!(!lines.iter().any(|l| l.contains("harmonic")), "{lines:?}");
-    assert!(lines.iter().any(|l| l.starts_with("partial over the rest") && l.contains("reverb")), "{lines:?}");
+    // What is said is what was measured: more beside the partial. Not why.
+    assert!(
+        lines.iter().any(|l| l.starts_with("partial over the rest") && l.contains("B's events carry more beside")),
+        "{lines:?}"
+    );
+    assert!(!lines.iter().any(|l| l.contains("reverb") || l.contains("exciter")), "{lines:?}");
     // Noise with the event's own envelope 7 dB under it puts as much at
     // 2 f as a harmonic 26 dB down: one 20 dB down stands 6 dB over that,
     // hardly enough to tell a line from a draw of the noise. A bound just
@@ -1902,17 +1965,27 @@ fn an_fm_bell_gives_its_whole_decay_and_no_attack_from_its_sidebands() {
     // Carrier 440 Hz, modulator 616 Hz, index 5 falling over 100 ms, level
     // falling over 500 ms: the strongest partial changes as it rings, no
     // partial moves, and the sound as a whole falls 8.686 / 500 dB/ms.
-    let mut x = vec![0.0f32; at(9.0)];
-    for k in 0..4 {
-        let s = at(0.5 + 2.0 * k as f32);
-        for i in 0..at(1.96) {
-            let t = i as f32 / SR;
-            x[s + i] +=
-                0.3 * (-t / 0.5).exp() * (TAU * 440.0 * t + 5.0 * (-t / 0.1).exp() * (TAU * 616.0 * t).sin()).sin();
+    // Every 3 s: each starts with the one before 52 dB down.
+    let bells = |every: f32, tau: f32| {
+        let mut x = vec![0.0f32; at(1.0 + 4.0 * every)];
+        for k in 0..4 {
+            let s = at(0.5 + every * k as f32);
+            for i in 0..at(every - 0.04) {
+                let t = i as f32 / SR;
+                x[s + i] +=
+                    0.3 * (-t / tau).exp() * (TAU * 440.0 * t + 5.0 * (-t / 0.1).exp() * (TAU * 616.0 * t).sin()).sin();
+            }
         }
-    }
-    let r = run(x);
+        x
+    };
+    let r = run(bells(3.0, 0.5));
     assert_eq!(r.events.len(), 4);
+    // Every 2 s the one before is 35 dB down across the spectrum when the
+    // next starts: the whole sound's decay is the first one's only.
+    let close = run(bells(2.0, 0.5));
+    for e in &close.events[1..] {
+        assert_eq!(e.inside.whole_decay_db_ms, Fig::No(gate::UNDER_WIDE), "{}", whys(&close));
+    }
     for e in &r.events {
         let whole = val(e.inside.whole_decay_db_ms, "whole decay");
         assert!((whole / (8.686 / 500.0) - 1.0).abs() < 0.03, "{whole}");
@@ -1922,16 +1995,7 @@ fn an_fm_bell_gives_its_whole_decay_and_no_attack_from_its_sidebands() {
         assert!(matches!(e.inside.attack_ms, Fig::AtMost(v) if v < 3.0), "{:?}", e.inside.attack_ms);
     }
     // Against the same bell ringing half as long: said as the whole sound's decay.
-    let mut y = vec![0.0f32; at(9.0)];
-    for k in 0..4 {
-        let s = at(0.5 + 2.0 * k as f32);
-        for i in 0..at(1.96) {
-            let t = i as f32 / SR;
-            y[s + i] +=
-                0.3 * (-t / 0.25).exp() * (TAU * 440.0 * t + 5.0 * (-t / 0.1).exp() * (TAU * 616.0 * t).sin()).sin();
-        }
-    }
-    let lines = advice_of(&r, &run(y));
+    let lines = advice_of(&r, &run(bells(3.0, 0.25)));
     assert!(
         lines.iter().any(|l| l.starts_with("the whole sound falls") && l.contains("B dies away faster")),
         "{lines:?}"
