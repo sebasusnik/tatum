@@ -767,6 +767,23 @@ impl NodeSpec {
         matches!(self, NodeSpec::Rand { .. } | NodeSpec::Wander { .. } | NodeSpec::Dust { .. })
     }
 
+    /// The nodes whose sweep is written in bars (`bars=`): they have to be
+    /// told the tempo, by every note, since a note makes them anew. See
+    /// [`NodeKind::set_bpm`].
+    ///
+    /// A filter's `lfo_bars=` is not among them, though inside an instrument
+    /// it has the same fault (it sweeps at 0.25 Hz whatever the tempo): the
+    /// songs that write one there were tuned by ear with that sweep, and
+    /// following the tempo changes how they sound.
+    pub fn follows_tempo(&self) -> bool {
+        match self {
+            NodeSpec::Phaser { bars, .. } | NodeSpec::Vowel { bars, .. } | NodeSpec::AutoPan { bars, .. } => {
+                *bars > 0.0
+            }
+            _ => false,
+        }
+    }
+
     /// A node the voice waits on: it ends when every one of these is idle.
     /// A kick carries its own level, so it is one, though it brings no VCA;
     /// so do a hat, a snare and a clap.
