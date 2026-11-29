@@ -5,6 +5,7 @@
 //!     cargo run -p tatum-debug --profile ci --example quality -- --json now.json
 //!     cargo run -p tatum-debug --profile ci --example quality -- --before then.json
 //!     cargo run -p tatum-debug --profile ci --example quality -- --only reverb
+//!     cargo run -p tatum-debug --profile ci --example quality -- --only master   (with four examples: minutes)
 //!
 //! It changes nothing and asserts nothing: it is a ruler. Run it before a
 //! change to a block and after, with `--json` then `--before`, and the table
@@ -21,6 +22,7 @@ mod analog;
 mod dsp;
 mod effects;
 mod filters;
+mod master;
 mod mixing;
 mod reverb;
 mod sources;
@@ -223,7 +225,7 @@ fn main() {
     }
 
     type Section = (&'static str, fn(&mut Report));
-    let sections: [Section; 12] = [
+    let sections: [Section; 14] = [
         ("oscillators", sources::oscillators),
         ("filters", filters::run),
         ("envelopes", sources::envelopes),
@@ -235,6 +237,10 @@ fn main() {
         ("modules", mixing::modules),
         ("analog", analog::run_section),
         ("stereo", stereo::run_section),
+        ("master", master::run),
+        // Four whole examples rendered three times each: minutes. Only by
+        // name too, `--only master` (which runs the rows above as well).
+        ("master songs", master::songs),
         // Timings: they depend on the machine and on what else it is doing,
         // so they run only when asked for by name, `--only cpu`.
         ("cpu", mixing::cpu),
@@ -242,7 +248,7 @@ fn main() {
     let mut report = Report::default();
     let started = std::time::Instant::now();
     for (name, run) in sections {
-        if only.as_deref().map_or(name != "cpu", |o| name.starts_with(o)) {
+        if only.as_deref().map_or(name != "cpu" && name != "master songs", |o| name.starts_with(o)) {
             run(&mut report);
         }
     }
