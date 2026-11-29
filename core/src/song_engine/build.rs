@@ -425,6 +425,7 @@ impl SongEngine {
             track_bufs_l: vec![[0.0f32; BLOCK_SIZE]; track_buf_count],
             track_bufs_r: vec![[0.0f32; BLOCK_SIZE]; track_buf_count],
             taps: None,
+            taps_first: None,
             running: false,
         };
         engine.retune_fx(tempo);

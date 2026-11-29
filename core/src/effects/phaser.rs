@@ -110,7 +110,7 @@ impl Phaser {
         if self.phase >= 1.0 {
             self.phase -= 1.0;
         }
-        if self.tick.is_multiple_of(16) {
+        if self.tick.is_multiple_of(crate::every(16)) {
             self.update_coeffs();
         }
         self.tick = self.tick.wrapping_add(1);

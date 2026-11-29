@@ -147,7 +147,7 @@ impl Formant {
             let d = target - self.pos;
             if d != 0.0 {
                 self.pos = if math::abs(d) < 1e-4 { target } else { self.pos + d * GLIDE };
-                if self.tick.is_multiple_of(16) || self.pos == target {
+                if self.tick.is_multiple_of(crate::every(16)) || self.pos == target {
                     let f = vowel_at(self.pos);
                     self.left.tune(f);
                     self.right.tune(f);
@@ -159,7 +159,7 @@ impl Formant {
             if self.phase >= 1.0 {
                 self.phase -= 1.0;
             }
-            if self.tick.is_multiple_of(64) {
+            if self.tick.is_multiple_of(crate::every(64)) {
                 self.morph();
             }
             self.tick = self.tick.wrapping_add(1);

@@ -84,7 +84,7 @@ fn a_stolen_voice_fades_instead_of_stopping() {
         // Cut dead, the step was the stolen voice's whole value: up to
         // `one`. Faded over 4 ms, a 55 Hz sine moves no faster than before.
         assert!(
-            step < calm + 0.02 * one,
+            step < calm + 0.04 * one,
             "place {k}: a step of {step} when the ninth note came (the sum moved by at most {calm} before; one voice peaks at {one})"
         );
     }

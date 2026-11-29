@@ -119,8 +119,8 @@ impl BiquadFilter {
 
     pub fn process(&mut self, input: f32) -> f32 {
         let out = self.b0 * input + self.z1;
-        self.z1 = self.b1 * input - self.a1 * out + self.z2;
-        self.z2 = self.b2 * input - self.a2 * out;
+        self.z1 = math::flush(self.b1 * input - self.a1 * out + self.z2);
+        self.z2 = math::flush(self.b2 * input - self.a2 * out);
         out
     }
 
@@ -216,10 +216,10 @@ impl LadderFilter {
         self.stage[2] = self.delay[2] + self.tune * (math::tanh(self.stage[1]) - self.delay[2]);
         self.stage[3] = self.delay[3] + self.tune * (math::tanh(self.stage[2]) - self.delay[3]);
 
-        self.delay[0] = self.stage[0];
-        self.delay[1] = self.stage[1];
-        self.delay[2] = self.stage[2];
-        self.delay[3] = self.stage[3];
+        self.delay[0] = math::flush(self.stage[0]);
+        self.delay[1] = math::flush(self.stage[1]);
+        self.delay[2] = math::flush(self.stage[2]);
+        self.delay[3] = math::flush(self.stage[3]);
 
         self.stage[3]
     }
@@ -234,7 +234,7 @@ impl LadderFilter {
         const R: f32 = crate::per_sample(0.99929);
         let y = out - self.dc_x1 + R * self.dc_y1;
         self.dc_x1 = out;
-        self.dc_y1 = y;
+        self.dc_y1 = math::flush(y);
         y
     }
 
@@ -325,8 +325,8 @@ impl SvfFilter {
         let v3 = input - self.ic2eq;
         let v1 = self.a1 * self.ic1eq + self.a2 * v3;
         let v2 = self.ic2eq + self.a2 * self.ic1eq + self.a3 * v3;
-        self.ic1eq = 2.0 * v1 - self.ic1eq;
-        self.ic2eq = 2.0 * v2 - self.ic2eq;
+        self.ic1eq = math::flush(2.0 * v1 - self.ic1eq);
+        self.ic2eq = math::flush(2.0 * v2 - self.ic2eq);
         SvfOut { low: v2, band: v1, high: input - self.k * v1 - v2 }
     }
 

@@ -220,7 +220,7 @@ impl PadFx {
         self.gate.pos = into_bar % division.max(1.0);
         for i in 0..out_l.len().min(out_r.len()) {
             let (mut l, mut r) = (out_l[i], out_r[i]);
-            let retune = self.tick.is_multiple_of(32);
+            let retune = self.tick.is_multiple_of(crate::every(32));
             self.tick = self.tick.wrapping_add(1);
 
             // Sweep: a high-pass climbing toward 4 kHz while held, falling
@@ -230,7 +230,7 @@ impl PadFx {
                 if retune {
                     let (target, secs) =
                         if self.sweep_slot.on { (4000.0, 4.0 - 3.0 * self.sweep_slot.amount) } else { (30.0, 0.12) };
-                    let k = 32.0 / (secs * SAMPLE_RATE);
+                    let k = crate::every(32) as f32 / (secs * SAMPLE_RATE);
                     self.sweep.cutoff *= math::pow(target / self.sweep.cutoff, k.min(1.0));
                     self.sweep.l.set_cutoff(self.sweep.cutoff);
                     self.sweep.r.set_cutoff(self.sweep.cutoff);
@@ -244,7 +244,7 @@ impl PadFx {
                 let mix = self.cut_slot.step();
                 if retune {
                     let target = if self.cut_slot.on { 900.0 - 750.0 * self.cut_slot.amount } else { 18000.0 };
-                    let k = 32.0 / (0.06 * SAMPLE_RATE);
+                    let k = crate::every(32) as f32 / (0.06 * SAMPLE_RATE);
                     self.cut.cutoff *= math::pow(target / self.cut.cutoff, k.min(1.0));
                     self.cut.l.set_cutoff(self.cut.cutoff);
                     self.cut.r.set_cutoff(self.cut.cutoff);

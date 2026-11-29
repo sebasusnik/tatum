@@ -7,8 +7,19 @@ use crate::SAMPLE_RATE;
 /// same LFO: when the left tap is long the right one is short. A single line
 /// shared by both channels is not a chorus at all — with L == R it is a comb,
 /// nulls every 40 Hz at a 25 ms tap, and it leaves the two channels identical.
-/// Delay-line sweep, in samples, and how fast it sweeps.
+/// Delay-line sweep, in samples at 44.1 kHz (5 ms), and how fast it sweeps.
 pub const DEPTH_SAMPLES: f32 = 220.0;
+
+/// The sweep in samples at the engine's rate: the same 5 ms. It was 220
+/// samples at any rate, so the wet copy was detuned by 64 cents at 44.1 kHz,
+/// 87 at 32 kHz and 126 at 22.05 kHz.
+pub fn depth_samples() -> f32 {
+    if SAMPLE_RATE == 44100.0 {
+        DEPTH_SAMPLES
+    } else {
+        DEPTH_SAMPLES * SAMPLE_RATE / 44100.0
+    }
+}
 pub const LFO_HZ: f32 = 1.2;
 
 /// How far the wet copy is detuned at the steepest point of the sweep.
@@ -23,7 +34,7 @@ pub const LFO_HZ: f32 = 1.2;
 /// crossed ~20 Hz and the ear stops hearing two tones and starts hearing
 /// roughness. `ROUGHNESS_ABOVE_HZ` is where that happens.
 pub fn max_detune_ratio() -> f32 {
-    DEPTH_SAMPLES * 2.0 * core::f32::consts::PI * LFO_HZ / SAMPLE_RATE
+    depth_samples() * 2.0 * core::f32::consts::PI * LFO_HZ / SAMPLE_RATE
 }
 
 /// The lowest fundamental whose chorus beat lands in the roughness band.
@@ -58,7 +69,7 @@ impl Chorus {
             write_pos: 0,
             lfo,
             base_delay: if crate::SAMPLE_RATE == 44100.0 { 1100.0 } else { 1100.0 * crate::SAMPLE_RATE / 44100.0 }, // ~25ms
-            depth: DEPTH_SAMPLES,
+            depth: depth_samples(),
             mix: 0.3,
         }
     }
@@ -134,5 +145,40 @@ impl Chorus {
         self.buffer_r = [0.0; 4096];
         self.write_pos = 0;
         self.lfo.reset();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    extern crate alloc;
+    use super::*;
+
+    /// The sweep is a time, so the wet copy's detune is the same at any rate
+    /// the engine is built for: 3.76%, 64 cents, by the wave itself. A sine
+    /// goes in, and the fastest its wet copy ever turns against it is read
+    /// from the copy's phase.
+    #[test]
+    fn the_wet_copy_is_detuned_by_the_same_64_cents_at_any_rate() {
+        let mut c = Chorus::new();
+        c.mix = 1.0;
+        let hz = 1000.0f64;
+        let w = core::f64::consts::TAU * hz / SAMPLE_RATE as f64;
+        let n = (SAMPLE_RATE * 2.0) as usize;
+        let wet: alloc::vec::Vec<f32> = (0..n).map(|i| c.process(crate::math::sin((w * i as f64) as f32))).collect();
+        // The frequency between two rising zero crossings, the highest of them.
+        let mut last: Option<f64> = None;
+        let mut top = 0.0f64;
+        for i in (SAMPLE_RATE as usize / 10)..n - 1 {
+            if wet[i] <= 0.0 && wet[i + 1] > 0.0 {
+                let at = i as f64 + (wet[i] as f64) / (wet[i] as f64 - wet[i + 1] as f64);
+                if let Some(l) = last {
+                    top = top.max(SAMPLE_RATE as f64 / (at - l));
+                }
+                last = Some(at);
+            }
+        }
+        let cents = 1200.0 * (top / hz).log2();
+        assert!((cents - 64.0).abs() < 4.0, "the wet copy reaches {cents:.1} cents at {SAMPLE_RATE} Hz");
+        assert!((1200.0 * (1.0 + max_detune_ratio() as f64).log2() - 64.0).abs() < 1.5);
     }
 }

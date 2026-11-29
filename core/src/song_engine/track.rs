@@ -192,7 +192,9 @@ impl TrackPlayback {
 /// section, and the step in gain was a click `tatum debug` found on the
 /// section changes of every song that rebalanced between them. Level
 /// automation, written once per block, stepped the same way.
-const GLIDE: f32 = 1.0 / 132.0;
+/// A 3 ms time constant: 1/132 of the way each sample at 44.1 kHz, and the
+/// same time at any rate (it was 1/132 a sample whatever the rate).
+const GLIDE: f32 = if crate::SAMPLE_RATE == 44100.0 { 1.0 / 132.0 } else { 1.0 - crate::per_sample(1.0 - 1.0 / 132.0) };
 
 /// Move `now` one sample closer to `to`.
 pub(super) fn glide(now: &mut f32, to: f32) -> f32 {

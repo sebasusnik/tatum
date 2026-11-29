@@ -20,8 +20,8 @@ impl Biquad {
     #[inline]
     fn process(&mut self, input: f32) -> f32 {
         let out = self.b0 * input + self.z1;
-        self.z1 = self.b1 * input - self.a1 * out + self.z2;
-        self.z2 = self.b2 * input - self.a2 * out;
+        self.z1 = crate::math::flush(self.b1 * input - self.a1 * out + self.z2);
+        self.z2 = crate::math::flush(self.b2 * input - self.a2 * out);
         out
     }
 
