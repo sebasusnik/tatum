@@ -34,6 +34,7 @@
 //! - white noise by 5.9 dB with nothing cut at all (drive 1, peaks at the
 //!   ceiling) and 8.7 dB driven 20 times. The bound for any input is what
 //!   the way down can add up to, 10.9 dB.
+//!
 //! Cutting it flat again at the sample rate holds every sample, and folds
 //! back what that cut makes: a 5 kHz sine at drive 4 goes from -73 dBc of
 //! folded tones to -24 dBc, where a plain clip is at -17. That is `exact`,
