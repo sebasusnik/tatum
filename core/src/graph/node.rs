@@ -1179,6 +1179,8 @@ struct OscMods {
     sync: Option<f32>,
     /// The sync input one sample ago, to see it cross zero.
     sync_prev: f32,
+    /// The master as it came in, one and two samples ago.
+    sync_in: [f32; 2],
     /// A DC blocker on the way out. A synced cycle cut short, or a carrier
     /// sped up and slowed down in step with its own phase, no longer averages
     /// to zero; an analog synth's output is AC-coupled, and this is that.
@@ -1285,6 +1287,16 @@ impl NoteOsc {
     /// oscillator smooths its own edges, a polyBLEP spread over the sample
     /// before and the sample after, which is why this runs one sample late.
     fn next_synced(&mut self, sync: f32) -> f32 {
+        // The master is looked at through a three-sample mean (a quarter, a
+        // half, a quarter): an oscillator made at four times the rate and
+        // filtered down carries a ripple at the very top of the band after
+        // each of its edges, a hundredth of its height, and read as it comes
+        // that moved the moment it is seen to cross zero by a quarter of a
+        // sample, differently every cycle. The mean has nothing left there,
+        // keeps a ramp a ramp, and is a sample late, which a sync cannot tell.
+        let raw = sync;
+        let sync = 0.25 * raw + 0.5 * self.mods.sync_in[0] + 0.25 * self.mods.sync_in[1];
+        self.mods.sync_in = [raw, self.mods.sync_in[0]];
         let prev = self.mods.sync_prev;
         self.mods.sync_prev = sync;
         let mut before = self.mods.pending;
@@ -1304,9 +1316,9 @@ impl NoteOsc {
             self.osc.set_phase(after * inc);
             before += 0.5 * jump * after * after;
             let left = 1.0 - after;
-            self.osc.next_sample() - 0.5 * rest * left * left
+            self.osc.next_sample_plain() - 0.5 * rest * left * left
         } else {
-            self.osc.next_sample()
+            self.osc.next_sample_plain()
         };
         self.mods.pending = now;
         before

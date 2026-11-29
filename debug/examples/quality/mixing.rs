@@ -254,3 +254,48 @@ pub fn modules(r: &mut Report) {
         -60.0,
     );
 }
+
+/// What a voice costs: eight voices of each graph held for ten seconds, the
+/// best of five runs, as nanoseconds a voice a sample and as the share of
+/// one core the eight take in real time. A ruler for before and after on one
+/// machine, not a figure of the engine.
+pub fn cpu(r: &mut Report) {
+    let env = "adsr(0.005, 0.1, 1.0, 0.3) as amp\n  amp > out";
+    let graphs = [
+        ("sine", format!("  osc sine as src\n  src > {env}")),
+        ("saw", format!("  osc saw as src\n  src > {env}")),
+        ("square", format!("  osc square as src\n  src > {env}")),
+        ("pulse 25%", format!("  osc pulse(width=0.25) as src\n  src > {env}")),
+        ("triangle", format!("  osc triangle as src\n  src > {env}")),
+        ("saw > lowpass", format!("  osc saw as src\n  src > lowpass(1200, 0.3) as f\n  f > {env}")),
+        ("saw > bandpass", format!("  osc saw as src\n  src > bandpass(1200, 0.3) as f\n  f > {env}")),
+        ("saw > svf", format!("  osc saw as src\n  src > svf(1200, 0.3) as f\n  f > {env}")),
+        ("saw > ladder", format!("  osc saw as src\n  src > ladder(1200, 0.3) as f\n  f > {env}")),
+        ("saw > saturate", format!("  osc saw as src\n  src > saturate(3.0) as f\n  f > {env}")),
+        ("saw > clip", format!("  osc saw as src\n  src > clip(4.0) as f\n  f > {env}")),
+    ];
+    for (name, body) in graphs {
+        let template = match crate::graph(&body) {
+            Ok(t) => t,
+            Err(e) => {
+                eprintln!("cpu: {name}: {e}");
+                continue;
+            }
+        };
+        let n = secs(10.0);
+        let mut best = f64::MAX;
+        for _ in 0..5 {
+            let mut inst = Instrument::new(template.clone());
+            for v in 0..MAX_VOICES as u8 {
+                inst.note_on(45 + v * 5, 1.0);
+            }
+            let started = std::time::Instant::now();
+            let x = run(&mut inst, n);
+            std::hint::black_box(&x);
+            best = best.min(started.elapsed().as_secs_f64());
+        }
+        let per = best * 1e9 / (n as f64 * MAX_VOICES as f64);
+        r.info("cpu", &format!("{name}: a voice, a sample"), per, "ns", "this machine");
+        r.info("cpu", &format!("{name}: eight voices against real time"), 100.0 * best / 10.0, "%", "of one core");
+    }
+}

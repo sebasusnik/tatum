@@ -1,4 +1,5 @@
 use crate::math;
+use crate::primitives::halfband::{Halfband, STEEP, WIDE};
 use crate::rng::Rng;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -21,6 +22,10 @@ pub struct Oscillator {
     drift_counter: u32,
     drift_rng: Rng,
     drift_enabled: bool,
+    /// The two filters that bring a waveform made at four times the rate
+    /// back down to it (see `next_sample`).
+    down_wide: Halfband<1>,
+    down_steep: Halfband<3>,
 }
 
 /// Samples between two moves of the drift: 512 at 44.1 kHz, the same 11.6 ms
@@ -58,6 +63,22 @@ fn polyblep(t: f32, dt: f32) -> f32 {
     }
 }
 
+/// PolyBLAMP: what `polyblep` is to a jump, for a corner. The residual of a
+/// slope that changes by one a sample at phase 0, to be scaled by how much
+/// it changes.
+#[inline]
+fn polyblamp(t: f32, dt: f32) -> f32 {
+    if t < dt {
+        let x = 1.0 - t / dt;
+        x * x * x * (1.0 / 6.0)
+    } else if t > 1.0 - dt {
+        let x = 1.0 + (t - 1.0) / dt;
+        x * x * x * (1.0 / 6.0)
+    } else {
+        0.0
+    }
+}
+
 impl Oscillator {
     pub fn new(waveform: Waveform, sample_rate: f32) -> Self {
         Self {
@@ -70,6 +91,8 @@ impl Oscillator {
             drift_counter: 0,
             drift_rng: Rng::new(42),
             drift_enabled: true,
+            down_wide: Halfband::new(WIDE),
+            down_steep: Halfband::new(STEEP),
         }
     }
 
@@ -106,7 +129,37 @@ impl Oscillator {
         }
     }
 
+    /// The next sample. Every waveform with an edge or a corner is made at
+    /// four times the sample rate and filtered down.
+    ///
+    /// A polyBLEP rounds an edge over the two samples either side of it,
+    /// which is a gentle lowpass and not a steep one: at the sample rate
+    /// itself it let a saw at 880 Hz fold to -55 dBc under 10 kHz (-38 dBc
+    /// at 7 kHz) and took 6.5 dB off its harmonics at 20 kHz, and the
+    /// triangle had nothing at all (-34 dBc under a high note). At four
+    /// times the rate the same two-sample rounding is a quarter as wide: what
+    /// folds lands -96 dBc under 10 kHz at 880 Hz and the top of the band
+    /// loses 0.8 dB. The halfbands add a sample and a half of delay. A sine
+    /// has no harmonics to fold and is made as it always was, bit for bit.
     pub fn next_sample(&mut self) -> f32 {
+        self.next_sample_with_pm(0.0)
+    }
+
+    /// Generate sample with phase modulation (for FM synthesis).
+    pub fn next_sample_with_pm(&mut self, phase_mod: f32) -> f32 {
+        let out =
+            if self.waveform == Waveform::Sine { self.compute_sample(phase_mod) } else { self.oversampled(phase_mod) };
+        self.advance_phase();
+        if self.drift_enabled {
+            self.update_drift();
+        }
+        out
+    }
+
+    /// The next sample made at the sample rate itself, with the two-point
+    /// polyBLEP alone: for a hard sync, whose own smoothing of the reset is
+    /// worked out around this one's.
+    pub fn next_sample_plain(&mut self) -> f32 {
         let out = self.compute_sample(0.0);
         self.advance_phase();
         if self.drift_enabled {
@@ -115,14 +168,21 @@ impl Oscillator {
         out
     }
 
-    /// Generate sample with phase modulation (for FM synthesis).
-    pub fn next_sample_with_pm(&mut self, phase_mod: f32) -> f32 {
-        let out = self.compute_sample(phase_mod);
-        self.advance_phase();
-        if self.drift_enabled {
-            self.update_drift();
+    /// Four samples a quarter of a step apart from the phase, and the one
+    /// they become.
+    #[inline]
+    fn oversampled(&mut self, phase_mod: f32) -> f32 {
+        let dt = self.phase_inc * 0.25;
+        let mut p = self.phase + phase_mod / math::TWO_PI;
+        let mut four = [0.0f32; 4];
+        for v in four.iter_mut() {
+            p -= math::floor(p);
+            *v = self.wave(p, dt);
+            p += dt;
         }
-        out
+        let a = self.down_wide.down(four[0], four[1]);
+        let b = self.down_wide.down(four[2], four[3]);
+        self.down_steep.down(a, b)
     }
 
     fn advance_phase(&mut self) {
@@ -143,9 +203,17 @@ impl Oscillator {
         if p < 0.0 {
             p += 1.0;
         }
+        if self.waveform == Waveform::Triangle {
+            // At the rate itself the triangle is the plain one it was.
+            return self.naive_at(p);
+        }
+        self.wave(p, self.phase_inc)
+    }
 
-        let dt = self.phase_inc;
-
+    /// The waveform at phase `p` (0..1) when the phase moves `dt` a sample,
+    /// its edges rounded over a sample either side and its corners too.
+    #[inline]
+    fn wave(&self, p: f32, dt: f32) -> f32 {
         match self.waveform {
             Waveform::Sine => math::sin(p * math::TWO_PI),
             Waveform::Saw => {
@@ -158,13 +226,16 @@ impl Oscillator {
                 naive + polyblep(p, dt) - polyblep(fmod_1(p + 0.5), dt)
             }
             Waveform::Triangle => {
-                if p < 0.25 {
+                let naive = if p < 0.25 {
                     p * 4.0
                 } else if p < 0.75 {
                     2.0 - p * 4.0
                 } else {
                     p * 4.0 - 4.0
-                }
+                };
+                // The slope is 4 a cycle and turns round at a quarter and at
+                // three quarters: a change of 8 dt a sample each time.
+                naive - 8.0 * dt * (polyblamp(fmod_1(p + 0.75), dt) - polyblamp(fmod_1(p + 0.25), dt))
             }
             Waveform::Pulse(duty) => {
                 let naive = if p < duty { 1.0 } else { -1.0 };
@@ -227,6 +298,8 @@ impl Oscillator {
         self.phase = 0.0;
         self.drift_value = 0.0;
         self.drift_counter = 0;
+        self.down_wide.reset();
+        self.down_steep.reset();
     }
 
     /// Back to the start of the cycle, keeping the drift where it is: the
