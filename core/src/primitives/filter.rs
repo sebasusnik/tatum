@@ -319,7 +319,36 @@ pub struct SvfFilter {
     cutoff: f32,
     resonance: f32,
     sample_rate: f32,
+    /// `tan(pi fc / fs)`, kept for the range over resonance 1, where the
+    /// damping moves with the sound.
+    g: f32,
+    /// The power of the bandpass over the last hundredth of a second or
+    /// so, which that damping is worked out from.
+    band_was: f32,
 }
+
+/// The top of the svf's resonance. Up to 1 it reads as it always did,
+/// Q = 0.5 + 19.5 r, 20 at the most: a ring of 44 ms at 1 kHz, which is why
+/// a ping needed two filters in a row to ring like a drop. From 1 to 1.2 the
+/// damping `k = 1/Q` carries on down from 0.05 and through zero,
+/// `0.05 (1 - t)^2 - 0.02 t^2` with `t` from 0 to 1 across that stretch:
+/// Q 37 at 1.05, 133 at 1.1, past any Q at 1.12, and from there to 1.2 the
+/// filter sings by itself at its cutoff, the sooner the nearer the top.
+pub const SVF_RESONANCE_TOP: f32 = 1.2;
+/// The damping at resonance 1, where the stretch above starts.
+const SVF_K_AT_ONE: f32 = 0.05;
+/// How far under zero the damping goes at the top.
+const SVF_SING: f32 = 0.02;
+/// Over resonance 1 the damping grows with the square of the bandpass, as a
+/// resonance driven hard does in a circuit: it is what holds a Q of
+/// hundreds to a level, and what a note it sings settles at (a bandpass of
+/// 0.35 at the top, its power `SVF_SING / SVF_HOLD`).
+const SVF_HOLD: f32 = 0.32;
+/// How fast the bandpass's power is followed: a time constant of 10 ms.
+/// Followed faster the damping turns with the wave itself, a little late,
+/// and that pulls the note it sings sharp (7 cents at 5 kHz read sample by
+/// sample, 3.5 cents at 110 Hz with 1 ms).
+const SVF_FOLLOW: f32 = 1.0 - crate::per_sample(0.997_735);
 
 /// The three outputs of one step.
 #[derive(Clone, Copy, Debug)]
@@ -341,16 +370,19 @@ impl SvfFilter {
             cutoff: 10000.0,
             resonance: 0.0,
             sample_rate,
+            g: 0.0,
+            band_was: 0.0,
         };
         f.recalc();
         f
     }
 
-    /// Resonance reads as the biquads' does, Q = 0.5 + resonance * 19.5, so a
-    /// patch moved from `lowpass` to `svf` keeps its peak.
+    /// Resonance reads as the biquads' does up to 1, Q = 0.5 + resonance *
+    /// 19.5, so a patch moved from `lowpass` to `svf` keeps its peak; from 1
+    /// to [`SVF_RESONANCE_TOP`] it goes on to self-oscillation.
     pub fn set_params(&mut self, cutoff: f32, resonance: f32) {
         self.cutoff = math::clamp(cutoff, 20.0, self.sample_rate * 0.49);
-        self.resonance = math::clamp(resonance, 0.0, 1.0);
+        self.resonance = math::clamp(resonance, 0.0, SVF_RESONANCE_TOP);
         self.recalc();
     }
 
@@ -365,7 +397,13 @@ impl SvfFilter {
         let w = math::PI * self.cutoff / self.sample_rate;
         let half = math::sin(w * 0.5);
         let g = math::sin(w) / (1.0 - 2.0 * half * half);
-        self.k = 1.0 / (0.5 + self.resonance * 19.5);
+        self.g = g;
+        self.k = if self.resonance <= 1.0 {
+            1.0 / (0.5 + self.resonance * 19.5)
+        } else {
+            let t = (self.resonance - 1.0) / (SVF_RESONANCE_TOP - 1.0);
+            SVF_K_AT_ONE * (1.0 - t) * (1.0 - t) - SVF_SING * t * t
+        };
         self.a1 = 1.0 / (1.0 + g * (g + self.k));
         self.a2 = g * self.a1;
         self.a3 = g * self.a2;
@@ -373,6 +411,9 @@ impl SvfFilter {
 
     #[inline]
     pub fn process(&mut self, input: f32) -> SvfOut {
+        if self.resonance > 1.0 {
+            return self.process_ringing(input);
+        }
         let v3 = input - self.ic2eq;
         let v1 = self.a1 * self.ic1eq + self.a2 * v3;
         let v2 = self.ic2eq + self.a2 * self.ic1eq + self.a3 * v3;
@@ -392,14 +433,35 @@ impl SvfFilter {
         (lp * out.low + m * out.high) / lp.max(m)
     }
 
-    /// The bandpass at unity on its peak, as the biquad bandpass is.
+    /// One step over resonance 1: the same filter, its damping the one the
+    /// resonance asks for plus what the level of the bandpass adds.
+    #[inline]
+    fn process_ringing(&mut self, input: f32) -> SvfOut {
+        let g = self.g;
+        let k = self.k + SVF_HOLD * self.band_was;
+        let a1 = 1.0 / (1.0 + g * (g + k));
+        let a2 = g * a1;
+        let a3 = g * a2;
+        let v3 = input - self.ic2eq;
+        let v1 = a1 * self.ic1eq + a2 * v3;
+        let v2 = self.ic2eq + a2 * self.ic1eq + a3 * v3;
+        self.ic1eq = math::flush(2.0 * v1 - self.ic1eq);
+        self.ic2eq = math::flush(2.0 * v2 - self.ic2eq);
+        self.band_was += (v1 * v1 - self.band_was) * SVF_FOLLOW;
+        SvfOut { low: v2, band: v1, high: input - k * v1 - v2 }
+    }
+
+    /// The bandpass at unity on its peak, as the biquad bandpass is. Over
+    /// resonance 1 it keeps the scale it has at 1, so a longer ring is a
+    /// louder one and a note it sings is not scaled away to nothing.
     #[inline]
     pub fn band(&self, out: SvfOut) -> f32 {
-        out.band * self.k
+        out.band * if self.resonance <= 1.0 { self.k } else { SVF_K_AT_ONE }
     }
 
     pub fn reset(&mut self) {
         self.ic1eq = 0.0;
         self.ic2eq = 0.0;
+        self.band_was = 0.0;
     }
 }

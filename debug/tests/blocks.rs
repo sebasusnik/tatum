@@ -360,3 +360,82 @@ fn a_shaper_blended_with_the_dry_sound_does_not_comb() {
         hz *= 1.26;
     }
 }
+
+// ── The svf's resonance past 1 ──
+
+use tatum_core::primitives::filter::{SvfFilter, SVF_RESONANCE_TOP};
+
+/// Up to resonance 1 the svf is the filter it was, to the bit: the same
+/// steps written out here as they were before the range grew.
+#[test]
+fn the_svf_is_unchanged_up_to_resonance_one() {
+    use tatum_core::math;
+    for (cutoff, res) in [(200.0f32, 0.0f32), (900.0, 0.93), (1000.0, 0.3), (4000.0, 1.0), (12000.0, 0.5)] {
+        let mut f = SvfFilter::new(SAMPLE_RATE);
+        f.set_params(cutoff, res);
+        let w = math::PI * cutoff.clamp(20.0, SAMPLE_RATE * 0.49) / SAMPLE_RATE;
+        let half = math::sin(w * 0.5);
+        let g = math::sin(w) / (1.0 - 2.0 * half * half);
+        let k = 1.0 / (0.5 + res * 19.5);
+        let a1 = 1.0 / (1.0 + g * (g + k));
+        let (a2, a3) = (g * a1, g * (g * a1));
+        let (mut ic1, mut ic2) = (0.0f32, 0.0f32);
+        let mut seed = 12345u32;
+        for i in 0..20000 {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            let x = (seed >> 8) as f32 / 8388608.0 - 1.0;
+            let v3 = x - ic2;
+            let v1 = a1 * ic1 + a2 * v3;
+            let v2 = ic2 + a2 * ic1 + a3 * v3;
+            ic1 = math::flush(2.0 * v1 - ic1);
+            ic2 = math::flush(2.0 * v2 - ic2);
+            let out = f.process(x);
+            assert!(
+                out.low == v2 && out.band == v1 && out.high == x - k * v1 - v2 && f.band(out) == v1 * k,
+                "svf({cutoff}, {res}) differs at sample {i}"
+            );
+        }
+    }
+}
+
+/// Past 1 it rings on: a Q of 20 was the most there was (44 ms at 1 kHz),
+/// and a ping could not ring like a drop without two filters in a row.
+#[test]
+fn the_svf_rings_longer_past_one_and_sings_at_the_top() {
+    let cutoff = scaled(1000.0);
+    // The peak of its response, in dB over the passband: Q.
+    let q_db = |res: f32| {
+        let mut f = SvfFilter::new(SAMPLE_RATE);
+        f.set_params(cutoff as f32, res);
+        let ir = impulse(|v| f.process(v).low, 1e-4, 4 * N);
+        response(&ir, cutoff) - response(&ir, cutoff / 20.0)
+    };
+    let (one, more, most) = (q_db(1.0), q_db(1.05), q_db(1.1));
+    assert!((one - 26.0).abs() < 0.5, "resonance 1 is a Q of 20, 26 dB: {one:.1}");
+    assert!(more > one + 4.0 && most > 40.0, "Q in dB at 1 / 1.05 / 1.1: {one:.1} / {more:.1} / {most:.1}");
+
+    // At the top it holds a note by itself, at the cutoff, a clean sine at
+    // a level that is neither nothing nor too much.
+    for hz in [110.0, 1000.0, 5000.0].map(scaled) {
+        let mut f = SvfFilter::new(SAMPLE_RATE);
+        f.set_params(hz as f32, SVF_RESONANCE_TOP);
+        let x = impulse(|v| f.process(v).low, 0.01, (FS * 4.0) as usize + N);
+        let tail = &x[x.len() - N..];
+        let (found, level) = pitch(tail, hz * 0.5, (hz * 2.0).min(0.49 * FS));
+        assert!(level > 0.2 && level < 1.0, "{hz:.0} Hz: it sings at {:.1} dBFS", db(level));
+        assert!(cents(found / hz).abs() < 3.0, "{hz:.0} Hz: it sings {:+.1} cents off", cents(found / hz));
+        let mag = spectrum(tail);
+        let other = (2..)
+            .map(|h| h as f64 * found)
+            .take_while(|h| *h < 0.45 * FS)
+            .map(|h| mag[bin(h) - 2..bin(h) + 3].iter().fold(0.0f64, |m, v| m.max(*v)))
+            .fold(0.0f64, f64::max);
+        assert!(db(other / level) < -40.0, "{hz:.0} Hz: its harmonics are {:.1} dBc", db(other / level));
+    }
+
+    // And a loud sound right on a resonance of hundreds does not run away.
+    let mut f = SvfFilter::new(SAMPLE_RATE);
+    f.set_params(cutoff as f32, 1.1);
+    let top = sine(cutoff, 1.0, (FS * 2.0) as usize).iter().map(|v| f.process(*v).low.abs()).fold(0.0f32, f32::max);
+    assert!(top < 8.0, "a full-scale sine on the resonance at 1.1 comes out at {top}");
+}

@@ -178,7 +178,22 @@ const FILTER_POS: &[Arg] = &[
     // 0.01 is flat, 0.1 is already a 2.5 dB bump, 0.3 is a clear whistle. The
     // default used to be 0.5, which is a Q of 10 -- a resonant filter for
     // anyone who just wrote `lowpass(2000)`.
-    arg!("resonance", 0.0, 1.0, 0.01, "0.01 is flat, 0.1 a bump, 0.3 a whistle, 1 self-oscillation (Q = 0.5 + n*19.5)"),
+    arg!("resonance", 0.0, 1.0, 0.01, "0.01 is flat, 0.1 a bump, 0.3 a whistle, 1 a Q of 20 (Q = 0.5 + n*19.5); it does not sing: `svf` and `ladder` do"),
+];
+const LADDER_POS: &[Arg] = &[
+    arg!("cutoff", 20.0, 20000.0, 1000.0, "Hz: where it resonates, and 12 dB down with no resonance"),
+    arg!(
+        "resonance",
+        0.0,
+        1.0,
+        0.01,
+        "0 none, 0.3 a bump of 3 dB, 0.5 of 8 dB, 0.9 a whistle, 1 sings at the cutoff by itself"
+    ),
+];
+const SVF_POS: &[Arg] = &[
+    arg!("cutoff", 20.0, 20000.0, 1000.0, "Hz"),
+    // As the biquads' up to 1; the svf alone goes on from there.
+    arg!("resonance", 0.0, crate::primitives::filter::SVF_RESONANCE_TOP, 0.01, "0.01 is flat, 0.1 a bump, 0.3 a whistle, 1 a Q of 20 (Q = 0.5 + n*19.5 up to there); past 1 the ring grows much longer (Q 37 at 1.05, 133 at 1.1) and from 1.12 to 1.2 it sings at the cutoff by itself"),
 ];
 const OSC_POS: &[Arg] = &[arg!("freq", 1.0, 20000.0, 440.0, "base frequency in Hz; notes retune it")];
 const PULSE_WIDTH: Arg =
@@ -317,9 +332,9 @@ pub const NODES: &[NodeDefSpec] = &[
         waveform: false, rhythm: false, in_chains: true, doc: "12 dB biquad highpass; use it to keep pads out of the sub." },
     NodeDefSpec { name: "bandpass", aliases: &[], category: Category::Filter, positional: FILTER_POS, named: FILTER_ENV,
         waveform: false, rhythm: false, in_chains: true, doc: "Biquad bandpass." },
-    NodeDefSpec { name: "ladder", aliases: &[], category: Category::Filter, positional: FILTER_POS, named: FILTER_ENV,
+    NodeDefSpec { name: "ladder", aliases: &[], category: Category::Filter, positional: LADDER_POS, named: FILTER_ENV,
         waveform: false, rhythm: false, in_chains: true, doc: "Moog-style 4-pole ladder lowpass with drive. `cutoff` is where its four poles are: 12 dB down there with no resonance (3 dB down at 0.43 of it), and where it resonates; at resonance 1 it sings at the cutoff by itself. It runs at four times the sample rate." },
-    NodeDefSpec { name: "svf", aliases: &[], category: Category::Filter, positional: FILTER_POS, named: SVF_NAMED,
+    NodeDefSpec { name: "svf", aliases: &[], category: Category::Filter, positional: SVF_POS, named: SVF_NAMED,
         waveform: true, rhythm: false, in_chains: true,
         doc: "Oberheim SEM-style 12 dB state-variable filter: `morph=` turns it from lowpass (0) through a notch (0.5) to highpass (1), and the word `bandpass` makes it the bandpass instead. Its cutoff can move at audio rate and stay finite, which is what the `cutoff` port needs from an oscillator; it is not level-safe there: a fast modulator through a `gain` of several octaves onto noise or other broadband sound can raise the output many times over (17 times the static filter's peak, measured with noise and a square two octaves up at `gain(10)`, resonance 1), so keep the depth to an octave or two or turn the voice down: `svf(400, 0.4, morph=0.2)`." },
     NodeDefSpec { name: "mix", aliases: &[], category: Category::Util, positional: &[], named: &[],
