@@ -216,7 +216,10 @@ impl BiquadFilter {
 pub struct LadderFilter {
     stage: [f32; 4],
     delay: [f32; 4],
+    /// Where it rings: the cutoff as written, held under half the sample rate.
     cutoff: f32,
+    /// The cutoff as written, which is what opens it at the top (`place`).
+    written: f32,
     resonance: f32,
     sample_rate_4x: f32,
     tune: f32,
@@ -236,13 +239,17 @@ const LADDER_KNEE: f32 = 10_000.0;
 /// The top of the range a cutoff is written in (the node table's, and the
 /// `bass` knob's).
 const LADDER_WRITTEN_TOP: f32 = 20_000.0;
-/// Where the poles are with the cutoff at that top, as a share of the rate
-/// the ladder runs at, four times the sample rate: 1.08 times the sample
-/// rate (47.6 kHz at 44.1 kHz). The stage coefficient is 0.6 there. It can
-/// not go much further: the loop sings where its poles are, and from 0.35 of
-/// this rate what it sings folds back into the band on the way down
-/// (measured: +32 dB at 10 kHz at resonance 1).
+/// Where the poles are with the cutoff at that top and no resonance, as a
+/// share of the rate the ladder runs at, four times the sample rate: 1.08
+/// times the sample rate (47.6 kHz at 44.1 kHz). The stage coefficient is
+/// 0.6 there. It can not go much further: the loop sings where its poles
+/// are, and from 0.35 of this rate what it sings folds back into the band
+/// on the way down (measured: +32 dB at 10 kHz at resonance 1).
 const LADDER_OPEN: f32 = 0.27;
+/// The resonance from which the poles are where the cutoff is written all
+/// the way up, and the filter rings there: under it they go some of the way
+/// out towards `LADDER_OPEN`, all of it with no resonance. See `retune`.
+const LADDER_OPEN_UNDER: f32 = 0.25;
 
 /// The loop gain at `resonance` 1, against the gain the loop holds a note
 /// at for ever: a little over, so it starts by itself from any sound and
@@ -255,6 +262,7 @@ impl LadderFilter {
             stage: [0.0; 4],
             delay: [0.0; 4],
             cutoff: 10000.0,
+            written: 10000.0,
             resonance: 0.0,
             sample_rate_4x: sample_rate * 4.0,
             dc_x1: 0.0,
@@ -269,7 +277,7 @@ impl LadderFilter {
     }
 
     pub fn set_params(&mut self, cutoff: f32, resonance: f32) {
-        self.cutoff = self.place(cutoff);
+        self.hold(cutoff);
         self.resonance = math::clamp(resonance, 0.0, 1.0);
         self.retune();
     }
@@ -277,11 +285,16 @@ impl LadderFilter {
     /// Update only the cutoff frequency.
     /// Use this for per-sample cutoff modulation after calling set_params once.
     pub fn set_cutoff(&mut self, cutoff: f32) {
-        self.cutoff = self.place(cutoff);
+        self.hold(cutoff);
         self.retune();
     }
 
-    /// Where the poles go for a cutoff as it is written.
+    fn hold(&mut self, cutoff: f32) {
+        self.written = if cutoff < 20.0 { 20.0 } else { cutoff };
+        self.cutoff = math::clamp(cutoff, 20.0, self.sample_rate_4x * (0.49 / 4.0));
+    }
+
+    /// Where the poles go for a cutoff as it is written, with no resonance.
     ///
     /// Up to 10 kHz, there. Four poles on one frequency are 12 dB down at it
     /// and 3 dB down at less than half of it, so a ladder whose cutoff stops
@@ -293,13 +306,12 @@ impl LadderFilter {
     /// wide open it is 0.2 dB down at 3 kHz, 1.0 at 6.6 kHz, 2.3 at 10 kHz,
     /// 4.7 at 15 kHz and 7.5 at 20 kHz (the stages are stepped, not solved,
     /// and each still takes a little off the top; it was 0.7, 3, 6, 12 and
-    /// 17 dB). Past 10 kHz, then, a cutoff is how open the filter is, and no
-    /// longer where it rings.
+    /// 17 dB).
     fn place(&self, cutoff: f32) -> f32 {
         let open = LADDER_OPEN * self.sample_rate_4x;
         let knee = if LADDER_KNEE < open { LADDER_KNEE } else { open };
         if cutoff <= knee {
-            return if cutoff < 20.0 { 20.0 } else { cutoff };
+            return cutoff;
         }
         let t = math::ln(cutoff / knee) / math::ln(LADDER_WRITTEN_TOP / knee);
         if t >= 1.0 {
@@ -307,6 +319,17 @@ impl LadderFilter {
         } else {
             knee * math::pow(open / knee, t)
         }
+    }
+
+    /// The stage coefficient for poles at `hz`, and what one such stage
+    /// takes off a sine at that frequency: one over its gain there, squared
+    /// (see `retune`).
+    fn stage_at(&self, hz: f32) -> (f32, f32) {
+        let w = math::TWO_PI * hz / self.sample_rate_4x;
+        let t = (math::PI - w) * 0.25;
+        let half = math::sin(w * 0.5);
+        let g = 2.0 * math::cos(t + w * 0.5) * half / math::sin(w + t);
+        (g, 1.0 + 4.0 * (1.0 - g) * half * half / (g * g))
     }
 
     /// The stage coefficient and the feedback for this cutoff and resonance.
@@ -321,13 +344,33 @@ impl LadderFilter {
     /// a stage passes `|G|^2 = g^2 / (g^2 + 4 r sin^2 (w/2))`, and the loop
     /// holds a note when the feedback is `1 / |G|^4`: 4 at a low cutoff, as
     /// the analog ladder's, and more towards the top.
+    ///
+    /// Over 10 kHz with little resonance the poles are not at the cutoff but
+    /// further out (`place`), which is what opens the filter: all the way
+    /// with no resonance, less as it rises, `(1 - resonance / 0.25)^4` of the
+    /// way in pitch, and from 0.25 up not at all. With resonance the cutoff
+    /// has to stay where the filter rings, and poles moved out take the
+    /// passband down with them, since the feedback that holds a note there
+    /// is larger (12.2 at the far end against 5.5 at 10 kHz) and the passband
+    /// is `1 / (1 + feedback)`: moved out at every resonance, as they were
+    /// for a while, the last octave of the knob was a fader (200 Hz 5.6 dB
+    /// quieter at 20 kHz than at 10 kHz at resonance 0.5, where it had been
+    /// 1.8). So the feedback is always the one that belongs to the cutoff as
+    /// written, whatever the poles do: the passband at any resonance is what
+    /// it is with the poles on the cutoff, and from 0.25 up the whole filter
+    /// is.
     fn retune(&mut self) {
-        let w = math::TWO_PI * self.cutoff / self.sample_rate_4x;
-        let t = (math::PI - w) * 0.25;
-        let half = math::sin(w * 0.5);
-        let g = 2.0 * math::cos(t + w * 0.5) * half / math::sin(w + t);
+        let (mut g, lost) = self.stage_at(self.cutoff);
+        if self.resonance < LADDER_OPEN_UNDER {
+            let open = self.place(self.written);
+            if open > self.cutoff {
+                let share = 1.0 - self.resonance / LADDER_OPEN_UNDER;
+                let share = share * share;
+                let share = share * share;
+                g = self.stage_at(self.cutoff * math::pow(open / self.cutoff, share)).0;
+            }
+        }
         self.tune = g;
-        let lost = 1.0 + 4.0 * (1.0 - g) * half * half / (g * g);
         // Resonance scaling: 0-1 maps from nothing to just over self-oscillation.
         self.res_scale = self.resonance * LADDER_TOP * lost * lost;
         // Gain compensation: restore volume lost at high resonance

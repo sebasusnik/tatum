@@ -85,3 +85,40 @@ track bass {{ play line using low level 0.6 out > master }}
         assert!(!h.iter().any(|l| l.starts_with("clicks")), "cutoff {cutoff}: {h:?}");
     }
 }
+
+/// A rolling psy bass: short notes one after another, each starting on the
+/// saw's falling edge with the filter thrown open, the edge a dozen samples
+/// long and as tall as the note. Read coarsely enough to find a click that a
+/// shaper has rounded, that edge is the one step for a long way round, on
+/// every note (`examples/hitech_psy.synth`: 182 on the bass in 16 bars). It
+/// is the sound itself: taller than a rounded step is long, and as tall as
+/// the level around it.
+#[test]
+fn a_rolling_bass_whose_notes_start_on_an_edge_does_not_click() {
+    let src = r#"
+tempo 155
+scale E minor
+module bass psy {
+    cutoff 34.756hz
+    cutoff_env 1788.85hz
+    resonance 0.62
+    glide 0.02
+    keytrack 0.5
+    osc1_wave saw
+    osc2_pitch 0.288st
+    attack 1ms
+    decay 1.57784ms
+    sustain 0.35
+    release 1.16418ms
+}
+pattern roll {
+    1.1:0.80  1.1:0.42  1.1:0.62  1.1:0.38
+    1.1:0.78  1.1:0.42  1.1:0.58  1.1:0.35
+    1.1:0.80  1.1:0.42  1.1:0.62  1.1:0.38
+    5.1:0.75  1.1:0.42  1.1:0.58  1.1:0.35
+}
+track bass { play roll using psy level 0.58 gate 0.30 out > saturate(0.35) > master }
+"#;
+    let h = heard(src);
+    assert!(!h.iter().any(|l| l.starts_with("clicks")), "{h:?}");
+}
