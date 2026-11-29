@@ -196,124 +196,243 @@ tatum events a.wav [--from 1:04] [--to 1:36] [--band LO HI] [--min-gap MS] [--th
 tatum events a.wav --against b.wav [--b-from S] [--b-to S] ...
 ```
 
+**What it is good for:** comparing clean, isolated, tonal events -- one of our own sounds
+rendered solo (`tatum render x.synth --solo part`) against another render of it, or against
+a clean one-shot. On an event that is alone in its band and its time, its figures are right
+within the tolerances in the table at the end of this section.
+
+**What it is not:** a way to read one instrument inside a dense mix. Over a bed, under
+other events, on noise, the estimators are not robust, and three reviews in a row found
+wrong numbers there. So the tool is conservative by construction: every figure that needs
+its event alone passes the same three checks (the isolation gate, below) or is `not
+measurable here`, with the reason and the numbers that decided it. In a mix most of them
+are refused. That is the tool working.
+
+**What `--against` says:** measured differences, not causes. `decay 0.087 dB/ms against
+0.174: B rings longer` is a measurement. Whether B rings longer because of an envelope, a
+resonance, a reverb or a longer sample is not something a WAV says, and the tool does not
+guess. Read the difference, then look at the patch.
+
 `analyze` and `compare` measure a mix, and a kick on its grid. `events` measures one
-sound: what each of its events is like inside, and how it sits in what runs under it.
-Pings, bubbles, a drop, a struck bell are on no grid, and two renders can match in when
-their events come, where they start and how long they last and still not sound alike:
-one clicks at the start and the other does not, one rings pure and the other carries
-noise, one sits 12 dB over its bed and the other inside it. Those are numbers too.
+sound: what each of its events is like inside. Pings, bubbles, a drop, a struck bell are
+on no grid, and two renders can match in when their events come and how long they last and
+still not sound alike: one clicks at the start and the other does not, one rings pure and
+the other carries noise. Those are numbers too.
 
 An event is found where the spectrum in a band jumps over its own floor -- the level each
-bin sits at a tenth of the time, so a pad or a reverb underneath is floor -- and followed
-along its strongest partial until that partial is back in the floor. The band is where
-the onsets are unless `--band` gives one. Each event is then demodulated by its own
-partial, which leaves its level and pitch sample by sample however far it glides:
+bin sits at a tenth of the time -- and followed along its strongest partial until that
+partial is back in the floor. The band is where the onsets are unless `--band` gives one.
+Each event is then demodulated by its own partial, which leaves its level and pitch sample
+by sample however far it glides:
 
 | row | what it is |
 |---|---|
-| attack 10-90% | milliseconds from a tenth to nine tenths of the peak, in a band from an octave under the partial to two over |
-| burst over the resonance | the energy above 1.5 times the partial's frequency in the first 5 ms, less what the bed puts there, what the partial's own onset spreads there, and what is still there 10 to 15 ms on (brought back in the proportion the event itself rose or fell in between: a saw's harmonics, or noise that lasts, are there all along and are no burst), against the energy at the partial: a click or a noise burst at the start reads high |
+| attack 10-90% | milliseconds from a tenth to nine tenths of the peak, in a band from an octave under the partial to two over; where another partial starts with it in that band (a harmonic within 26 dB), in a band of the partial alone (two thirds of its frequency to one and a half times it) |
+| burst over the resonance | the energy above 1.5 times the partial's frequency in the first 5 ms, less what the bed puts there, what the partial's own onset spreads there, and what is still there 10 to 15 ms on (a saw's harmonics, or noise that lasts, are there all along and are no burst), against the energy at the partial: a click or a noise burst at the start reads high |
 | fall to -20 / -40 dB, decay | the falls from the peak the decay itself had; the decay in dB per millisecond of the event's first stage, and how straight the first 30 dB are in dB (1 is an exponential). The whole fall, as far as it stands over the bed (to -60 dB), is fitted with two exponentials and with one line: where two explain it and one does not, the first stage's rate is the two-stage fit's |
-| second stage, its decay | the slower stage under the first when two are found (a reverb, a second envelope stage): its level at the peak against the peak, and its own rate; with none found, `< x dB`: none over that |
-| decay of the whole sound | every partial together: the fall of the event's power from 20 Hz up, averaged over four cycles of its pitch (4 to 40 ms), as a line through its first 30 dB (the first stage when it falls in two). What a sound whose strongest partial changes as it rings (an FM bell) still has |
+| second stage, its decay | the slower stage under the first when two are found: its level at the peak against the peak, and its own rate; with none found, `< x dB`: none over that |
+| decay of the whole sound | every partial together: the fall of the event's power from 20 Hz up, averaged over four cycles of its pitch (4 to 40 ms), as a line through its first 30 dB. What a sound whose strongest partial changes as it rings (an FM bell) still has. Not read from a fall in two stages |
 | start pitch, end pitch, bend | the partial's frequency, and the shape of the way between: flat, straight, fast then slow, slow then fast, arch, dip; a vibrato's rate and depth when there is one. The bend is over the stretch above -20 dB |
-| -3 dB width, Q | of the partial with its glide taken out; and the Q a resonator needs to ring with the decay read (pi f tau) |
-| partial over the rest | the partial against everything else the event adds to the spectrum -- the bed just before it taken off bin by bin, and the partial's own skirt (from its attack and decay) taken off what lies beside it: noise, other partials, splatter. Clean reads high |
-| 2nd, 3rd harmonic | against the partial: what stands at 2 f and 3 f as a line, over the bed, over the partial's own skirt and over what lies just beside it (noise struck with the event, its reverb, the skirt of a partial that is no harmonic). What is there without standing over its sides is a bound on a harmonic, not one |
-| over the bed, against the mix | the partial at its peak over what was in its own band just before it; and against the mix over the second around it, its own span left out |
-| left over right, side over mid, correlation | where the event sits; side against mid in its band (the width: a mono event has no side); and the correlation of the two channels' signals in its band (an inter-channel delay of a quarter period reads 0) |
-| tail | the energy in the partial's band from 50 to 400 ms after its first stage is 20 dB down, beyond what that stage itself still leaves there (its own model put through the same band), against the event: reverb, or a second slower stage. A dry event of any decay has none |
+| -3 dB width, Q | of the partial, on a note that does not bend; and the Q a resonator needs to ring with the decay read, at the pitch the event ends on (pi f tau) |
+| partial over the rest | the partial against everything else the event adds to the spectrum -- the bed just before it taken off bin by bin, and the partial's own skirt (from its rise and decay) taken off what lies beside it: noise, other partials, splatter. Clean reads high |
+| 2nd, 3rd harmonic | against the partial: what stands at 2 f and 3 f as a line, over the bed, over the partial's own skirt and over what lies just beside it. What is there without standing over its sides is a bound on a harmonic, not one |
+| over the bed, against the mix | the partial at its peak over what was in its own band just before it (a bed, when it holds still; not read where it is the event before, still falling); and against the mix over the second around it, its own span left out |
+| left over right, side over mid, correlation | where the event sits; side against mid in its band (a mono event has no side); and the correlation of the two channels' signals in its band |
+| tail | the energy in the partial's band from 50 to 400 ms after its first stage is 20 dB down, beyond what that stage itself still leaves there (its own model put through the same band), against the event. Whatever it is: the tool measures that it is there, not what put it there |
 | centroid | of what the event adds over the bed, at its peak, and how far it has moved when the partial is 12 dB down |
-| repeats | echoes: the interval, the first repeat against the event, and what each repeat after loses; a repeat has to be a quieter copy of the event, shaped like it |
+| repeats | echoes: the interval, the first repeat against the event, and what each repeat after loses. A repeat is a quieter copy of its event (below); never the spacing of the notes |
 
 Each row is the median over the events with the quarter either side, then the first
 events one by one. With fewer than three events, or with `--sustained`, what holds is
 measured as well: the spectrum in third octaves, the note or notes the partials of the
-steadiest stretch fit (one harmonic series is a note; several are a chord, detuned
-voices or a bell, and are said to be), those partials with how far and how fast each
-one's level and pitch move, beats, how much the spectrum changes from frame to frame,
-the width per octave. A stretch whose level swings more than 15 dB is said to be struck
-or falling, not held. And always, what should not be in a render: partials folded back
-from above Nyquist (looked for where harmonic `k` of a note would land, `rate - k f`,
-less what is beside it; on a held sound only when it is one note), DC, steps in the
-wave, a modulation that moves in stairs, a tone left in the quiet -- each in dB under
-the signal, with where.
+steadiest stretch fit, those partials with how far and how fast each one's level and pitch
+move, beats, how much the spectrum changes from frame to frame, the width per octave. And
+always, what should not be in a render: partials folded back from above Nyquist, DC, steps
+in the wave, a modulation that moves in stairs, a tone left in the quiet -- each in dB
+under the signal, with where.
 
-The tom of `sounds/node_kit.synth` rendered alone (`tatum render sounds/node_kit.synth
---solo tom -o tom.wav`). Its patch says what to expect: a sine that drops from 157 Hz onto
-98 Hz within 45 ms, 20 dB down at 131 ms and 40 at 238 (0.19 dB/ms between). The tool reads
-the decay at 0.18 dB/ms, the end at 98.8 Hz, and of the start only that it is above 127 Hz
-(one event 153): the drop is faster than it reads a start from. What it cannot read here it
-says, and why:
+### The isolation gate
+
+A figure that needs its event alone is a number only when the event passes three checks.
+They are the same for every figure; what differs is how far each one reads, so how much
+room it needs.
+
+1. **It stands over what was sounding before it.** The partial at its peak has to stand N
+   dB over what was in its own band in the 120 ms before it (read clear of the band's own
+   ringing ahead of the onset). A figure read from the whole spectrum also has to stand W
+   dB over everything that was sounding before it, all bins together. A figure read down
+   to 20 dB under the peak needs the bed 20 dB under that again: N is 40. One read to 40 dB
+   under needs 50.
+2. **Nothing else starts inside the stretch it is read over.** The detector's own onset
+   function is run a second time 12 dB under the event threshold, over every bin: a strike
+   too quiet to be an event is found there. Any such onset inside the figure's window
+   (within an octave of the partial for a figure read along it; anywhere for one read from
+   the whole spectrum) and within S dB of the event's peak refuses the figure. So does the
+   level in the event's own band rising 3 dB out of a dip inside the window. For what is
+   itself a measure of what comes under or after the event (a second stage, a tail), a
+   quieter onset is what is being measured, and only one within 12 dB of the peak --
+   another strike -- refuses it.
+3. **A second reading agrees.** Each figure is read twice, on another sub-band or another
+   window, and the two have to agree within the figure's tolerance. Where they do not, the
+   figure is `unstable: X vs Y`: both readings are printed, neither as the answer. A value
+   and a bound it is inside are not a disagreement, but the value is not confirmed: what
+   is printed is the bound.
+
+And before the three: a band that holds noise is no partial. Where the pitch readings
+scatter more than 25 cents from one to the next (the middle of each three taken out, so a
+glide or a vibrato is not scatter), nothing read along a partial is printed.
+
+| figure | N: over its own band | W: over the whole spectrum | S: nothing starts within | window | second reading, and how close |
+|---|---|---|---|---|---|
+| burst | 40 dB | 30 dB | 40 dB | its first 20 ms | what lasts read 10-15 ms and 15-20 ms on: 3 dB |
+| fall to -20 dB | 40 | - | 40 | to where it is 20 dB down | a band half as wide again: 10% |
+| fall to -40 dB, length | 50 | - | 50 | its whole length | the same: 10% |
+| decay, straightness, Q from the decay | 40 | - | 40 | the fall the decay is read from (30 dB at most) | the same stretch in a band half as wide again: 10% |
+| second stage | 40 | - | 12 | its whole length | as the decay |
+| second stage's decay | 50 | - | 12 | its whole length | as the decay |
+| decay of the whole sound | - | 40 | 40 | to where it is 20 dB down | its power averaged over four cycles and over six: 10% |
+| start pitch, end pitch, bend | 40 | - | 40 | the stretch above -20 dB | a band half as wide again: 1% (the end always; the start on a steady note -- a glide's start is held against its first whole cycle, 8%) |
+| -3 dB width, Q | 40 | - | 40 | its whole length | a band half as wide again: 15% |
+| partial over the rest, harmonics | 40 | 30 | 40 | every spectrum frame it touches | the bed read over the stretch before it and over the last half of that: 2 dB |
+| centroid, its move | 40 | 30 | 40 | every spectrum frame it touches | the same: 3%, 1 st |
+| tail | 40 | - | 12 | 400 ms past where its first stage is 20 dB down | a band half as wide again: 3 dB |
+
+A bound is a claim too, and is gated like a value. The attack has its own rule (its 10%
+point three of the bed's deviations clear of the bed), as do where the event sits between
+the speakers and its level over the bed and in the mix, which are measures of how it sits
+in what is around it.
+
+A refusal says which check failed and by how much (a tom struck twice a sixteenth apart;
+a ping 20 dB over pink noise; a ping with a second partial 17% above it):
 
 ```
-tom.wav: 7.7 s, 4 events in 38-532 Hz (where the onsets are), 0.52 a second
+  length                     not measurable here: not alone: the level in its own band rises again inside the stretch the figure is read over (the event at 1.692 s: the level in its band rises again 131 ms after its start, to 5 dB under its peak, inside its whole length (347 ms))
+  end pitch                  not measurable here: not alone: it does not stand far enough over what was sounding before it in its band (the event at 0.700 s: it stands 34 dB over what was sounding in its band in the 120 ms before it; this figure needs 40)
+  fall to -20 dB             not measurable here: unstable: a second reading of it, on another band or window, disagrees (the event at 0.600 s: unstable: 138.118 vs 120.771 ms (in its own band and in one half as wide again; they have to agree within 10%))
+```
+
+In JSON each event's refused figures are under its `limits`, with `why` (the check) and
+`detail` (the numbers).
+
+The low tom of `sounds/toms/low.synth`, one strike a bar, rendered alone (a four-line
+file: the `use`, a pattern with one `C3` in it, a track). Its patch says what to expect: a
+sine that drops from 157 Hz onto 98 Hz within 45 ms, 20 dB down at 131 ms and 40 at 238
+from its start (0.19 dB/ms between). The tool reads the decay at 0.19 dB/ms, the end at
+98.5 Hz, the length at 238 ms, and of the start only that it is above 127 Hz (one event
+153): the drop is faster than it reads a start from. What it cannot read here it says, and
+why. (The refusals above are the same tom in `sounds/node_kit.synth`, where it is struck
+twice a sixteenth apart: one event with two strikes in it, and said to be.)
+
+```
+tom1.wav: 7.7 s, 4 events in 38-532 Hz (where the onsets are), 0.52 a second
                                    median   25%..75%                n
-  over its floor                  77.4 dB   72.4..77.5              4
-  length                     not measurable here: its level falls and rises again after its peak (a second strike, or partials beating)
+  over its floor                  84.5 dB   78.2..84.8              4
+  length                           238 ms   238..238                4
   attack 10-90%                 < 5.18 ms   under its floor         4
-  burst over the resonance   not measurable here: its level falls and rises again after its peak (a second strike, or partials beating)
-  fall to -20 dB             not measurable here: its level falls and rises again after its peak (a second strike, or partials beating)
-  fall to -40 dB             not measurable here: its level falls and rises again after its peak (a second strike, or partials beating)
-  decay (its first stage)      0.18 dB/ms   0.18..0.18              3
-  decay straightness                 0.63   0.63..0.63              3
-  second stage, at the peak    < -45.9 dB   under its floor         3
+  burst over the resonance     < -6.41 dB   under its floor         4
+  fall to -20 dB                   107 ms   107..107                4
+  fall to -40 dB                   213 ms   213..213                4
+  decay (its first stage)      0.19 dB/ms   0.19..0.19              4
+  decay straightness                 1.00   1.00..1.00              4
+  second stage, at the peak    < -48.1 dB   under its floor         4
   second stage's decay       not measurable here: no second stage
   decay of the whole sound   not measurable here: as a whole it falls within 12 cycles of its pitch (or 12 ms): partials beating against each other are not averaged out in less
   start pitch                    > 127 Hz   past what is read       3
-  end pitch                       98.8 Hz   98.7..98.9              4
-  bend                         < -4.32 st   under its floor         3
-  bend, either way              > 4.32 st   past what is read       3
-  -3 dB width                not measurable here: its level falls and rises again after its peak (a second strike, or partials beating)
-  Q (f / width)              not measurable here: its level falls and rises again after its peak (a second strike, or partials beating)
-  Q (from the decay)                 18.4   18.2..18.4              3
+  end pitch                       98.5 Hz   98.4..98.5              4
+  bend                         < -4.40 st   under its floor         3
+  bend, either way              > 4.40 st   past what is read       3
+  -3 dB width                not measurable here: its pitch bends more than half a semitone: its width with the glide taken out is the tracker's, not the partial's
+  Q (f / width)              not measurable here: its pitch bends more than half a semitone: its width with the glide taken out is the tracker's, not the partial's
+  Q (from the decay)                 14.4   14.3..14.4              4
   partial over the rest      not measurable here: its pitch moves more within one spectrum frame than its partial is wide
   2nd harmonic               not measurable here: its pitch moves more within one spectrum frame than its partial is wide
   3rd harmonic               not measurable here: its pitch moves more within one spectrum frame than its partial is wide
-  over the bed in its band        64.2 dB   62.2..65.7              4
+  over the bed in its band        65.0 dB   62.8..74.6              4
   against the whole mix      not measurable here: alone: nothing sounds under it (a solo render), so the mix around it is itself
-  left over right                 2.78 dB   2.78..2.78              4
-  off centre, either side         2.78 dB   2.78..2.78              4
-  side over mid in its band      -16.0 dB   -16.0..-16.0            4
+  left over right                 0.00 dB   0.00..0.00              4
+  off centre, either side         0.00 dB   0.00..0.00              4
+  side over mid in its band      -60.0 dB   -60.0..-60.0            4
   L/R correlation in its band         1.00   1.00..1.00              4
-  tail beyond its decay      not measurable here: its level falls and rises again after its peak (a second strike, or partials beating)
+  tail beyond its decay        < -30.8 dB   under its floor         4
   centroid at the peak       not measurable here: its pitch moves more within one spectrum frame than its partial is wide
   centroid by -12 dB         not measurable here: its pitch moves more within one spectrum frame than its partial is wide
-  pitch shape                straight 100%; 100% fall and 0% rise by more than a semitone (of the 1 whose pitch is read)
+  pitch shape                fast then slow 100%; 100% fall and 0% rise by more than a semitone (of the 1 whose pitch is read)
   repeats                    none found (looked for up to 1.6 s after each event)
-  overlap                    4 of 4 events overlap another: purity, harmonics, centroid, tail and width are not read on those
+  alone                      4 of 4 events pass every check of the isolation gate; a figure refused on an event is `-` below and says why above
 first 4 events
     #     at s      Hz bend st  len ms  att ms  burst   dB/ms      Q  tonal    bed    mix    L-R   tail
-    1    1.692    >127  <-4.34       -   <5.18      -    0.18      -      -   65.7      -   +2.8      -
-    2    3.628    >127  <-4.32       -   <5.13      -    0.18      -      -   60.4      -   +2.8      -
-    3    5.563     153   -7.57       -   <5.19      -    0.18      -      -   62.7      -   +2.8      -
-    4    7.499    >127  <-4.26       -   <5.18      -       -      -      -   65.8      -   +2.8      -
+    1    0.000    >127  <-4.40     237   <3.93 <-7.33    0.19      -      -   99.0      -   +0.0 <-30.9
+    2    1.934    >127  <-4.36     238   <5.17 <-6.34    0.19      -      -   60.8      -   +0.0 <-30.8
+    3    3.870     153   -7.64     238   <5.19 <-6.36    0.19      -      -   63.5      -   +0.0 <-30.7
+    4    5.805    >127  <-4.40     238   <5.21 <-6.45    0.19      -      -   66.5      -   +0.0 <-30.8
 clean
   nothing found: DC 120 dB under the signal, no steps, no zipper, nothing in the quiet
   aliasing not examined: no note steady and alone long enough
 ```
 
-`--against` measures a second file the same way. A is the reference: a row is starred
-when B's median is outside the middle half of A's own events and off by more than the
-measure's own error on one event and the least worth a line (with fewer than 4 events on
-either side there is no middle half: the error alone), and the starred rows come back as
-sentences, the furthest off first. A figure not
-measurable on either side is never starred; a bound is starred only when it decides the
-difference by itself (`< -30 dB` in A against `-19 dB` in B: B is at least 11 dB more),
-never two bounds on the same side. Rows compare like with like: a first stage with a
-first stage (a second stage or a reverb under one of them is its own row, and is not
-advised on as resonance), and what holds only between two files that both hold -- the
-partials' level and pitch swing and the noise between them only on the same note (within
-a quarter tone), the spectrum in third octaves (each band against its own file's level)
-only on the same note or the same partials, or noise against noise, and a band that is
-empty in one file as a bound. Otherwise the report says what each file is (`A is 110 Hz
-(A2), B is 123 Hz (B2)`) and compares no spectrum: another note is not an EQ. The same
-kit's snare held against that tom ends:
+### Two files
+
+`--against` measures a second file the same way and prints both side by side. A is the
+reference. A row is starred, and comes back as a line under the table, only when all of
+this holds:
+
+- both sides are values, or one is a bound and the other a value and the bound alone
+  decides it (`< -30 dB` in A against `-19 dB` in B: B is at least 11 dB more). Never two
+  bounds, never a figure that is not measurable on either side;
+- each side has the figure from **three events or more** that passed the gate. One or
+  two events are a reading, not a population: nothing is said from them. Render the note
+  three times;
+- each file's median is outside the other's middle half;
+- the difference is past both readings' tolerances together and half as much again (the
+  table at the end has each tolerance; a bound has none), and never under the least worth
+  a line;
+- where the figure has a second, independent estimator, that one shows the same
+  difference: the decay by its rate and by its fall time to -20 dB; the Q by the decay
+  and by the partial's width; the whole sound's decay by the partial's, and the tail by
+  the second stage, wherever those are read. A row that is off by enough but that its
+  second estimator does not show is marked `?`, named under the table, and nothing is
+  said from it.
+
+The lines say what was measured in both files and which way they differ. They do not say
+what to turn: a difference has more than one cause, and the tool measures only the
+difference. The one exception is a delay, whose time, first repeat and loss per repeat
+are read from repeats that are copies of their events, and are named as the delay's.
+
+Repeats are found as events too. They are the delay's: marked as repeats of their source,
+left out of every row and of the count of events (`7 events ...; 19 more are repeats of
+those`). Onsets as loud as the events that stand under the event threshold are counted
+and said, and a file that has them has no `events a second` to compare.
+
+Rows compare like with like: a first stage with a first stage, and what holds only
+between two files that both hold -- the partials' level and pitch swing and the noise
+between them only on the same note (within a quarter tone), the spectrum in third octaves
+(each band against its own file's level) only on the same note or the same partials, or
+noise against noise. Otherwise the report says what each file is (`A is 110 Hz (A2), B is
+123 Hz (B2)`) and compares no spectrum: another note is not an EQ.
+
+That tom against the same with its release twice as long (`release=640ms`), four
+strikes each. The decay is said because its fall time shows it too; the Q from the decay
+is off by as much, but its second estimator, the partial's width, is not read on a note
+that bends, so it is marked `?` and nothing is said from it:
 
 ```
-what differs most, B against A:
-  - 1.03 events a second against 0.52
-  - B's events sit 0.00 dB off centre, A's 2.78 dB: pan the events apart, or a ping-pong delay on them
+A  tom1.wav: 7.7 s, 4 events in 38-532 Hz (where the onsets are), 0.52 a second
+B  tom2.wav: 7.7 s, 4 events in 38-532 Hz (where the onsets are), 0.52 a second
+                                        A            B  B against A
+length                             238 ms       448 ms        x1.88  *
+fall to -20 dB                     107 ms       214 ms        x2.00  *
+decay (its first stage)        0.19 dB/ms   0.09 dB/ms        x0.50  *
+end pitch                         98.5 Hz      98.0 Hz        x1.00
+Q (f / width)                         n/m          n/m            -
+Q (from the decay)                   14.4         28.6        x1.99  ?
+tail beyond its decay          < -30.8 dB   < -26.5 dB            -
+...
+  *: a difference: 3 events or more a side with the figure as a value (or a bound against a value that decides: >= and <=, at least that far), each median outside the other file's middle half, off by more than both readings' tolerances and half as much again, and shown by the figure's second estimator where it has one. ?: off by that much, but the second estimator does not show it: nothing is said. n/m: not measurable here
+  ? Q (from the decay): not shown by Q (f / width)
+
+what differs most, B against A (what was measured, not what causes it):
+  - decay 0.09 dB/ms against 0.19 (the fall to -20 dB: 214 ms against 107 ms): B rings longer
+  - length 448 ms against 238 ms: B rings longer
 ```
 
 `--png` writes a sheet to open and look at: `--show` events of each file (six unless
@@ -324,52 +443,51 @@ median level of the partial and the median pitch against each event's own start,
 B over each other. The scales are printed on it. `--json` gives every number, each
 event's included.
 
-What it cannot tell. Every figure has a domain where it is right within what the table
-below says; outside it the figure is not printed as a number. It is a bound (`< -40 dB`:
-the truth is at most that; `> 172 Hz`: at least) when the event cannot be told from the
-bed under it or from its own decay's skirt, or `not measurable here:` with the reason. In
-JSON a bound or a reason is `median: null` with `at_most`, `at_least` or `why`, and each
-event's own nulls are explained under its `limits`. `--against` never advises from a
-missing figure, and from a bound only where the bound decides the difference; with fewer
-than 4 events on either side there is no spread to hold a difference against, and a row
-is starred only when it is off by more than the measure's own error on one event. At most
-two minutes are read at once.
+### What each figure is trusted for
 
-| measure | domain where it is trusted | what it prints outside it |
+Inside its domain a figure is right within the tolerance given; outside it the figure is
+not printed as a number. It is a bound (`< -40 dB`: the truth is at most that; `> 172 Hz`:
+at least) or `not measurable here:` with the reason. In JSON a bound or a reason is
+`median: null` with `at_most`, `at_least` or `why`. Every figure in the gate's table
+above also needs the gate. At most two minutes are read at once.
+
+| measure | domain where it is trusted, and its tolerance | what it prints outside it |
 |---|---|---|
-| events, start | a start to 2 ms from 400 Hz up, on events that stand the threshold over their bin's floor: its 10th percentile over three seconds, or a tenth of what the 17 bins around it held on average over the 100 ms before, whichever is higher (so a reverb's tail dying away under the events is floor, and adds none: 8 pings with noise tails 30, 20 and 10 dB under them are 8 events) | events that sound in one bin nine tenths of the time are not found (`--sustained` reads those); nor is an event under 14 dB over a broadband tail in the bins around it, a strike on a ring of its own pitch that it does not top by 6 dB, or a ping on a steady tone at its own frequency |
-| attack 10-90% | over 1.25 times 0.8 of a period (1 ms at 1 kHz, 9 ms at 110 Hz), and of the period at which the closest two partials that start with it in the attack's band (within 14 dB of the strongest) beat; its 10% point three of the bed's own deviations clear of it. Within 1% on linear and exponential rises of 2 to 30 ms | `< x ms` under that floor (an FM bell's sidebands 264 Hz apart: `< 1.45 ms`, not an attack); not measurable when the start is in the bed. Strikes that merge into one event (a roll faster than its ring) read the roll's rise |
-| burst | the excess standing twice its uncertainty (bed spread, onset skirt, a quarter of what was taken off as lasting) clear; the partial's decay followed by its band; the event still within 20 dB of its start 10 to 15 ms on. A 10 ms noise burst reads within 1.5 dB, with or without a harmonic under it | `< x dB` under that floor, or when the event is over within 10 ms (what is above it cannot then be told from its harmonics); not measurable when its decay is not read, or 1.5 f is past Nyquist. Noise that lasts as long as the event is not a burst: it is in `partial over the rest` |
-| decay (first stage), r2 | at least 10 dB of fall before the bed or the next event, slower than the band around the partial follows (0.8 of `3 / (2 pi cutoff)`, cutoff 0.12 f within 30..500 Hz: 0.44 dB/ms at 110 Hz, 1.7 at 1 kHz). Within 3% from 50 Hz to 12 kHz on one stage, and on a first stage with a slower one (300 ms) 20, 30 or 40 dB under it | not measurable when faster (the reading errs either way there, so no bound holds), under 10 dB of fall, when a second stage takes over before the first has fallen 10 dB, on another event's ring, or when the partial is lost |
-| fall to -20 / -40 dB | as the decay: within 5% on one stage, 8% with a second stage under it | not measurable where the fall gets there on a slow second stage (a tenth of a dB there is milliseconds), or as the decay |
-| second stage, its decay | two exponentials explaining the whole fall where one line misses it by 0.5 dB rms and twice as much, the second slower than 0.6 of the first and lifting the end of the fall 2 dB: its level within 1.5 dB, its rate within 5% (300 ms under 10 and 20 ms, 20 to 40 dB down) once it is read over 6 dB of its own fall | `< x dB` when none is found down to where the fall was read; not measurable when the decay is not |
-| decay of the whole sound | a time constant of 15 cycles of the event's pitch and 15 ms or more, 10 dB of fall before the next event or the level before it, every reading within 1 dB of the line: within 3% on damped sines and on an FM bell (index falling over 100 ms, level over 500 ms) | not measurable when faster than that, when the partials do not fall together as one decay (an additive bell whose partials each have their own), or under 10 dB of fall. In a mix it is the mix's |
-| start pitch, bend | steady notes (within 1.5%, six cycles or more above -20 dB); a glide whose first reading is within one cycle of its start, that moves under a tenth of its frequency per cycle there (`FASTEST_SWEEP`), and whose start agrees within 8% with its first whole cycle (zero crossing to zero crossing, under an eighth of the rate): a glide's start is within 8%, not 1.5% | `> x Hz` for a fall (what it was first read at: a fall starts at least there) and `< x st` for its bend; not measurable under four cycles above -20 dB, when the decay outruns the band, or when the partial moves faster than its band follows (an FM bell: its strongest partial changes). A sweep over in under a cycle of where it lands is read as the landing note, what came before it in `burst` |
-| end pitch, shape, vibrato | the stretch above -20 dB; vibrato 2.5-45 Hz, 8 cents and more | not measurable as above |
-| -3 dB width, Q (f / width) | an event alone that falls in one stage, its span 1.5 times longer than the window's own width (0.886 / T): within 5% | `< x Hz` near the window floor, `> x Hz` when the decay is faster than the band; not measurable when overlapped or in two stages (the width is then neither stage's), and no Q without a pitch |
-| Q (from the decay) | wherever the first stage's decay and the pitch are values (within 3%, with or without a second stage); kept when the next strike cuts the event, which the width is not | follows the decay |
-| partial over the rest | the bed's spectrum read in the 0.6 s before the event, or in the last 0.2 s of that when the first 0.4 s hold four times its power (the event before, dying away: a note every 0.3 s keeps this row on every event); the partial standing over it; the figure twice its uncertainty clear. Held within 1 dB as a white bed rises from -70 to -20 dB under a ping | `> x dB`: the bed-limited floor; not measurable with no bed before it in the file, its decay not read (its skirt is modelled from it), a pitch that moves more in a frame than the partial is wide, another event in it, or struck while the one before still rings within 40 dB at its pitch (said as that) |
-| 2nd / 3rd harmonic | as the row above, and a line: what its place holds standing over what lies just beside it, by three deviations of how unsure a few draws of noise are (7 dB over a 10 ms burst). Within 1 dB on a harmonic 20 dB down over beds to -20 dB, and within 0.5 dB on notes every 0.3 s and under a noise burst 20 dB down | `< x dB`: what is at its place, when that is not a line (a noise exciter, the event's own reverb, another partial's skirt: never a harmonic's value) or within the bed's or the skirt's uncertainty; a harmonic only 6 dB over noise struck with the event is a bound just over it or a value within 2 dB. Not measurable as the row above, or when harmonics are closer than the spectrum resolves |
-| over the bed in its band | always | over silence both files read 40-90 dB: not advised on when both are over 35 |
+| events, start | a start to 2 ms from 400 Hz up, on events that stand the threshold (24 dB) over their bin's floor: its 10th percentile over three seconds, or a tenth of what the 17 bins around it held on average over the 100 ms before, whichever is higher | events that sound in one bin nine tenths of the time are not found (`--sustained` reads those); nor is a strike that does not top the ring before it by the threshold (a pluck every 1.5 s that rings 20 dB down: one of five is an event, the rest are counted as onsets under the threshold), nor a ping on a steady tone at its own frequency |
+| attack 10-90% | over 1.25 times 0.8 of a period (1 ms at 1 kHz, 9 ms at 110 Hz). Within 1% on a partial alone in the attack's band, on linear and exponential rises of 2 to 30 ms; within 3% where another partial starts with it (read then in a band of the partial alone, from 3.3 periods up) | `< x ms` under those floors (a pluck struck with no rise; 2.4 ms at 600 Hz with a 2nd harmonic 15 dB down; an FM bell's sidebands: `< 1.45 ms`); not measurable when the start is in the bed |
+| burst | the gate; the excess standing twice its uncertainty clear; the event still within 20 dB of its start 10 to 15 ms on. Within 2 dB | `< x dB` under that floor, or when the event is over within 10 ms; not measurable when its decay is not read, or 1.5 f is past Nyquist. Noise that lasts as long as the event is not a burst: it is in `partial over the rest` |
+| decay (first stage), r2 | the gate; at least 10 dB of fall, slower than the band around the partial follows (0.8 of `3 / (2 pi cutoff)`, cutoff 0.12 f within 30..500 Hz: 0.44 dB/ms at 110 Hz, 1.7 at 1 kHz). Within 3% from 50 Hz to 12 kHz on one stage, and on a first stage struck with no rise over a slower one (300 ms) 20, 30 or 40 dB under it (3.1% was read at 400 Hz with a 2 ms rise ahead of the two stages) | not measurable when faster (the reading errs either way there, so no bound holds), under 10 dB of fall, when a second stage takes over before the first has fallen 10 dB, or when the partial is lost |
+| fall to -20 / -40 dB | as the decay: within 5% on one stage, 8% with a second stage under it | not measurable where the fall gets there on a slow second stage, or as the decay |
+| second stage, its decay | two exponentials explaining the whole fall where one line misses it by 0.5 dB rms and twice as much, the second slower than 0.6 of the first and lifting the end of the fall 2 dB, the first not on the edge of the rates searched: its level within 2 dB, its rate within 5% once it is read over 6 dB of its own fall | `< x dB` when none is found down to where the fall was read; not measurable when the decay is not |
+| decay of the whole sound | the gate, over the whole spectrum; a time constant of 15 cycles of the event's pitch and 15 ms or more, one stage, every reading within 1 dB of the line: within 3% on damped sines and on an FM bell | not measurable in two stages (it read the first stage 3 to 7% fast, and once 0.23 for 0.43: the partial's decay row has both stages), when faster than that, or when the partials do not fall together as one decay (an additive bell, a pluck) |
+| start pitch, bend | the gate; steady notes (within 1.5%, six cycles or more above -20 dB); a glide whose first reading is within one cycle of its start, that moves under a tenth of its frequency per cycle there, and whose start agrees within 8% with its first whole cycle: a glide's start is within 8%, its bend within 1.5 st | `> x Hz` for a fall (what it was first read at) and `< x st` for its bend; not measurable under four cycles above -20 dB, or when the partial moves faster than its band follows (an FM bell). Partials that hold still under a filter that moves (a voice) are not a bend: refused by the gate |
+| end pitch, shape, vibrato | the gate; the stretch above -20 dB (within 1.5%); vibrato 2.5-45 Hz, 8 cents and more | not measurable as above |
+| -3 dB width, Q (f / width) | the gate; one stage; a note that bends under half a semitone; its span 1.5 times longer than the window's own width (0.886 / T): within 5% | `< x Hz` near the window floor, `> x Hz` when the decay is faster than the band; not measurable on a glide (with the glide taken out by the tracker, what is left is as wide as the tracker's own miss), in two stages, or without a pitch |
+| Q (from the decay) | wherever the first stage's decay and the end pitch are values: pi times the pitch the event ends on times the time constant (within 3%; a tom that lands on 90 Hz with a level time constant of 120 ms reads 33.9) | follows the decay and the pitch |
+| partial over the rest | the gate (the event 30 dB over the whole bed before it); the partial standing over the bed's spectrum; the figure twice its uncertainty clear. Within 1 dB | `> x dB`: the bed-limited floor; not measurable with no bed before it in the file, its decay not read (its skirt is modelled from it), or a pitch that moves more in a frame than the partial is wide |
+| 2nd / 3rd harmonic | as the row above, and a line: what its place holds standing over what lies just beside it. Within 1.5 dB on a harmonic 20 dB down, 2 dB on one 30 dB down or under noise struck with the event | `< x dB`: what is at its place, when that is not a line (noise struck with the event, another partial's skirt: never a harmonic's value). Not measurable as the row above, or when harmonics are closer than the spectrum resolves |
+| over the bed in its band | a bed that holds still: within 1.5 dB | over silence both files read 40-90 dB: nothing is said when both are over 35. Not measurable where what is in the band is the event before, still falling |
 | against the whole mix | something sounding under the event (within 40 dB in the 120 ms before) | not measurable alone: a solo render's mix is the event itself |
 | left over right, side over mid | always (left over right clamps at 40 dB) | side over mid `> 60 dB` when there is no mid at all |
 | correlation | both channels within 30 dB of each other | not measurable when one side is more than 30 dB down |
-| tail | the event's own decay a value, nothing near its pitch starting in the 400 ms after, the excess twice its uncertainty clear: within 1.5 dB of what a second stage 20 to 40 dB down leaves | `< x dB` (a dry event of any decay; a broadband reverb that barely reaches the partial's band); not measurable otherwise |
-| centroid, its move | the bed could move it by under a quarter of a semitone (under a semitone for the move). A damped sine of low Q that starts at a zero crossing has its centroid under its pitch (3.5% at Q 9) | not measurable. Noise or a reverb that outlasts the partial moves the centroid up as the event falls, and is named as a cause |
-| repeats | up to 1.6 s after each event; a repeat is a quieter copy shaped like the event that rises out of a dip, and the next quieter again; of two intervals one twice the other, the shorter | `ambiguous with the note grid` when one pitch on a grid repeats at a multiple of half its spacing, or when other notes start one interval on as loud as the events; `a pattern` when as loud as the event: neither is advised on |
-| held: note | the partials of the steadiest stretch (the 40 strongest), each series named from a partial of its own that explains a twentieth of their power or more: one series is a note (within 0.1 Hz at 110 Hz), series within a quarter tone of each other one note in detuned voices or a vibrato (its middle), anything else several notes (a triad of sines or of saws is three; never a note under its root) | `no one note:` with the series; `none` when no partial stands clear |
-| held: partials, swings, beats | level against the loudest partial, each by the top of the parabola through its peak (a Hann window's scalloping taken out: a saw's harmonics 2 to 8 within 0.5 dB); level and pitch swing from the partial brought to 0 Hz over three seconds; a vibrato's side lines 3 dB or more under their partial are not listed, and neither they nor the level swing a vibrato gives its own partials are beats | a stretch whose level swings over 15 dB (struck, gated, falling) is said not to hold, and nothing of it is compared |
-| held, against another file | both hold; swings and the noise between partials only on the same note, and the noise not when one has 8 cents more vibrato than the other (a vibrato spreads partials over what is between them); third octaves (against each file's own level, 6 dB or more) only on the same note, the same partials, or noise against noise | `their spectra are not compared band by band: A is ..., B is ...`; a band under -100 dB of its file is `<`, and the line says `at least` |
-| aliasing | a file at the engine's rate whose events stand 30 dB over their bed, a steady note alone long enough to put six bins between its folds and its harmonics, standing 10 dB over the bins around it; a held sound only when it is one note; found when six fold positions stand 10 dB over their neighbours with each harmonic's window leakage taken off. Held naive saws from 1 to 5 kHz read within 3 dB of what folds; a chord of band-limited saws reads none | `aliasing not examined:` and why (a chord: its folds cannot be told from its other notes' partials; lines where folds would land louder than the note); `nothing folded back over x dB at the n fold positions examined` only when some were |
-| DC | an offset through most of the file: the median of the Hann-windowed mean of every fifth of a second, quiet ones too, standing three of its own standard errors off zero. A held note from 41 Hz up and pink noise read none; an offset over what the noise could hide is read within 1.5 dB | an offset under half the file is not DC (a jump is a step); under noise with a low end of its own: `DC: none over x dB under the signal`, the level under which an offset cannot be told from that low end |
+| tail | the gate; the event's own decay a value; the excess twice its uncertainty clear, the uncertainty including how far the level itself has left the decay's line by the time it is 20 dB down: within 1.5 dB of what a second stage 20 to 40 dB down leaves | `< x dB` (a dry event of any decay; a clipped one; a broadband noise that barely reaches the partial's band); not measurable otherwise. A strike in the window within 12 dB of the event, an event or not, refuses it |
+| centroid, its move | the gate; the bed could move it by under a quarter of a semitone (under a semitone for the move): within 2% from Q 30 up. A damped sine of low Q that starts at a zero crossing has its centroid under its pitch (3.5% at Q 9), and is read there | not measurable |
+| repeats | up to 1.6 s after each event, from where the typical event is 10 dB down. A repeat is found along its event's own partial one interval on, and has to be a copy of it: its demodulated wave correlating with the event's own over 30 ms (0.8), its level curve shaped the same, a peak of its own within 15 ms and a spectrum frame of where it was looked for (not the rising side of the next note), rising out of a 3 dB dip, and quieter. An interval is a delay when that holds after three events or more and half of the notes, the copies quieter by one step (within 2 dB of their median). A 250 ms delay losing 8 dB a repeat reads 250.0 ms, -8.0 dB and -8.0 dB | `none found`: six dry pings at uneven times have none. `ambiguous with the note grid` when the notes are one pitch on a grid and the interval a multiple of half its spacing, or when other notes start one interval on as loud as the events; `a pattern` when as loud as the event: nothing is said of either |
+| held: note | the partials of the steadiest stretch (the 40 strongest): one series is a note (within 0.1 Hz at 110 Hz, under noise 30 dB down too), series within a quarter tone of each other one note in detuned voices or a vibrato, anything else several notes | `no one note:` with the series; `none` when no partial stands clear |
+| held: partials, swings, beats | level against the loudest partial (a saw's harmonics 2 to 8 within 0.5 dB); level and pitch swing from the partial brought to 0 Hz over three seconds; a vibrato's side lines are not partials, nor beats | a stretch whose level swings over 15 dB is said not to hold, and nothing of it is compared. Partials over the rest reads `> 90 dB` with nothing found between them: a bound |
+| held, against another file | both hold; swings and the noise between partials only on the same note, and the noise not when one has 8 cents more vibrato or 2 dB more level swing than the other (a vibrato and a tremolo both put side lines between the partials); third octaves only on the same note, the same partials, or noise against noise | `their spectra are not compared band by band: A is ..., B is ...`; a band under -100 dB of its file is `<`, and the line says `at least` |
+| aliasing | a file at the engine's rate whose events stand 30 dB over their bed; a steady note alone, held long enough to put six bins between its folds and its harmonics; a held sound only when it is one note in one series. The note is first refined from every harmonic of it that stands 10 dB over the bins around it (three or more), with how unsure that leaves it; a fold is looked for only where harmonic `k` lands within a bin and a half, and only five bins clear, and both uncertainties clear, of the note's own nearest harmonic; it is a line when it stands 10 dB over the bins around it with each harmonic's window leakage taken off; six lines are aliasing. Held naive saws from 1 to 5 kHz read within 3 dB of what folds, under noise 40 dB down too; a band-limited saw under white noise 30 to 50 dB down reads none | `aliasing not examined:` and why (not one note; under three harmonics standing to place its folds by; folds on its own harmonics; lines where folds would land louder than the note); `nothing folded back over x dB at the n fold positions examined` only when some were |
+| DC | an offset through most of the file: the median of the Hann-windowed mean of every fifth of a second, standing three of its own standard errors off zero. An offset over what the noise could hide is read within 1.5 dB | an offset under half the file is not DC; under noise with a low end of its own: `DC: none over x dB under the signal` |
 | steps | a sample the band-limited interpolation of its neighbours misses eight times more than any other within 3 ms, not at an onset, not coming back every period | -- |
-| zipper | a miss at the same place in every block of 16-2048 samples, the wave itself not repeating at a few blocks | -- |
+| zipper | a miss at the same place in every block of 16-2048 samples, in every other block and in the blocks between alike (a few clipped notes whose corners fall on one place are not a zipper), the wave itself not repeating at a few blocks | -- |
 
 Known and not fixed: a strike that comes before the ring of the one before at its pitch
 has fallen 6 dB is not a new event (rolls faster than their ring merge, and the merged
-event's attack is the roll's); a
-median leaves out the minority of its events that are bounds (its `n` counts the
-values); the whole file is decoded before it is trimmed.
+event's attack is the roll's); a median over two kinds of event (two streams at two
+pitches) is the middle of both and a figure neither has -- give `--band` one of them; a
+median leaves out the minority of its events that are bounds (its `n` counts the values);
+a one-shot, or two, gets a table and no lines; the whole file is decoded before it is
+trimmed.
 
 The level and the pitch are read in a band about two semitones either side of the
 partial; the level curve on the sheet rises a few milliseconds before the event does.
