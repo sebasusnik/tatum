@@ -1538,3 +1538,84 @@ fn a_second_stage_is_advised_as_a_second_stage_not_as_resonance() {
     assert!(lines.iter().any(|l| l.starts_with("second stage, at the peak")), "{lines:?}");
     assert!(!lines.iter().any(|l| l.contains("resonance") || l.starts_with("decay")), "{lines:?}");
 }
+
+#[test]
+fn a_chord_is_several_notes_and_never_aliasing() {
+    let notes = |x: Vec<f32>| held(x).sustained.expect("held").notes;
+    // A triad of sines is three notes, not a note two octaves under its root.
+    for triad in [[261.63f32, 329.63, 392.0], [261.63, 311.13, 392.0]] {
+        let r = held(sines(&triad, 4.0, 0.2));
+        let s = r.sustained.as_ref().unwrap();
+        assert_eq!(s.f0, None, "{triad:?}: {:?}", s.notes);
+        assert_eq!(s.notes.len(), 3, "{triad:?}: {:?}", s.notes);
+        for (f, t) in s.notes.iter().zip(triad) {
+            assert!((f / t - 1.0).abs() < 0.002, "{f} for {t}");
+        }
+        assert!(report::notes_words(s).starts_with("no one note"), "{}", report::notes_words(s));
+    }
+    assert_eq!(notes(sines(&[220.0, 329.63], 4.0, 0.2)).len(), 2);
+    // A chord of band-limited saws: three series, and no aliasing.
+    let chord: Vec<f32> = {
+        let (x, y, z) = (
+            held_saw(110.0, 4.0, 15_000.0, 0.2, None),
+            held_saw(138.59, 4.0, 15_000.0, 0.2, None),
+            held_saw(164.81, 4.0, 15_000.0, 0.2, None),
+        );
+        x.iter().zip(&y).zip(&z).map(|((a, b), c)| a + b + c).collect()
+    };
+    let r = held(chord);
+    let s = r.sustained.as_ref().unwrap();
+    assert_eq!(s.f0, None, "{:?}", s.notes);
+    assert_eq!(s.notes.len(), 3, "{:?}", s.notes);
+    assert!(r.clean.alias.is_none(), "{:?}", r.clean.alias);
+    // A note 10 dB under the others is one of the chord's notes; a naive
+    // saw with a quiet note 20 dB under it still folds at its own level.
+    let quiet_third: Vec<f32> = {
+        let (a, b) = (held_saw(110.0, 4.0, 15_000.0, 0.3, None), held_saw(164.81, 4.0, 15_000.0, 0.095, None));
+        a.iter().zip(&b).map(|(x, y)| x + y).collect()
+    };
+    let r = held(quiet_third);
+    assert_eq!(r.sustained.as_ref().unwrap().notes.len(), 2, "{:?}", r.sustained.as_ref().unwrap().notes);
+    assert!(r.clean.alias.is_none());
+    let naive_with: Vec<f32> = {
+        let (a, b) = (saw(110.0, 4.0, true), held_saw(164.81, 4.0, 15_000.0, 0.03, None));
+        a.iter().zip(&b).map(|(x, y)| x + y).collect()
+    };
+    let a = held(naive_with).clean.alias.expect("folds");
+    let truth = 10.0 * (201..501).map(|k| 1.0 / (k as f32).powi(2)).sum::<f32>().log10();
+    assert!((a.db - truth).abs() < 3.0, "{} for {truth}", a.db);
+    // A vibrato is one note.
+    let vib = held(held_saw(220.0, 4.0, 15_000.0, 0.3, Some((6.0, 80.0))));
+    let f0 = vib.sustained.as_ref().unwrap().f0.expect("one note");
+    assert!((f0 / 220.0 - 1.0).abs() < 0.015, "{f0}");
+    // One saw is one note; two detuned are one note in two voices, between them.
+    let one = notes(held_saw(110.0, 4.0, 15_000.0, 0.3, None));
+    assert!(one.len() == 1 && (one[0] - 110.0).abs() < 0.1, "{one:?}");
+    let pair: Vec<f32> = {
+        let (x, y) = (held_saw(110.0, 4.0, 15_000.0, 0.2, None), held_saw(110.8, 4.0, 15_000.0, 0.2, None));
+        x.iter().zip(&y).map(|(a, b)| a + b).collect()
+    };
+    let r = held(pair);
+    let s = r.sustained.as_ref().unwrap();
+    let words = report::notes_words(s);
+    assert!(
+        s.f0.is_some_and(|f| f > 109.9 && f < 110.9)
+            && s.notes.iter().all(|f| *f > 109.9 && *f < 110.9)
+            && (s.notes.len() == 1 || words.starts_with("one note, its partials in series a few cents apart")),
+        "{words}"
+    );
+}
+
+#[test]
+fn held_naive_notes_fold_at_their_own_level_high_and_low() {
+    // What folds from a naive saw is its harmonics past half the rate, 1/k
+    // each against the note: the sum over the fold positions examined.
+    for f0 in [1000.0f32, 1760.0, 2500.0, 3520.0, 5000.0] {
+        let r = run(saw(f0, 2.0, true));
+        let a = r.clean.alias.as_ref().unwrap_or_else(|| panic!("{f0} Hz: {:?}", r.clean.lines()));
+        let first = (SR / 2.0 / f0).floor() as usize + 1;
+        let truth = 10.0 * (first..first + 300).map(|k| 1.0 / (k as f32).powi(2)).sum::<f32>().log10();
+        assert!((a.db - truth).abs() < 3.0, "{f0} Hz: {} dB for {truth}", a.db);
+        assert!((a.f0 / f0 - 1.0).abs() < 0.01, "{f0} Hz: read on {}", a.f0);
+    }
+}

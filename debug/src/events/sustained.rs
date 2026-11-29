@@ -34,8 +34,9 @@ pub struct Sustained {
     /// The level between the partials, per bin, under the strongest one, dB.
     pub noise_db: f32,
     pub partials: Vec<Partial>,
-    /// The note the partials are multiples of, when one harmonic series
-    /// explains them; `None` for a chord, a bell, noise.
+    /// The note the partials are multiples of, when one note explains them
+    /// (one series, or series a few cents apart: detuned voices, a
+    /// vibrato's lines); `None` for a chord, a bell, noise.
     pub f0: Option<f32>,
     /// The fundamentals of the harmonic series that together explain the
     /// partials: one for a note, several for a chord or detuned voices or a
@@ -223,8 +224,15 @@ pub fn measure(left: &[f32], right: &[f32]) -> Option<Sustained> {
     peaks.sort_by(|a, b| b.1.total_cmp(&a.1));
     // The series are read from more partials than are listed: a chord of
     // three saws has more than twelve that matter.
-    let notes = if hnr_db.is_some_and(|h| h > 0.0) { series(&peaks[..peaks.len().min(40)]) } else { Vec::new() };
-    let f0 = (notes.len() == 1).then(|| notes[0]);
+    let weighed = if hnr_db.is_some_and(|h| h > 0.0) { series(&peaks[..peaks.len().min(40)]) } else { Vec::new() };
+    let notes: Vec<f32> = weighed.iter().map(|w| w.0).collect();
+    // One note when every series is within a quarter tone of the first:
+    // detuned voices, or a vibrato's lines, are one note.
+    let f0 = notes.first().filter(|f| notes.iter().all(|g| (1200.0 * (g / *f).log2()).abs() < 50.0)).map(|_| {
+        // Their middle, each series counted by its power.
+        let total: f32 = weighed.iter().map(|w| w.1).sum::<f32>().max(1e-30);
+        (weighed.iter().map(|w| w.1 * w.0.ln()).sum::<f32>() / total).exp()
+    });
     peaks.truncate(12);
     peaks.sort_by(|a, b| a.0.total_cmp(&b.0));
 
@@ -358,46 +366,63 @@ fn swing(v: &[f32], per_second: f32) -> (f32, Option<f32>) {
 /// ping every second is not.
 pub const HELD_SWING_DB: f32 = 15.0;
 
-/// Partials within this of a multiple of a note are that note's, cents.
-const ON_SERIES_CENTS: f32 = 10.0;
+/// Partials within this share of a note of one of its multiples are that
+/// note's.
+const ON_SERIES_SHARE: f32 = 0.02;
 
-/// The fundamentals of the harmonic series that explain the partials,
-/// strongest first, each on a partial of its own (a series is never named
+/// The fundamentals of the harmonic series that explain the partials, and
+/// the power each explains, lowest first, each on a partial of its own (a series is never named
 /// from a fundamental that is not there: a triad is not a note two octaves
-/// under its root). A series is taken while it explains an eighth of what
-/// is left; a single sine is a series of one.
-pub fn series(peaks: &[(f32, f32)]) -> Vec<f32> {
-    let weight = |p: &(f32, f32)| p.1.max(0.0).sqrt();
+/// under its root). A series is taken while it explains a twentieth of the
+/// power (13 dB under the whole); a single sine is a series of one.
+pub fn series(peaks: &[(f32, f32)]) -> Vec<(f32, f32)> {
+    // By power: a vibrato's side lines and a naive wave's folds are many
+    // and weak, a chord's notes few and strong.
+    let weight = |p: &(f32, f32)| p.1.max(0.0);
     let total: f32 = peaks.iter().map(weight).sum();
     if total <= 0.0 {
         return Vec::new();
     }
+    // Within a fiftieth of the note's own spacing of a multiple: high up a
+    // low note's multiples are so close that a tolerance in cents finds
+    // anything near one.
     let on = |hz: f32, f: f32| {
         let n = (hz / f).round();
-        n >= 1.0 && (1200.0 * (hz / (n * f)).log2()).abs() < ON_SERIES_CENTS
+        n >= 1.0 && (hz - n * f).abs() <= (ON_SERIES_SHARE * f).max(0.5)
     };
     let mut left: Vec<(f32, f32)> = peaks.to_vec();
     let mut notes = Vec::new();
     while notes.len() < 6 && !left.is_empty() {
         // The candidate that explains the most of what is left; between two
         // that explain as much, the lower.
+        // Candidates: each partial, and each partial over 2 to 8 where a
+        // partial stands at that note too (detuned voices merge low down and
+        // part higher up, where a multiple tells them apart).
         let mut best: Option<(f32, f32)> = None;
-        for &(f, _) in &left {
-            let got: f32 = left.iter().filter(|p| on(p.0, f)).map(weight).sum();
-            if best.is_none_or(|b| got > b.1 * 1.0001 || (got >= b.1 * 0.9999 && f < b.0)) {
-                best = Some((f, got));
+        for &(hz, _) in &left {
+            for n in 1..=8 {
+                let f = hz / n as f32;
+                if f < 20.0 || (n > 1 && !peaks.iter().any(|p| on(p.0, f) && (p.0 / f).round() == 1.0)) {
+                    continue;
+                }
+                let got: f32 = left.iter().filter(|p| on(p.0, f)).map(weight).sum();
+                if best.is_none_or(|b| got > b.1 * 1.0001 || (got >= b.1 * 0.9999 && f < b.0)) {
+                    best = Some((f, got));
+                }
             }
         }
         let Some((f, got)) = best else { break };
-        if got < 0.125 * total {
+        if got < 0.05 * total {
             break;
         }
-        // The fundamental from all its partials, each weighed by its level.
+        // The fundamental from all its partials, a multiple counted by how
+        // finely it places the note (its number) and how loud it is.
         let members: Vec<(f32, f32)> = left.iter().filter(|p| on(p.0, f)).copied().collect();
         let (num, den) =
-            members.iter().fold((0.0f32, 0.0f32), |(a, b), p| (a + weight(p) * p.0 / (p.0 / f).round(), b + weight(p)));
-        notes.push(if den > 0.0 { num / den } else { f });
+            members.iter().fold((0.0f32, 0.0f32), |(a, b), p| (a + weight(p) * p.0, b + weight(p) * (p.0 / f).round()));
+        notes.push((if den > 0.0 { num / den } else { f }, got));
         left.retain(|p| !on(p.0, f));
     }
+    notes.sort_by(|a, b| a.0.total_cmp(&b.0));
     notes
 }

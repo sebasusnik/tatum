@@ -512,13 +512,20 @@ fn alias(
             notes.push((a, b, e.inside.start_hz, e.start_s));
         }
     }
+    let mut why = "not examined: no note steady and alone long enough";
+    // A held sound is examined only as one note: the folds of a chord's
+    // notes land on each other's harmonics, and a fold position of a note
+    // that is not there is anything at all.
     if let Some(s) = sustained {
         let (a, b) = ((s.from_s * SR) as usize, ((s.to_s * SR) as usize).min(c.mono.len()));
-        if b > a {
-            notes.push((a, b, s.f0.unwrap_or(0.0), s.from_s));
+        match s.f0 {
+            Some(f0) if b > a && s.not_held.is_none() && s.notes.len() == 1 => notes.push((a, b, f0, s.from_s)),
+            _ if s.notes.len() > 1 => {
+                why = "not examined: what holds is not one note (a chord, detuned voices or a bell), and its folds cannot be told from its other notes' partials"
+            }
+            _ => {}
         }
     }
-    let mut why = "not examined: no note steady and alone long enough";
     let (mut examined, mut floors, mut signal, mut folded, mut lines) = (0usize, Vec::new(), 0.0f64, 0.0f64, 0usize);
     let mut worst = (0usize, 0.0f32, 0.0f64);
     let mut loudest = (0.0f64, 0.0f32, 0.0f32);
@@ -555,6 +562,13 @@ fn alias(
         return (None, Ok((examined, floor, stray)));
     }
     let total = db((folded / signal) as f32);
+    // What folds from a note is under the note: more than it is something else.
+    if total > 0.0 {
+        return (
+            None,
+            Err("not examined: the lines where folds would land are louder than the note they would come from"),
+        );
+    }
     if total <= ALIAS_DB {
         return (None, Ok((examined, floor, stray)));
     }
@@ -637,6 +651,19 @@ fn fold_lines(x: &[f32], hint: f32) -> Result<NoteFolds, &'static str> {
     let strongest = (2..p.len() - 2).max_by(|&i, &j| p[i].total_cmp(&p[j])).unwrap_or(2) as f32 * bin;
     let guess = if hint > 20.0 { hint } else { strongest };
     let mut f = peak_near(&p, guess, (0.03 * guess).max(2.0 * bin), bin).ok_or("not examined: no note found")?;
+    // The note has to be there: a line standing 10 dB over the bins around
+    // it, not the largest of nothing.
+    let stands = |p: &[f64], hz: f32, bin: f32| {
+        let k = ((hz / bin).round() as usize).clamp(2, p.len() - 3);
+        let mut around: Vec<f64> =
+            (k.saturating_sub(24)..(k + 25).min(p.len())).filter(|&j| j.abs_diff(k) > 3).map(|j| p[j]).collect();
+        let mid = around.len() / 2;
+        let floor = *around.select_nth_unstable_by(mid, f64::total_cmp).1;
+        p[k - 1..=k + 1].iter().fold(0.0f64, |m, v| m.max(*v)) > 10.0 * floor.max(1e-30)
+    };
+    if !stands(&p, f, bin) {
+        return Err("not examined: no note stands where one was looked for");
+    }
     // Taken up the harmonics, each read to its own bin: k f to a bin is f to
     // a k-th of one.
     let mut k = 2usize;

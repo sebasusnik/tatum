@@ -617,7 +617,10 @@ pub fn notes_words(s: &Sustained) -> String {
             let cents = |a: f32, b: f32| (1200.0 * (a / b).log2()).abs();
             let all: Vec<String> = s.notes.iter().map(|f| named(*f)).collect();
             if s.notes.iter().all(|f| cents(*f, s.notes[0]) < 50.0) {
-                format!("one note in detuned voices: {}", all.join(", "))
+                format!(
+                    "one note, its partials in series a few cents apart (detuned voices, or a vibrato): {}",
+                    all.join(", ")
+                )
             } else {
                 format!(
                     "no one note: the partials fit {} series (a chord, or an inharmonic sound such as a bell): {}",
