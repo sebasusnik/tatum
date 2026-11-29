@@ -23,7 +23,9 @@ pub struct Oscillator {
     drift_enabled: bool,
 }
 
-const DRIFT_UPDATE_INTERVAL: u32 = 512;
+/// Samples between two moves of the drift: 512 at 44.1 kHz, the same 11.6 ms
+/// at any rate (it was 512 samples at any rate: 23 ms at 22.05 kHz).
+const DRIFT_UPDATE_INTERVAL: u32 = crate::every(512);
 // ±3 cents = 2^(3/1200) - 1 ≈ 0.001731
 const DRIFT_AMOUNT: f32 = 0.001731;
 

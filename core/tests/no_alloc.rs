@@ -548,3 +548,43 @@ fn a_blend_never_allocates() {
     let n = allocs();
     assert_eq!(n, 0, "the blend path allocated {} times", n);
 }
+
+/// More notes than voices: every note of the run steals one, which fades out
+/// in a spare voice while the note starts in another, all of them allocated
+/// with the instrument.
+#[test]
+fn stealing_a_voice_never_allocates() {
+    let src = r#"
+tempo 140
+instrument pad {
+  osc saw as a
+  osc square(pitch=7) as b
+  a > mix
+  b > mix
+  mix > ladder(900, 0.3) as f
+  f > phaser(0.5, bars=2) as ph
+  ph > adsr(0.005, 0.1, 0.8, 4.0) as amp
+  amp > out
+}
+pattern run { C3 E3 G3 B3  [D3 F3 A3] C4 E4 G4  B2 D4 F4 [A2 C3 E3 G3 B3]  C5 E5 G5 B5 }
+track t { play run using pad out > master }
+"#;
+    let mut engine = SongEngine::from_source(src).expect("compiles");
+    engine.start();
+    let mut l = [0.0f32; BLOCK_SIZE];
+    let mut r = [0.0f32; BLOCK_SIZE];
+    for _ in 0..64 {
+        engine.process_block_stereo(&mut l, &mut r);
+    }
+    reset();
+    counting(true);
+    let mut heard = false;
+    for _ in 0..4000 {
+        engine.process_block_stereo(&mut l, &mut r);
+        heard |= l.iter().any(|v| *v != 0.0);
+    }
+    counting(false);
+    let n = allocs();
+    assert_eq!(n, 0, "stealing voices allocated {} times over 4000 blocks", n);
+    assert!(heard, "rendered silence, so the test proved nothing");
+}

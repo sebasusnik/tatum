@@ -25,7 +25,13 @@ pub fn voices(r: &mut Report) {
         inst.note_on(60, 1.0);
         let after = run(&mut inst, 256);
         let calm = dsp::max_step(&before[before.len() - 2048..]);
-        let step = (after[0] as f64 - *before.last().unwrap() as f64).abs();
+        // The largest step from the sample before the ninth note to 6 ms
+        // after it: the stolen voice going, however it goes.
+        // (less the ninth note itself, which a fresh instrument plays alike)
+        let ninth = play(body, &[60], 256);
+        let mut joined = vec![*before.last().unwrap()];
+        joined.extend(after.iter().zip(&ninth).map(|(a, n)| a - n));
+        let step = dsp::max_step(&joined);
         worst = worst.max(step - calm);
     }
     r.under(
