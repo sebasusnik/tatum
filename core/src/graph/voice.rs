@@ -183,6 +183,18 @@ impl Voice {
         self.tune(template, freq);
     }
 
+    /// The tempo, to the nodes of `mask` (one bit a node): those whose sweep
+    /// is written in bars.
+    fn set_bpm(&mut self, mask: u32, bpm: f32) {
+        for (i, node) in self.nodes.iter_mut().enumerate() {
+            if mask & (1 << i) != 0 {
+                if let Some(node) = node.as_deref_mut() {
+                    node.set_bpm(bpm);
+                }
+            }
+        }
+    }
+
     /// Stop at once and forget everything: every node as it was built, with
     /// none of what the note left in it. No allocation, as for a new note.
     pub fn clear(&mut self, template: &GraphTemplate) {
@@ -292,13 +304,7 @@ impl Instrument {
             return;
         }
         for voice in self.voices.iter_mut() {
-            for i in 0..self.template.node_count as usize {
-                if mask & (1 << i) != 0 {
-                    if let Some(node) = voice.nodes[i].as_deref_mut() {
-                        node.set_bpm(bpm);
-                    }
-                }
-            }
+            voice.set_bpm(mask, bpm);
         }
     }
 
@@ -368,13 +374,7 @@ impl Instrument {
         // A node that sweeps in bars was made anew with the note: the tempo again.
         let tempo = self.template.tempo_mask;
         if tempo != 0 && self.bpm > 0.0 {
-            for i in 0..self.template.node_count as usize {
-                if tempo & (1 << i) != 0 {
-                    if let Some(node) = self.voices[idx].nodes[i].as_deref_mut() {
-                        node.set_bpm(self.bpm);
-                    }
-                }
-            }
+            self.voices[idx].set_bpm(tempo, self.bpm);
         }
 
         // A random node is made again for this note's number and moment.
