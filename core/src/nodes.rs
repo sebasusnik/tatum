@@ -195,6 +195,15 @@ const SVF_POS: &[Arg] = &[
     // As the biquads' up to 1; the svf alone goes on from there.
     arg!("resonance", 0.0, crate::primitives::filter::SVF_RESONANCE_TOP, 0.01, "0.01 is flat, 0.1 a bump, 0.3 a whistle, 1 a Q of 20 (Q = 0.5 + n*19.5 up to there); past 1 the ring grows much longer (Q 37 at 1.05, 133 at 1.1) and from 1.12 to 1.2 it sings at the cutoff by itself"),
 ];
+/// `pan=` on a source: where it sits, for two detuned oscillators to sit
+/// left and right of each other.
+const SOURCE_PAN: Arg = arg!(
+    "pan",
+    -1.0,
+    1.0,
+    0.0,
+    "where this source sits, -1 left to 1 right, 0 the middle; any other makes the instrument stereo, and what it flows into then runs both channels. The middle of the instrument is the same wherever its sources sit"
+);
 const OSC_POS: &[Arg] = &[arg!("freq", 1.0, 20000.0, 440.0, "base frequency in Hz; notes retune it")];
 const PULSE_WIDTH: Arg =
     arg!("width", 0.05, 0.95, 0.5, "pulse duty cycle, the share of each cycle spent high; pulse only");
@@ -205,10 +214,11 @@ pub const NODES: &[NodeDefSpec] = &[
                  PULSE_WIDTH,
                  arg!("pitch_env", -5000.0, 5000.0, 0.0, "Hz added to the note at its start, falling away with pitch_decay: the click on a pluck's attack"),
                  arg!("pitch_decay", 0.1, 2000.0, 5.0, "ms pitch_env takes to fall away, timed like an envelope stage"),
-                 arg!("glide", 0.0, 5000.0, 0.0, "ms a note written `~note` takes to slide to its pitch from the one sounding, in a straight line in pitch and without starting again; written on any oscillator it slides the whole voice. 0 or unset, `~note` starts a new note")],
+                 arg!("glide", 0.0, 5000.0, 0.0, "ms a note written `~note` takes to slide to its pitch from the one sounding, in a straight line in pitch and without starting again; written on any oscillator it slides the whole voice. 0 or unset, `~note` starts a new note"),
+                 SOURCE_PAN],
         waveform: true, rhythm: false, in_chains: false,
         doc: "Oscillator that follows the played note. Waveform word: sine | saw | square | triangle | pulse. Has analog drift." },
-    NodeDefSpec { name: "fixosc", aliases: &[], category: Category::Source, positional: OSC_POS, named: &[PULSE_WIDTH],
+    NodeDefSpec { name: "fixosc", aliases: &[], category: Category::Source, positional: OSC_POS, named: &[PULSE_WIDTH, SOURCE_PAN],
         waveform: true, rhythm: false, in_chains: false, doc: "Fixed-frequency oscillator (ignores the note), for metallic stacks." },
     NodeDefSpec { name: "pitch_osc", aliases: &[], category: Category::Source,
         positional: &[arg!("start_freq", 1.0, 20000.0, 300.0, "Hz at trigger"), arg!("end_freq", 1.0, 20000.0, 55.0, "Hz it decays to"), arg!("decay", 0.9, 0.99999, 0.995, "per-sample pitch decay factor, at 44.1 kHz")],
@@ -293,7 +303,7 @@ pub const NODES: &[NodeDefSpec] = &[
         ],
         waveform: false, rhythm: false, in_chains: false,
         doc: "A whole clap in one node: a few short bursts of noise in a band, a few ms apart, as hands that do not land at once, and the last one ringing out. It plays whole whatever the note's length and the voice ends when the tail is 60 dB down. `clap(bursts=4, spacing=11ms, tail=220ms)`. Not tuned to the note: any note plays it. Write it with its parentheses, `clap()`, so a node named `clap` stays a name." },
-    NodeDefSpec { name: "noise", aliases: &[], category: Category::Source, positional: &[], named: &[],
+    NodeDefSpec { name: "noise", aliases: &[], category: Category::Source, positional: &[], named: &[SOURCE_PAN],
         waveform: false, rhythm: false, in_chains: false, doc: "White noise." },
     NodeDefSpec { name: "lfo", aliases: &[], category: Category::Source,
         positional: &[arg!("rate", 0.01, 50.0, 1.0, "Hz"), arg!("depth", 0.0, 1.0, 0.5, "amplitude")],
@@ -339,6 +349,10 @@ pub const NODES: &[NodeDefSpec] = &[
         doc: "Oberheim SEM-style 12 dB state-variable filter: `morph=` turns it from lowpass (0) through a notch (0.5) to highpass (1), and the word `bandpass` makes it the bandpass instead. Its cutoff can move at audio rate and stay finite, which is what the `cutoff` port needs from an oscillator; it is not level-safe there: a fast modulator through a `gain` of several octaves onto noise or other broadband sound can raise the output many times over (17 times the static filter's peak, measured with noise and a square two octaves up at `gain(10)`, resonance 1), so keep the depth to an octave or two or turn the voice down: `svf(400, 0.4, morph=0.2)`." },
     NodeDefSpec { name: "mix", aliases: &[], category: Category::Util, positional: &[], named: &[],
         waveform: false, rhythm: false, in_chains: false, doc: "Sums every node routed into it." },
+    NodeDefSpec { name: "pan", aliases: &[], category: Category::Util,
+        positional: &[arg!("position", -1.0, 1.0, 0.0, "-1 left to 1 right, 0 the middle")], named: &[],
+        waveform: false, rhythm: false, in_chains: false,
+        doc: "Puts what flows through it somewhere between the speakers, inside an instrument: it makes the instrument stereo, a voice at a time. `amp > pan(-0.3) as place`, `place > out`. Its `pan` port adds to the position, so `rand(0.8) > place.pan` puts every note somewhere of its own and an `lfo` or a `wander` moves it. What is placed is `x*(1-p)` on the left and `x*(1+p)` on the right: its middle is the same wherever it is, so nothing is lost in mono; all the way to a side it is 3 dB up in that speaker against a track's `pan`. Under 120 Hz an instrument keeps everything in the middle. Whatever comes after it in the graph (a filter, an envelope) runs both channels. Write it with its parentheses." },
     NodeDefSpec { name: "gain", aliases: &[], category: Category::Util,
         positional: &[arg!("amount", 0.0, 10.0, 1.0, "linear multiplier")], named: &[],
         waveform: false, rhythm: false, in_chains: true, doc: "Linear gain. Inside an instrument its `amount` port lets a control signal move it." },
@@ -476,6 +490,13 @@ pub const PORTS: &[(&str, &[Port])] = &[
         &[Port {
             name: "draw",
             doc: "draws a new value each time what comes in rises through zero: `dust(5) as d`, `d > r.draw`",
+        }],
+    ),
+    (
+        "pan",
+        &[Port {
+            name: "pan",
+            doc: "added to the position, kept within -1..1: a `rand` places each note, an `lfo` or a `wander` moves it",
         }],
     ),
     (
@@ -708,6 +729,12 @@ pub const INSTRUMENT_SETTINGS: &[InstrumentSetting] = &[
         range: "0..10",
         default: "1",
         doc: "Linear gain on every voice: `gain 0.5`. How loud the instrument is before the track's `level`.",
+    },
+    InstrumentSetting {
+        name: "spread",
+        range: "0%..100% (or 0..1)",
+        default: "0",
+        doc: "How far across the field the notes held together sit: `spread 60%`. The first is in the middle, the next ones left and right, each pair further out (at 100%: 0, 40% left, 40% right, 70%, 70%, all the way, all the way), so one note is centred and a chord is as wide as it has notes; a note keeps its place until it ends. It makes the instrument stereo: a `chorus`, `autopan`, `panenv`, `phaser`, `delay` or `reverb` inside it then runs both channels too. The mono sum is the instrument without `spread`, bit for bit, and under 120 Hz everything stays in the middle. 0 or unset: mono, and the render is what it was.",
     },
     InstrumentSetting {
         name: "analog",

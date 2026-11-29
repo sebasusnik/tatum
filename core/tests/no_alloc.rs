@@ -641,3 +641,64 @@ track t { play run using pad out > master }
     assert_eq!(n, 0, "stealing voices allocated {} times over 4000 blocks", n);
     assert!(heard, "rendered silence, so the test proved nothing");
 }
+
+/// Stereo voices: `spread` on a graph and on the modules that take it, a
+/// `pan` node moved by a `rand`, `pan=` on a source, and a stereo effect
+/// inside a stereo instrument. The right channel of every node is made with
+/// the instrument, not with the first note.
+const STEREO: &str = r#"
+tempo 132
+module keys pad { spread 60%  attack 20ms  release 300ms }
+module fm bell { spread 60% }
+instrument wide {
+  spread 60%
+  osc saw(110) as a
+  osc saw(110, pitch=0.09, pan=0.6) as b
+  osc saw(110, pitch=-0.09, pan=-0.6) as c
+  rand(0.5) as where
+  a > mix
+  b > mix
+  c > mix
+  mix > svf(2400hz, 0.3) as filt
+  filt > adsr(0.01, 0.2, 0.7, 0.3) as amp
+  amp > pan(0.1) as place
+  where > place.pan
+  place > chorus(0.3) as ch
+  ch > out
+}
+instrument plain {
+  spread 100%
+  osc saw(110) as a
+  a > lowpass(1800hz, 0.2) as f
+  f > adsr(0.01, 0.2, 0.7, 0.3) as amp
+  amp > out
+}
+pattern chords { [A3 C4 E4] ...  [F3 A3 C4] ...  [A3 C4 E4 G4] ...  [G3 B3 D4] ... }
+pattern tune { E5 G5 A5 C6  B5 G5 E5 D5  [E5 A5] G5 A5 C6  B5 G5 E5 D5 }
+track k { play chords using pad level 0.5 }
+track f { play tune using bell level 0.4 }
+track w { play chords using wide level 0.3 }
+track p { play tune using plain level 0.3 }
+"#;
+
+#[test]
+fn stereo_voices_never_allocate() {
+    let mut engine = SongEngine::from_source(STEREO).expect("compiles");
+    engine.start();
+    let mut l = [0.0f32; BLOCK_SIZE];
+    let mut r = [0.0f32; BLOCK_SIZE];
+    for _ in 0..64 {
+        engine.process_block_stereo(&mut l, &mut r);
+    }
+    reset();
+    counting(true);
+    let mut wide = false;
+    for _ in 0..4000 {
+        engine.process_block_stereo(&mut l, &mut r);
+        wide |= l.iter().zip(r.iter()).any(|(a, b)| (a - b).abs() > 1e-4);
+    }
+    counting(false);
+    let n = allocs();
+    assert_eq!(n, 0, "stereo voices allocated {} times over 4000 blocks", n);
+    assert!(wide, "left and right were the same, so the test proved nothing");
+}

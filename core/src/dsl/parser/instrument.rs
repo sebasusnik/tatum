@@ -25,8 +25,15 @@ impl Parser {
             return;
         }
 
-        let mut inst =
-            InstrumentDef { name, line, gain: None, analog: None, nodes: Vec::new(), connections: Vec::new() };
+        let mut inst = InstrumentDef {
+            name,
+            line,
+            gain: None,
+            analog: None,
+            spread: None,
+            nodes: Vec::new(),
+            connections: Vec::new(),
+        };
 
         loop {
             self.skip_newlines();
@@ -51,6 +58,10 @@ impl Parser {
             // "analog 25%" (or "analog 0.25"): a setting of the instrument, as `gain`.
             if let Some(share) = self.instrument_share("analog") {
                 inst.analog = share;
+                continue;
+            }
+            if let Some(share) = self.instrument_share("spread") {
+                inst.spread = share;
                 continue;
             }
 
@@ -285,6 +296,12 @@ impl Parser {
             Token::Master => {
                 self.advance();
                 ChainElement::Ref(String::from("master"))
+            }
+
+            // `pan(...)`: the word is a track's own option everywhere else,
+            // so it is the node only with its parentheses.
+            Token::Pan if matches!(self.peek_ahead(1), Token::LParen) => {
+                self.parse_inline_node_def(String::from("pan"))
             }
 
             // Identifier: could be a reference to existing node, or a DSP keyword
@@ -564,7 +581,8 @@ fn is_dsp_keyword(word: &str) -> bool {
 
 /// The nodes that are one only when written with their parentheses, so that
 /// a node or a track named with the same word stays a name: `kick()`, and
-/// `rand()`, `wander()`, `dust()`.
+/// `rand()`, `wander()`, `dust()`. (`pan()` too, which is a word of its own:
+/// a track's `pan`.)
 fn needs_parens(word: &str) -> bool {
     is_drum_node(word) || matches!(word, "rand" | "wander" | "dust")
 }

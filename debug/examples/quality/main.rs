@@ -24,6 +24,7 @@ mod filters;
 mod mixing;
 mod reverb;
 mod sources;
+mod stereo;
 
 use std::fmt::Write as _;
 
@@ -222,7 +223,7 @@ fn main() {
     }
 
     type Section = (&'static str, fn(&mut Report));
-    let sections: [Section; 11] = [
+    let sections: [Section; 12] = [
         ("oscillators", sources::oscillators),
         ("filters", filters::run),
         ("envelopes", sources::envelopes),
@@ -233,6 +234,7 @@ fn main() {
         ("voices", mixing::voices),
         ("modules", mixing::modules),
         ("analog", analog::run_section),
+        ("stereo", stereo::run_section),
         // Timings: they depend on the machine and on what else it is doing,
         // so they run only when asked for by name, `--only cpu`.
         ("cpu", mixing::cpu),

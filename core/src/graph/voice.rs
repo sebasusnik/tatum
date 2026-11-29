@@ -99,6 +99,11 @@ pub struct Voice {
     /// does not depend on how the blocks fell.
     level: f32,
     loose: Loose,
+    /// Which of the instrument's places ([`crate::stereo::PLACES`]) the
+    /// note took when it was struck, and where that is at the instrument's
+    /// `spread`, -1 left to 1 right. 0 and the middle without one.
+    place: u8,
+    pos: f32,
 }
 
 impl Default for Voice {
@@ -125,6 +130,8 @@ impl Voice {
             fade_left: 0,
             level: 0.0,
             loose: Loose::new(),
+            place: 0,
+            pos: 0.0,
         }
     }
 
@@ -463,6 +470,13 @@ pub struct Instrument {
     voices: [Voice; POOL],
     /// Per-node sample buffer, heap-allocated to avoid stack overflow.
     node_bufs: Box<[[f32; BLOCK_SIZE]; MAX_GRAPH_NODES]>,
+    /// The right channel of each node, for an instrument some of whose
+    /// nodes are stereo; none for any other.
+    node_bufs_r: Option<Box<[[f32; BLOCK_SIZE]; MAX_GRAPH_NODES]>>,
+    /// A stereo instrument's side signal for the block being made, and the
+    /// highpass it leaves through.
+    side: [f32; BLOCK_SIZE],
+    side_floor: crate::stereo::SideFloor,
     /// Staged p-lock values, applied on next note_on().
     staged_cutoff: Option<f32>,
     staged_env_depth: Option<f32>,
@@ -490,10 +504,14 @@ impl Instrument {
         for v in voices.iter_mut() {
             v.allocate(&template);
         }
+        let node_bufs_r = template.runs_stereo().then(|| Box::new([[0.0; BLOCK_SIZE]; MAX_GRAPH_NODES]));
         Self {
             template,
             voices,
             node_bufs: Box::new([[0.0; BLOCK_SIZE]; MAX_GRAPH_NODES]),
+            node_bufs_r,
+            side: [0.0; BLOCK_SIZE],
+            side_floor: crate::stereo::SideFloor::new(),
             staged_cutoff: None,
             staged_env_depth: None,
             staged_resonance: None,
@@ -549,7 +567,25 @@ impl Instrument {
             }
             nearest.0
         });
+        // With a `spread`, the note takes the first place no held note is
+        // in: the middle, then left and right, further out the more are held.
+        let place = if self.template.spread > 0.0 {
+            let mut taken = 0u32;
+            for (i, v) in self.voices.iter().enumerate() {
+                if i != idx && v.active && v.held {
+                    taken |= 1 << v.place;
+                }
+            }
+            match (!taken).trailing_zeros() as usize {
+                free if free < MAX_VOICES => free,
+                _ => self.hits as usize % MAX_VOICES,
+            }
+        } else {
+            0
+        };
         self.voices[idx].init(&self.template, note, velocity);
+        self.voices[idx].place = place as u8;
+        self.voices[idx].pos = crate::stereo::PLACES[place] * self.template.spread;
         let hit = self.hits;
         self.voices[idx].strike = hit;
         self.voices[idx].source = source;
@@ -704,15 +740,44 @@ impl Instrument {
 
     /// Process one block. Sums all active voices into `output`.
     pub fn process_block(&mut self, output: &mut [f32]) {
+        self.render(output, false);
+    }
+
+    /// Process one block of an instrument that is stereo
+    /// ([`GraphTemplate::stereo`]): the voices' middle as
+    /// [`Self::process_block`] makes it, bit for bit when no node of it is
+    /// stereo, and beside it their side signal -- each voice at its place,
+    /// and what its own `pan`s put aside -- high-passed, so that nothing low
+    /// leaves the middle. Left is the middle less the side, right the middle
+    /// and the side: summed, the two are the middle twice and nothing else.
+    pub fn process_block_stereo(&mut self, out_l: &mut [f32], out_r: &mut [f32]) {
+        let len = out_l.len().min(out_r.len()).min(BLOCK_SIZE);
+        self.render(&mut out_l[..len], true);
+        for ((l, r), &side) in out_l[..len].iter_mut().zip(out_r[..len].iter_mut()).zip(self.side[..len].iter()) {
+            let side = self.side_floor.process(side);
+            let mid = *l;
+            *l = mid - side;
+            *r = mid + side;
+        }
+    }
+
+    /// The voices summed into `output`; with `wide`, their side signal into
+    /// `self.side` as well.
+    fn render(&mut self, output: &mut [f32], wide: bool) {
         let len = output.len().min(BLOCK_SIZE);
 
         for s in output[..len].iter_mut() {
             *s = 0.0;
         }
+        if wide {
+            self.side[..len].fill(0.0);
+        }
 
         let template = &self.template;
         let now = self.clock;
         self.clock = self.clock.wrapping_add(len as u32);
+        // Both channels of every node only where some node has two.
+        let mut right = if wide { self.node_bufs_r.as_deref_mut() } else { None };
 
         for voice in self.voices.iter_mut() {
             if !voice.active {
@@ -738,9 +803,29 @@ impl Instrument {
                 if voice.glide_left > 0 {
                     voice.glide(template);
                 }
-                template.run_frame(&mut self.node_bufs, s, &mut voice.nodes);
-                if loose {
-                    self.node_bufs[out_idx][s] *= voice.wander(template);
+                match right.as_deref_mut() {
+                    Some(right) => {
+                        template.run_frame_stereo(&mut self.node_bufs, right, s, &mut voice.nodes);
+                        if loose {
+                            let gain = voice.wander(template);
+                            self.node_bufs[out_idx][s] *= gain;
+                            right[out_idx][s] *= gain;
+                        }
+                    }
+                    None => {
+                        template.run_frame(&mut self.node_bufs, s, &mut voice.nodes);
+                        if loose {
+                            self.node_bufs[out_idx][s] *= voice.wander(template);
+                        }
+                    }
+                }
+            }
+            // Left and right as the middle and the side, where they are.
+            if let Some(right) = right.as_deref_mut() {
+                for (l, r) in self.node_bufs[out_idx][..len].iter_mut().zip(right[out_idx][..len].iter_mut()) {
+                    let (a, b) = (*l, *r);
+                    *l = 0.5 * (a + b);
+                    *r = 0.5 * (b - a);
                 }
             }
 
@@ -760,8 +845,29 @@ impl Instrument {
                 continue;
             }
 
-            // Mix output into buffer, keeping count of how loud the voice is.
             let vel = voice.velocity * template.output_gain;
+
+            // The side: the middle at the voice's place, and whatever side
+            // the voice made itself, faded as the middle is below.
+            if wide {
+                let pos = voice.pos;
+                let mut fade = voice.fade_left;
+                for s in 0..len {
+                    let own = right.as_deref().map_or(0.0, |r| r[out_idx][s]);
+                    let mut x = (own + pos * self.node_bufs[out_idx][s]) * vel;
+                    if voice.fade_left > 0 {
+                        fade -= 1;
+                        let t = fade as f32 / STEAL_FADE as f32;
+                        x *= t * t * (3.0 - 2.0 * t);
+                    }
+                    self.side[s] += x;
+                    if voice.fade_left > 0 && fade == 0 {
+                        break;
+                    }
+                }
+            }
+
+            // Mix output into buffer, keeping count of how loud the voice is.
             let mut level = voice.level;
             if voice.fade_left == 0 {
                 for (o, &b) in output[..len].iter_mut().zip(self.node_bufs[out_idx][..len].iter()) {
@@ -820,5 +926,6 @@ impl Instrument {
         // The next play counts its hits from the top, as a render does.
         self.hits = 0;
         self.clock = 0;
+        self.side_floor.reset();
     }
 }

@@ -55,6 +55,8 @@ pub struct KeysVoice {
     loud_walk: Walk,
     /// The last note started this voice from silence.
     fresh: bool,
+    /// Where the voice sits with `spread`, -1 left to 1 right.
+    pos: f32,
 }
 
 impl KeysVoice {
@@ -95,6 +97,7 @@ impl KeysVoice {
             cut_walk: Walk::new(),
             loud_walk: Walk::new(),
             fresh: true,
+            pos: 0.0,
         }
     }
 
@@ -180,6 +183,7 @@ pub enum KeysParam {
     LfoTarget,
     LfoSync,
     Analog,
+    Spread,
     VoiceMode,
     VibratoRate,
     VibratoDepth,
@@ -217,6 +221,10 @@ pub struct KeysModule {
     analog_count: u32,
     /// Notes struck since the start, for what `analog` draws per note.
     analog_hits: u32,
+    /// `spread`, 0 to 1 ([`crate::stereo`]), and the highpass the side
+    /// signal leaves through.
+    spread: f32,
+    side_floor: crate::stereo::SideFloor,
 }
 
 impl Default for KeysModule {
@@ -255,7 +263,16 @@ impl KeysModule {
             analog: 0.0,
             analog_count: 0,
             analog_hits: 0,
+            spread: 0.0,
+            side_floor: crate::stereo::SideFloor::new(),
         }
+    }
+
+    /// Voice `idx`, just struck, takes its place: the voices fill from the
+    /// first, so a chord's notes sit in the middle, left, right and outwards
+    /// in the order they were struck.
+    fn place(&mut self, idx: usize) {
+        self.voices[idx].pos = crate::stereo::PLACES[idx] * self.spread;
     }
 
     /// `analog`: give each of the eight voices what its card has of its own
@@ -467,6 +484,12 @@ impl KeysModule {
                 self.lfo_router.lfo.set_sync_mode(mode);
             }
             KeysParam::Analog => self.set_analog(math::clamp(value, 0.0, 1.0)),
+            KeysParam::Spread => {
+                self.spread = math::clamp(value, 0.0, 1.0);
+                for (i, v) in self.voices.iter_mut().enumerate() {
+                    v.pos = crate::stereo::PLACES[i] * self.spread;
+                }
+            }
             KeysParam::VoiceMode => {
                 let idx = (value * 4.0) as u8;
                 self.voice_mode = match idx {
@@ -647,11 +670,13 @@ impl KeysModule {
 
             let mut sum_l = 0.0f32;
             let mut sum_r = 0.0f32;
+            let mut sum_side = 0.0f32;
             let mut active_count = 0u32;
             for voice in &mut self.voices {
                 let (vl, vr) = voice.next_sample_stereo();
                 sum_l += vl;
                 sum_r += vr;
+                sum_side += (vl + vr) * voice.pos;
                 if voice.active {
                     active_count += 1;
                 }
@@ -669,7 +694,14 @@ impl KeysModule {
                 // a comb filter on one channel instead of the width the docs
                 // promise it is.
                 let mono = (sum_l + sum_r) * voice_scaler * self.level * amp_mod;
-                let (cl, cr) = self.chorus.process_stereo(mono, mono);
+                let (cl, cr) = if self.spread > 0.0 {
+                    // Each voice at its place: the chord's middle as it is,
+                    // and a side beside it that has nothing under 120 Hz.
+                    let side = self.side_floor.process(sum_side * voice_scaler * self.level * amp_mod);
+                    self.chorus.process_stereo(mono - side, mono + side)
+                } else {
+                    self.chorus.process_stereo(mono, mono)
+                };
                 output_l[i] = cl;
                 output_r[i] = cr;
             }
@@ -697,6 +729,7 @@ impl Module for KeysModule {
                 self.voice_counter += 1;
                 self.voices[idx].age = self.voice_counter;
                 self.voices[idx].note_on(note, velocity, note, 1.0, 0.0, false);
+                self.place(idx);
                 self.loosen(idx);
                 self.apply_locks(idx);
             }
@@ -715,6 +748,7 @@ impl Module for KeysModule {
                     let freq_mult = math::pow2(cent / 1200.0);
                     let pan = -1.0 + 2.0 * (i as f32) / 7.0;
                     self.voices[i].note_on(note, velocity, note, freq_mult, pan, false);
+                    self.place(i);
                     self.loosen(i);
                     self.apply_locks(i);
                 }
@@ -729,6 +763,7 @@ impl Module for KeysModule {
                     self.voice_counter += 1;
                     self.voices[idx].age = self.voice_counter;
                     self.voices[idx].note_on(notes[k], velocity, note, mults[k], 0.0, false);
+                    self.place(idx);
                     self.loosen(idx);
                     self.apply_locks(idx);
                 }
@@ -742,6 +777,7 @@ impl Module for KeysModule {
                     self.voice_counter += 1;
                     self.voices[idx].age = self.voice_counter;
                     self.voices[idx].note_on(notes[k], velocity, note, 1.0, 0.0, false);
+                    self.place(idx);
                     self.loosen(idx);
                     self.apply_locks(idx);
                 }
@@ -751,6 +787,7 @@ impl Module for KeysModule {
                 self.voice_counter += 1;
                 self.voices[idx].age = self.voice_counter;
                 self.voices[idx].note_on(note, velocity, note, 1.0, 0.0, true);
+                self.place(idx);
                 self.loosen(idx);
                 self.apply_locks(idx);
             }
@@ -778,5 +815,6 @@ impl Module for KeysModule {
         self.vibrato_onset = 0.0;
         self.analog_count = 0;
         self.analog_hits = 0;
+        self.side_floor.reset();
     }
 }

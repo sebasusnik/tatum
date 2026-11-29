@@ -131,6 +131,12 @@ impl SongInstrument {
                 m.process_block_stereo(out_l, out_r);
                 true
             }
+            // A graph with a `spread` or a `pan` in it: its voices sit across
+            // the field. Any other is the mono instrument it always was.
+            Self::Graph(inst) if inst.template.stereo => {
+                inst.process_block_stereo(out_l, out_r);
+                true
+            }
             _ => {
                 self.process_block(out_l);
                 false

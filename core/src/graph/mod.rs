@@ -93,6 +93,20 @@ pub struct GraphTemplate {
     /// is its start. These keep their phase and take only the tuning of the
     /// whole voice.
     pub locked_mask: u32,
+    /// `spread`, 0 to 1: how far across the field the notes held together
+    /// are put ([`crate::stereo`]). 0, every voice in the middle.
+    pub spread: f32,
+    /// Where each node's output is put, -1 left to 1 right: `pan=` on a
+    /// source. 0, where it is.
+    pub pans: [f32; MAX_GRAPH_NODES],
+    /// One bit per node that runs both its channels: one that makes stereo
+    /// by itself, or that something stereo flows into. 0 unless the
+    /// instrument is stereo.
+    pub stereo_mask: u32,
+    /// The instrument puts out two channels: it has a `spread`, a `pan`
+    /// node or a `pan=`. One that does not is the mono instrument it always
+    /// was, whatever nodes it holds.
+    pub stereo: bool,
 }
 
 impl GraphTemplate {
@@ -149,6 +163,100 @@ impl GraphTemplate {
                 }
                 bufs[node_idx][s] = node.process(&audio, n);
             }
+        }
+    }
+
+    /// Make the instrument stereo if `spread` or any of `pans` says so, or
+    /// it holds a `pan` node, and find which of its nodes then run both
+    /// channels. Otherwise nothing changes.
+    pub fn set_stereo(&mut self, spread: f32, pans: [f32; MAX_GRAPH_NODES]) {
+        let n = self.node_count as usize;
+        let has_pan = self.specs[..n].iter().any(|s| matches!(s, NodeSpec::Pan { .. }));
+        self.spread = spread;
+        self.pans = pans;
+        self.stereo = spread > 0.0 || has_pan || pans[..n].iter().any(|p| *p != 0.0);
+        self.stereo_mask = 0;
+        if !self.stereo {
+            return;
+        }
+        // In the order they run, so a node's inputs are settled before it.
+        let mut wide = 0u32;
+        for &idx in &self.execution_order[..self.exec_len as usize] {
+            let i = idx as usize;
+            let fed = self.edges[i][..self.input_counts[i] as usize]
+                .iter()
+                .any(|e| e.is_connected() && e.port == port::AUDIO && wide & (1 << e.src_node) != 0);
+            if fed || self.specs[i].makes_stereo() {
+                self.stereo_mask |= 1 << i;
+            }
+            if self.stereo_mask & (1 << i) != 0 || pans[i] != 0.0 {
+                wide |= 1 << i;
+            }
+        }
+    }
+
+    /// Whether any node of a stereo instrument has two channels: with none,
+    /// every voice is mono up to where it is placed, and runs as one.
+    #[inline]
+    pub fn runs_stereo(&self) -> bool {
+        self.stereo && (self.stereo_mask != 0 || self.pans[..self.node_count as usize].iter().any(|p| *p != 0.0))
+    }
+
+    /// [`Self::run_frame`] for an instrument some of whose nodes are stereo:
+    /// every node writes a left and a right sample. A node that is not
+    /// stereo runs once, as it always does, and writes the same to both; a
+    /// `pan=` then puts it where it goes.
+    ///
+    /// Kept out of line: inlined next to [`Self::run_frame`] in the voice
+    /// loop it cost every mono instrument 4 ns a voice a sample.
+    #[inline(never)]
+    pub fn run_frame_stereo<N: AsMut<NodeKind>>(
+        &self,
+        left: &mut [[f32; BLOCK_SIZE]; MAX_GRAPH_NODES],
+        right: &mut [[f32; BLOCK_SIZE]; MAX_GRAPH_NODES],
+        s: usize,
+        nodes: &mut [Option<N>; MAX_GRAPH_NODES],
+    ) {
+        for &idx in &self.execution_order[..self.exec_len as usize] {
+            let node_idx = idx as usize;
+            let mut audio = [0.0f32; MAX_NODE_INPUTS];
+            let mut mods = [0.0f32; port::COUNT];
+            // The ports read the left of what is wired into them.
+            let n = self.gather(node_idx, left, s, &mut audio, &mut mods);
+            let Some(node) = nodes[node_idx].as_mut() else { continue };
+            let node = node.as_mut();
+            let mask = self.mod_masks[node_idx];
+            if mask != 0 {
+                node.modulate(&mods, mask);
+            }
+            let (mut l, mut r);
+            if self.stereo_mask & (1 << node_idx) != 0 {
+                let mut audio_r = [0.0f32; MAX_NODE_INPUTS];
+                let mut k = 0usize;
+                for edge in self.edges[node_idx][..self.input_counts[node_idx] as usize].iter() {
+                    if edge.is_connected() && edge.port == port::AUDIO {
+                        audio_r[k] = right[edge.src_node as usize][s];
+                        k += 1;
+                    }
+                }
+                if n > 1 {
+                    node.add_up(&mut audio, n);
+                    node.add_up(&mut audio_r, n);
+                }
+                (l, r) = node.process_pair(&audio, &audio_r, n);
+            } else {
+                if n > 1 {
+                    node.add_up(&mut audio, n);
+                }
+                l = node.process(&audio, n);
+                r = l;
+            }
+            let pos = self.pans[node_idx];
+            if pos != 0.0 {
+                (l, r) = crate::stereo::place(l, r, pos);
+            }
+            left[node_idx][s] = l;
+            right[node_idx][s] = r;
         }
     }
 
@@ -539,6 +647,10 @@ impl GraphBuilder {
             filter_mask,
             pulse_mask,
             locked_mask,
+            spread: 0.0,
+            pans: [0.0; MAX_GRAPH_NODES],
+            stereo_mask: 0,
+            stereo: false,
         })
     }
 }
