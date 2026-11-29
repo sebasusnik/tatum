@@ -116,6 +116,14 @@ impl FxChain {
         (vl, vr)
     }
 
+    /// After a live edit that changed this chain: the nodes that stand where
+    /// a node of the same kind stood in `old` go on from what it held.
+    pub(super) fn keep(&mut self, old: &FxChain) {
+        for (node, was) in self.nodes.iter_mut().zip(old.nodes.iter()) {
+            node.keep(was);
+        }
+    }
+
     pub(super) fn reset(&mut self) {
         for node in self.nodes.iter_mut() {
             node.reset();

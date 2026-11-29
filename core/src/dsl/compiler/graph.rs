@@ -736,6 +736,16 @@ pub(super) fn node_def_to_spec(
             let sustain_db = float_param_at(&node.params, 1).unwrap_or(0.0);
             Ok(NodeSpec::Transient { attack_db, sustain_db })
         }
+        "glue" => Ok(NodeSpec::Glue {
+            amount: float_param_at(&node.params, 0).unwrap_or(crate::effects::glue::DEFAULT_AMOUNT),
+            ratio: named_param(&node.params, "ratio").unwrap_or(crate::effects::glue::DEFAULT_RATIO),
+            attack_ms: named_param(&node.params, "attack").unwrap_or(crate::effects::glue::DEFAULT_ATTACK_MS),
+            release_ms: named_param(&node.params, "release").unwrap_or(0.0),
+            hp: named_param(&node.params, "hp").unwrap_or(crate::effects::glue::DEFAULT_HP),
+        }),
+        "mono" => {
+            Ok(NodeSpec::BassMono { freq: float_param_at(&node.params, 0).unwrap_or(crate::stereo::SIDE_FLOOR_HZ) })
+        }
         "delay" => {
             let sync_div = rhythm_div_param(&node.params).unwrap_or(0.25);
             // feedback is the first float param (rhythm div is parsed separately)

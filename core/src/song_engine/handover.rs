@@ -224,6 +224,11 @@ impl SongEngine {
         if map.master {
             core::mem::swap(&mut self.master_fx, &mut old.master_fx);
             self.master_fx.set_bpm(self.tempo);
+        } else {
+            // An edited master chain is a new one. Its `glue` and `mono`
+            // carry on from the old ones' state, so a turn of `glue(40%)`
+            // to `glue(60%)` moves the level over its attack and not at once.
+            self.master_fx.keep(&old.master_fx);
         }
         // The output stage always carries over: an edit does not re-measure
         // the song, so the level does not move while it is being played, and

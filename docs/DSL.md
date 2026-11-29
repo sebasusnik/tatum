@@ -400,19 +400,65 @@ master { in > eq(low=1.5, mid=1.0, high=1.2) > compressor(-10, ratio=4, attack=2
 | `chorus(mix)` | 0..1 | |
 | `bitcrush(bits, rate)` | bits, sample-rate reduction 0..1 | |
 | `compressor(threshold_db, ratio=, attack=, release=, makeup=)` | dB, ratio, ms, ms, dB | `makeup` must carry `db`, up to `12db` |
+| `glue(amount, ratio=, attack=, release=, hp=)` | 0..1 (or %), n:1, ms, ms, Hz | bus compressor for the master with no threshold to set; see "Finishing the master" below |
+| `mono(freq)` | Hz, default 120 | bass mono: under `freq` the difference between left and right is cut (12 dB an octave), the mono sum is not touched |
 | `limiter(threshold)` | 0..1, default 0.95 | lookahead peak limiter, for one spiky track or bus. On the master it is left out (with a `master_limiter` warning): the engine limits every song itself, after levelling it |
 | `eq(low=, mid=, high=)` | dB per band (200Hz, 1kHz, 8kHz) | |
 | `bell(freq, gain, q)` | Hz, dB -24..24, 0.1..18 | parametric bell at any frequency: `bell(300hz, -4db, 1.5)` takes the box out of a kick |
 | `lowshelf(freq, gain)` / `highshelf(freq, gain)` | Hz, dB | shelves at any corner: `lowshelf(60hz, 2db)`, `highshelf(6khz, -2db)` |
 | `clip(drive, ceiling=, exact=)` | 0.1..20, dB -24..0, 0 or 1 | hard clipper, antialiased: under the ceiling nothing changes level, over it is cut flat. The density of a club kick. The ceiling is where it cuts, not a bound on the samples: a kick or a bass stays within 0.3 dB of it, a bright square tops it by 2 to 3 dB, noise and hats by 6 to 9. `exact=1` holds every sample under it and folds back like a plain clip on bright sound |
 | `transient(attack, sustain)` | dB -24..24 each | the hit and the tail turned up or down whatever the level; a steady tone passes |
-| `tilt(amount)` | -1..1, negative = darker | one-knob tilt EQ |
+| `tilt(amount)` | -1..1, positive = darker | one-knob tilt EQ around 800 Hz: at 1 the lows are 6 dB up and the highs 6 dB down, at -1 the other way (`tilt(0.2)`: +1.2 dB at 100 Hz, -1.2 dB at 10 kHz). This table said the opposite until the master was measured; the engine has always done this |
 | `delay(1/8, feedback, wow=, flutter=)` | note division, 0..1, 0..1, 0..1 | tempo-synced delay inside a chain; `wow` and `flutter` as below |
 | `reverb(size)` | 0..1 | plate reverb inside a chain |
 | `hall(size, damp=, low=, mod=, predelay=)` | 0..1, shares, ms | the send's `type=hall` reverb as a node, wet only: `hall(0.6, damp=40%, predelay=20ms)`. Starts on the sound, dense from 30 ms, wide; `size` is the decay time (1.3 s at 0.5, 4.4 at 0.88) |
 
 Exact ranges and defaults for every node are in [PARAMS.md](PARAMS.md) under "effects and
 nodes" (`tatum params fx`). Filter cutoffs are in Hz, not 0..1.
+
+### Finishing the master
+
+The engine levels and limits every song (see "How loud the song is" above), so the master
+chain is not for loudness. What a mastering bus does besides loudness is opt-in, a word at
+a time; a song that writes none of it renders the samples it always did.
+
+```
+master { in > highpass(25hz) > mono(120hz) > glue(50%) > highshelf(10khz, 1.5db) > out }
+```
+
+- **`glue(amount)`**: a bus compressor that holds the mix together. The master chain runs
+  *before* the engine levels the song, so a threshold in dB there (the `compressor`'s) means
+  something different in every file: the examples' mixes arrive anywhere from -22 to
+  -13 LUFS. `glue` has no threshold. It keeps a reference, the loudest fifth of a
+  second the song has had lately (it falls back over some twenty seconds), and works on what
+  stands over that, so it does the same to a mix at any level and a break under a drop is
+  left alone. It reads the level and not the peak, through a highpass at `hp=` (120 Hz) so
+  the kick's body and the bass do not duck the mix (a 50 Hz note 12 dB over a pad takes
+  0.3 dB more off the pad; through `compressor` it takes 4.8); the knee is soft (6 dB), the
+  ratio 2, the attack 30 ms so the front of a hit passes, and the release follows the
+  programme unless `release=` is written. `amount` is how much: at `50%` it takes about
+  1 dB on average and 3 dB off what stands out most on the examples it was measured on,
+  never more than `8 dB * amount`. It adds no makeup: the engine levels the song after it.
+  `glue(50%, wet=0.5)` is parallel compression. What it does not do: it does not make the
+  song louder or lower its peaks (with a 30 ms attack the peak over the loudness goes *up*
+  a few tenths of a dB), and the first hit of a drop after a quiet opening is held about a
+  dB more than the ones after it while the reference catches up (never over the range).
+- **`mono(freq)`**: everything under `freq` to the middle. A chorus on a pad or the send
+  reverb can leave the two speakers apart in the lows (the liquid kit: side 15 dB under mid
+  below 120 Hz, 8 dB at 125 Hz), which a club's subs and a mono phone do not play back. The
+  side is cut at 12 dB an octave under the corner and the middle is not touched, so the mono
+  sum is exactly what it was.
+- **A subsonic cut** is `highpass(25hz)`: with the resonance it has when none is written it
+  is all but maximally flat (16 dB down at 10 Hz, 3 dB at 25 Hz, 0.3 dB at 50 Hz). Worth it
+  when `render` says a song has energy under 25 Hz (dub_techno: a sixteenth of its energy).
+- **Air and tilt** are `highshelf(10khz, 1.5db)` (0.05 dB at 5 kHz, 0.75 dB at 10 kHz,
+  rising to 1.5 dB over it) and `tilt()`; mind `tilt`'s sign in the table above.
+- **Colour** is `saturate(0.3)` or `clip()`. Both work on the level written, before the
+  engine's gain, so how hard they work depends on how loud the mix is.
+
+A live edit of the master chain makes a new chain; its `glue` and `mono` go on from what the
+old ones held, so turning `glue(40%)` into `glue(60%)` moves the level over the attack and
+does not step it.
 
 The global send returns can carry their own insert chain, applied after the effect and
 before the master. This is where movement on the tail itself goes:

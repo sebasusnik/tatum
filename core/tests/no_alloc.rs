@@ -745,3 +745,42 @@ fn the_hall_never_allocates() {
     assert_eq!(n, 0, "the hall allocated {} times over 6000 blocks", n);
     assert!(heard, "rendered silence, so the test proved nothing");
 }
+
+const MASTER_BUS: &str = r#"
+tempo 140
+bus drums
+drums { in > glue(60%, hp=0) > out }
+instrument stab {
+  osc saw(110) > adsr(0.005, 0.1, 0.3, 0.1) > glue(80%, attack=1ms) > out
+}
+instrument tick { noise > adsr(0.001, 0.03, 0, 0.01) > out }
+pattern p { C3 - E3 - G3 - C4 - C3 E3 G3 - - - - - }
+pattern q { C3 - - - C3 - - - C3 - - - C3 - C3 - }
+track a { play p using stab level 0.4 pan -0.6 out > master }
+track b { play q using tick level 0.4 out > drums }
+master { in > highpass(25hz, 0.011) > mono(120hz) > glue(50%) > out }
+"#;
+
+/// `glue` on the master, on a bus and inside a voice (made new on every
+/// note), and `mono` on the master: nothing is allocated while they play.
+#[test]
+fn the_master_bus_never_allocates() {
+    let mut engine = SongEngine::from_source(MASTER_BUS).expect("compiles");
+    engine.start();
+    let mut l = [0.0f32; BLOCK_SIZE];
+    let mut r = [0.0f32; BLOCK_SIZE];
+    for _ in 0..64 {
+        engine.process_block_stereo(&mut l, &mut r);
+    }
+    reset();
+    counting(true);
+    let mut heard = false;
+    for _ in 0..6000 {
+        engine.process_block_stereo(&mut l, &mut r);
+        heard |= l.iter().any(|v| *v != 0.0);
+    }
+    counting(false);
+    let n = allocs();
+    assert_eq!(n, 0, "the master bus allocated {} times over 6000 blocks", n);
+    assert!(heard, "rendered silence, so the test proved nothing");
+}

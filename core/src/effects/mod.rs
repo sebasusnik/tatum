@@ -6,6 +6,7 @@ pub mod compressor;
 pub mod delay;
 pub mod eq;
 pub mod formant;
+pub mod glue;
 pub mod hall;
 pub mod limiter;
 pub mod phaser;
