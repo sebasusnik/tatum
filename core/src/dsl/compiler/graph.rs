@@ -190,6 +190,8 @@ pub(super) fn compile_instrument(inst: &InstrumentDef, samples_per_bar: f32) -> 
         _ => CompileError::at(inst.line.0, format!("instrument '{}': {:?}", inst.name, e)),
     })?;
     template.output_gain = inst.gain.unwrap_or(1.0);
+    template.analog = inst.analog.unwrap_or(0.0);
+    template.seed = name_seed;
     // `glide=` on any oscillator slides the whole voice: the oscillators of
     // a note move together. The longest written is the one.
     let glide_ms = inst

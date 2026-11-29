@@ -17,6 +17,7 @@
 //! number worth knowing with nothing to pass. The thresholds are the usual
 //! ones of the trade and are written next to each measure.
 
+mod analog;
 mod dsp;
 mod effects;
 mod filters;
@@ -221,7 +222,7 @@ fn main() {
     }
 
     type Section = (&'static str, fn(&mut Report));
-    let sections: [Section; 10] = [
+    let sections: [Section; 11] = [
         ("oscillators", sources::oscillators),
         ("filters", filters::run),
         ("envelopes", sources::envelopes),
@@ -231,6 +232,7 @@ fn main() {
         ("reverb", reverb::run),
         ("voices", mixing::voices),
         ("modules", mixing::modules),
+        ("analog", analog::run_section),
         // Timings: they depend on the machine and on what else it is doing,
         // so they run only when asked for by name, `--only cpu`.
         ("cpu", mixing::cpu),

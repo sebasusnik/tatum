@@ -683,8 +683,39 @@ pub fn markdown() -> String {
         }
     }
     out.push('\n');
+    out.push_str("### instrument settings\n\n");
+    out.push_str("Lines of an `instrument { }` that set the whole instrument rather than a node of it.\n\n");
+    out.push_str("| setting | range | default | what it does |\n");
+    out.push_str("|---------|-------|---------|--------------|\n");
+    for s in INSTRUMENT_SETTINGS {
+        out.push_str(&format!("| `{}` | {} | {} | {} |\n", s.name, s.range, s.default, s.doc));
+    }
+    out.push('\n');
     out
 }
+
+/// A line of an `instrument { }` that sets the instrument itself.
+pub struct InstrumentSetting {
+    pub name: &'static str,
+    pub range: &'static str,
+    pub default: &'static str,
+    pub doc: &'static str,
+}
+
+pub const INSTRUMENT_SETTINGS: &[InstrumentSetting] = &[
+    InstrumentSetting {
+        name: "gain",
+        range: "0..10",
+        default: "1",
+        doc: "Linear gain on every voice: `gain 0.5`. How loud the instrument is before the track's `level`.",
+    },
+    InstrumentSetting {
+        name: "analog",
+        range: "0%..100% (or 0..1)",
+        default: "0",
+        doc: "How far the voices differ from each other and wander, as an analog polysynth's do: `analog 25%`. At 100% a voice sits up to 14 cents off the note and each oscillator 4 more, a filter's cutoff 8% and its resonance 0.04 off what is written, envelope times 10% and level 0.8 dB apart from card to card (a note plays on card `n mod 8`); each note starts its oscillators anywhere in their cycle, with its own attack and decay (5%) and level (0.4 dB); over time the oscillators' drift reaches 6 cents instead of 2 and cutoff (3%), pulse width (2% of the cycle) and level (0.5 dB) wander slowly. All in proportion below 100%: 25% is a well-kept instrument, 60% a tired one. Drum nodes, `pitch_osc` and `fixosc` keep their pitch and phase; oscillators tied by `fm` or `sync` are tuned and started as one. 0 or unset: nothing runs and the render is what it was.",
+    },
+];
 
 /// JSON reference of every node.
 pub fn json() -> String {

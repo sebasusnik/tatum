@@ -2,7 +2,9 @@ extern crate alloc;
 use alloc::boxed::Box;
 
 use crate::graph::{GraphTemplate, MAX_GRAPH_NODES};
-use crate::graph::node::NodeKind;
+use crate::graph::node::{NodeKind, NodeSpec};
+use crate::analog::{self, Walk};
+use crate::primitives::oscillator::Waveform;
 use crate::math;
 use crate::{BLOCK_SIZE, MAX_VOICES};
 
@@ -28,6 +30,43 @@ pub enum Source {
     #[default]
     Pattern,
     Live,
+}
+
+/// What `analog` makes of a voice for the note it plays: see
+/// [`crate::analog`]. Untouched, and unread, on an instrument without it.
+struct Loose {
+    /// What each oscillator's frequency is multiplied by, in the order of
+    /// the template's `osc_nodes`.
+    tune: [f32; MAX_GRAPH_NODES],
+    /// The voice's level against the others, and this note's against the last.
+    level: f32,
+    /// The gain on the voice now, `level` and where its walk is, and what it
+    /// moves by each sample until the walk's next step.
+    amp: f32,
+    amp_step: f32,
+    /// Samples since the walks last stepped.
+    count: u32,
+    cutoff: Walk,
+    width: Walk,
+    loud: Walk,
+    /// What the cutoff walk has multiplied the filters' cutoffs by so far.
+    cutoff_now: f32,
+}
+
+impl Loose {
+    const fn new() -> Self {
+        Self {
+            tune: [1.0; MAX_GRAPH_NODES],
+            level: 1.0,
+            amp: 1.0,
+            amp_step: 0.0,
+            count: 0,
+            cutoff: Walk::new(),
+            width: Walk::new(),
+            loud: Walk::new(),
+            cutoff_now: 1.0,
+        }
+    }
 }
 
 /// A single voice: owns per-voice DSP node state on the heap.
@@ -59,6 +98,7 @@ pub struct Voice {
     /// `LEVEL_FALL` a sample. Counted per sample, so the voice a steal picks
     /// does not depend on how the blocks fell.
     level: f32,
+    loose: Loose,
 }
 
 impl Default for Voice {
@@ -84,6 +124,7 @@ impl Voice {
             glide_to: 0.0,
             fade_left: 0,
             level: 0.0,
+            loose: Loose::new(),
         }
     }
 
@@ -158,7 +199,195 @@ impl Voice {
             if let Some(ref mut node) = self.nodes[idx] {
                 let offset = template.osc_pitch_offsets[i];
                 let f = if offset != 0.0 { freq * math::pow2(offset / 12.0) } else { freq };
-                node.set_frequency(f);
+                node.set_frequency(if template.analog > 0.0 { f * self.loose.tune[i] } else { f });
+            }
+        }
+    }
+
+    /// Make this voice, just struck, the voice `analog` says it is: note
+    /// number `hit` of its instrument, on the card that note falls to.
+    /// `resonance` is a lock the step put on the filters' resonance, which
+    /// the card's own difference is added to as it is to the written one.
+    ///
+    /// The card gives the tuning of the voice and of each oscillator in it,
+    /// each filter's cutoff and resonance, how long the envelopes take and
+    /// how loud the voice is. The note gives where each oscillator is in its
+    /// cycle and on its drift, a little on the attack and the decay, and its
+    /// level. A `kick`, a `hat`, a `snare`, a `clap`, a pitch-swept or a
+    /// fixed oscillator are left exactly as they are: a drum's pitch and the
+    /// phase it starts on are its sound.
+    fn loosen(&mut self, template: &GraphTemplate, hit: u32, resonance: Option<f32>) {
+        let a = template.analog;
+        let seed = template.seed;
+        let card = analog::card_of(hit);
+        let note = crate::rng::stir(seed ^ 0x9E37_79B9, hit);
+
+        let voice_cents = analog::spread(seed, 1, card) * analog::TUNE_VOICE_CENTS;
+        for i in 0..template.osc_count as usize {
+            let idx = template.osc_nodes[i] as usize;
+            let locked = template.locked_mask & (1 << idx) != 0;
+            let own =
+                if locked { 0.0 } else { analog::bi(seed, 0x100 + idx as u32 * 8 + card) * analog::TUNE_OSC_CENTS };
+            self.loose.tune[i] = analog::cents((voice_cents + own) * a);
+            if let Some(NodeKind::Osc(osc)) = self.nodes[idx].as_deref_mut() {
+                let phase = (!locked).then(|| crate::rng::stir_unit(note, 0x200 + idx as u32));
+                // Those in step share one drift, and so keep their ratio.
+                let walk = if locked { 0x2ff } else { 0x300 + idx as u32 };
+                osc.loosen(crate::rng::stir(note, walk), 1.0 + analog::DRIFT_MORE * a, phase);
+            }
+        }
+        self.tune(template, self.freq);
+
+        self.loose.cutoff.start(crate::rng::stir(note, 1));
+        self.loose.width.start(crate::rng::stir(note, 2));
+        self.loose.loud.start(crate::rng::stir(note, 3));
+        self.loose.count = 0;
+
+        let walk = math::pow2(self.loose.cutoff.value() * analog::CUTOFF_WALK_OCTAVES * a);
+        self.loose.cutoff_now = walk;
+        let width = self.loose.width.value() * analog::WIDTH_WALK * a;
+        for idx in 0..template.node_count as usize {
+            let bit = 1u32 << idx;
+            let spec = &template.specs[idx];
+            if template.pulse_mask & bit != 0 {
+                if let (Some(NodeKind::Osc(osc)), NodeSpec::Osc { waveform: Waveform::Pulse(d), .. }) =
+                    (self.nodes[idx].as_deref_mut(), spec)
+                {
+                    osc.set_duty(*d + width);
+                }
+            }
+            // How long this card's envelopes take, and this note's attack and decay.
+            let times = || {
+                let k = 1.0 + analog::spread(seed, 0x400 + idx as u32, card) * analog::ENV_VOICE * a;
+                let attack = k * (1.0 + analog::bi(note, 0x500 + idx as u32) * analog::ENV_NOTE * a);
+                let decay = k * (1.0 + analog::bi(note, 0x600 + idx as u32) * analog::ENV_NOTE * a);
+                (attack, decay, k)
+            };
+            if let Some(NodeKind::Env(env)) = self.nodes[idx].as_deref_mut() {
+                let (ka, kd, kr) = times();
+                env.stretch(ka, kd, kr);
+            }
+            if template.filter_mask & bit == 0 {
+                continue;
+            }
+            let off = math::pow2(analog::spread(seed, 0x700 + idx as u32, card) * analog::CUTOFF_OCTAVES * a);
+            let k = off * walk;
+            let more = analog::bi(seed, 0x800 + idx as u32 * 8 + card) * analog::RESONANCE * a;
+            // Never over the top of what the filter was written with, where
+            // a filter that was only ringing would start to sing.
+            let res = |written: f32| math::clamp(resonance.unwrap_or(written) + more, 0.0, written.max(0.95));
+            match (self.nodes[idx].as_deref_mut(), spec) {
+                (Some(NodeKind::Ladder(m)), NodeSpec::Ladder { resonance, .. }) => {
+                    m.base_cutoff *= k;
+                    m.env_depth *= off;
+                    m.lfo_depth *= off;
+                    m.filter.set_params(m.base_cutoff, res(*resonance));
+                    m.filter_r.set_params(m.base_cutoff, res(*resonance));
+                    if m.env_depth > 0.0 {
+                        let (ka, kd, kr) = times();
+                        m.env.stretch(ka, kd, kr);
+                    }
+                }
+                (Some(NodeKind::Biquad(m)), NodeSpec::Biquad { resonance, .. }) => {
+                    m.base_cutoff *= k;
+                    m.env_depth *= off;
+                    m.lfo_depth *= off;
+                    m.filter.set_resonance(m.base_cutoff, res(*resonance));
+                    m.filter_r.set_resonance(m.base_cutoff, res(*resonance));
+                    if m.env_depth > 0.0 {
+                        let (ka, kd, kr) = times();
+                        m.env.stretch(ka, kd, kr);
+                    }
+                }
+                (Some(NodeKind::Svf(m)), NodeSpec::Svf { resonance, .. }) => {
+                    m.base_cutoff *= k;
+                    m.env_depth *= off;
+                    m.lfo_depth *= off;
+                    m.filter.set_params(m.base_cutoff, res(*resonance));
+                    m.filter_r.set_params(m.base_cutoff, res(*resonance));
+                    if m.env_depth > 0.0 {
+                        let (ka, kd, kr) = times();
+                        m.env.stretch(ka, kd, kr);
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        self.loose.level =
+            analog::db((analog::spread(seed, 2, card) * analog::LEVEL_DB + analog::bi(note, 4) * analog::NOTE_DB) * a);
+        self.loose.amp = self.loose.level * analog::db(self.loose.loud.value() * analog::LEVEL_WALK_DB * a);
+        self.loose.amp_step = 0.0;
+    }
+
+    /// One sample of an `analog` voice's life: the gain on it now. Every
+    /// [`analog::TICK`] samples its walks take a step, and the filters, the
+    /// pulses and the level follow them.
+    #[inline]
+    fn wander(&mut self, template: &GraphTemplate) -> f32 {
+        self.loose.count += 1;
+        if self.loose.count >= analog::TICK {
+            self.loose.count = 0;
+            self.wander_step(template);
+        }
+        self.loose.amp += self.loose.amp_step;
+        self.loose.amp
+    }
+
+    fn wander_step(&mut self, template: &GraphTemplate) {
+        let a = template.analog;
+        let l = &mut self.loose;
+        let to = l.level * analog::db(l.loud.step() * analog::LEVEL_WALK_DB * a);
+        l.amp_step = (to - l.amp) / analog::TICK as f32;
+
+        let walk = math::pow2(l.cutoff.step() * analog::CUTOFF_WALK_OCTAVES * a);
+        // Multiplied onto wherever the cutoff is, so a lock, a knob or an
+        // automation that moved it meanwhile keeps what it set.
+        let by = walk / l.cutoff_now;
+        l.cutoff_now = walk;
+        let mut filters = template.filter_mask;
+        while filters != 0 {
+            let idx = filters.trailing_zeros() as usize;
+            filters &= filters - 1;
+            // A filter something already moves reads its new base on its
+            // own; one that stands still has to be told.
+            match self.nodes[idx].as_deref_mut() {
+                Some(NodeKind::Ladder(m)) => {
+                    m.base_cutoff *= by;
+                    if m.env_depth <= 0.0 && m.lfo_depth <= 0.0 && m.cut_mod.is_none() && m.glide_to <= 0.0 {
+                        m.filter.set_cutoff(m.base_cutoff);
+                        m.filter_r.set_cutoff(m.base_cutoff);
+                    }
+                }
+                Some(NodeKind::Biquad(m)) => {
+                    m.base_cutoff *= by;
+                    if m.env_depth <= 0.0 && m.lfo_depth <= 0.0 && m.glide_to <= 0.0 {
+                        m.filter.set_cutoff(m.base_cutoff);
+                        m.filter_r.set_cutoff(m.base_cutoff);
+                    }
+                }
+                Some(NodeKind::Svf(m)) => {
+                    m.base_cutoff *= by;
+                    if m.env_depth <= 0.0 && m.lfo_depth <= 0.0 && m.cut_mod.is_none() && m.glide_to <= 0.0 {
+                        m.filter.set_cutoff(m.base_cutoff);
+                        m.filter_r.set_cutoff(m.base_cutoff);
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        let mut pulses = template.pulse_mask;
+        if pulses != 0 {
+            let width = self.loose.width.step() * analog::WIDTH_WALK * a;
+            while pulses != 0 {
+                let idx = pulses.trailing_zeros() as usize;
+                pulses &= pulses - 1;
+                if let (Some(NodeKind::Osc(osc)), NodeSpec::Osc { waveform: Waveform::Pulse(d), .. }) =
+                    (self.nodes[idx].as_deref_mut(), &template.specs[idx])
+                {
+                    osc.set_duty(*d + width);
+                }
             }
         }
     }
@@ -347,6 +576,8 @@ impl Instrument {
             }
         }
 
+        let locked_resonance = self.staged_resonance;
+
         // Apply staged p-lock values to filter nodes on the newly initialized voice
         let has_plocks =
             self.staged_cutoff.is_some() || self.staged_env_depth.is_some() || self.staged_resonance.is_some();
@@ -401,6 +632,11 @@ impl Instrument {
             self.staged_cutoff = None;
             self.staged_env_depth = None;
             self.staged_resonance = None;
+        }
+
+        // Last, so that what the card adds is added to the note as it stands.
+        if self.template.analog > 0.0 {
+            self.voices[idx].loosen(&self.template, hit, locked_resonance);
         }
     }
 
@@ -494,15 +730,19 @@ impl Instrument {
                 }
             }
 
+            let out_idx = template.output_node as usize;
+
             // Process voice sample by sample using shared node buffers
+            let loose = template.analog > 0.0;
             for s in 0..len {
                 if voice.glide_left > 0 {
                     voice.glide(template);
                 }
                 template.run_frame(&mut self.node_bufs, s, &mut voice.nodes);
+                if loose {
+                    self.node_bufs[out_idx][s] *= voice.wander(template);
+                }
             }
-
-            let out_idx = template.output_node as usize;
 
             // Nothing that is not a number leaves a voice. An infinity or a
             // NaN let through would settle in whatever keeps state after it

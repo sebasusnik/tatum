@@ -28,6 +28,8 @@ pub struct Oscillator {
     drift_to: f32,
     drift_len: u32,
     drift_pos: u32,
+    /// How far the walk reaches: `DRIFT_REACH`, unless `start_drift` set more.
+    drift_reach: f32,
     /// The two filters that bring a waveform made at four times the rate
     /// back down to it (see `next_sample`).
     down_wide: Halfband<1>,
@@ -110,6 +112,7 @@ impl Oscillator {
             drift_to: 0.0,
             drift_len: 0,
             drift_pos: 0,
+            drift_reach: DRIFT_REACH,
             down_wide: Halfband::new(),
             down_steep: Halfband::new(),
         }
@@ -130,6 +133,32 @@ impl Oscillator {
 
     pub fn set_drift_seed(&mut self, seed: u32) {
         self.drift_rng = Rng::new(seed);
+    }
+
+    /// Begin the drift `seed` describes somewhere along its walk instead of on
+    /// the note, reaching `more` times as far as it does by itself: what an
+    /// instrument with `analog` gives each oscillator of each note, so that
+    /// two voices do not walk the same path and a short note is not still at
+    /// the start of it. Nothing happens on an oscillator whose drift is off.
+    pub fn start_drift(&mut self, seed: u32, more: f32) {
+        if !self.drift_enabled {
+            return;
+        }
+        let mut rng = Rng::new(seed);
+        rng.next_u32();
+        rng.next_u32();
+        self.drift_reach = DRIFT_REACH * more;
+        self.drift_from = 0.5 * (rng.next_bipolar() + rng.next_bipolar()) * self.drift_reach;
+        self.drift_to = 0.5 * (rng.next_bipolar() + rng.next_bipolar()) * self.drift_reach;
+        let secs = DRIFT_SHORTEST + DRIFT_SPREAD * rng.next_f32();
+        self.drift_len = ((secs * self.sample_rate) as u32).max(DRIFT_UPDATE_INTERVAL);
+        let steps = self.drift_len / DRIFT_UPDATE_INTERVAL;
+        self.drift_pos = (rng.next_f32() * steps as f32) as u32 * DRIFT_UPDATE_INTERVAL;
+        self.drift_counter = 0;
+        let t = self.drift_pos as f32 / self.drift_len as f32;
+        self.drift_value = self.drift_from + (self.drift_to - self.drift_from) * t * t * (3.0 - 2.0 * t);
+        self.drift_rng = rng;
+        self.update_phase_inc();
     }
 
     fn update_phase_inc(&mut self) {
@@ -155,7 +184,7 @@ impl Oscillator {
             if self.drift_pos >= self.drift_len {
                 self.drift_from = self.drift_to;
                 let end = 0.5 * (self.drift_rng.next_bipolar() + self.drift_rng.next_bipolar());
-                self.drift_to = end * DRIFT_REACH;
+                self.drift_to = end * self.drift_reach;
                 let secs = DRIFT_SHORTEST + DRIFT_SPREAD * self.drift_rng.next_f32();
                 self.drift_len = ((secs * self.sample_rate) as u32).max(DRIFT_UPDATE_INTERVAL);
                 self.drift_pos = 0;
@@ -342,6 +371,7 @@ impl Oscillator {
         self.drift_to = 0.0;
         self.drift_len = 0;
         self.drift_pos = 0;
+        self.drift_reach = DRIFT_REACH;
         self.down_wide.reset();
         self.down_steep.reset();
     }

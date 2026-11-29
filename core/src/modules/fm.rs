@@ -3,7 +3,11 @@ use crate::primitives::envelope::EnvStage;
 use crate::primitives::fm_operator::{FmOperator, FmWaveform};
 use crate::primitives::lfo::{LfoWaveform, LfoSyncMode, LfoTarget, ModulationRouter};
 use crate::effects::chorus::Chorus;
+use crate::analog::{self, Walk};
 use crate::{Module, MAX_VOICES, SAMPLE_RATE};
+
+/// What the `fm` voices' variations are drawn from.
+const ANALOG_SEED: u32 = 0x464D_464D;
 
 /// FM Voice: 4 operators with configurable algorithm.
 struct FmVoice {
@@ -14,6 +18,15 @@ struct FmVoice {
     mod_index: f32,
     age: u32,
     velocity_mod: f32,
+    /// `analog` ([`crate::analog`]); as built, none of it does anything.
+    /// Each operator's tuning as a ratio and its level as a gain, the voice's
+    /// level, the gain on it now and what that moves by a sample.
+    tune: [f32; 4],
+    op_gain: [f32; 4],
+    level: f32,
+    amp: f32,
+    amp_step: f32,
+    loud_walk: Walk,
 }
 
 impl FmVoice {
@@ -26,6 +39,12 @@ impl FmVoice {
             mod_index: 1.0,
             age: 0,
             velocity_mod: 1.0,
+            tune: [1.0; 4],
+            op_gain: [1.0; 4],
+            level: 1.0,
+            amp: 1.0,
+            amp_step: 0.0,
+            loud_walk: Walk::new(),
         }
     }
 
@@ -34,9 +53,9 @@ impl FmVoice {
         self.note = note;
         self.active = true;
         self.velocity_mod = 0.3 + velocity * 0.7; // range 0.3-1.0
-        for op in &mut self.ops {
+        for (op, gain) in self.ops.iter_mut().zip(self.op_gain) {
             op.note_on(freq);
-            op.set_amplitude(velocity);
+            op.set_amplitude(velocity * gain);
         }
     }
 
@@ -189,6 +208,7 @@ pub enum FmParam {
     Op2Ratio,
     Op3Ratio,
     Level,
+    Analog,
 }
 
 pub struct FmModule {
@@ -216,6 +236,11 @@ pub struct FmModule {
     vibrato_depth: f32,
     vibrato_delay: f32,
     vibrato_onset: f32,
+    /// `analog`, 0 to 1, the samples since its walks last stepped and the
+    /// notes struck so far.
+    analog: f32,
+    analog_count: u32,
+    analog_hits: u32,
 }
 
 impl Default for FmModule {
@@ -251,6 +276,73 @@ impl FmModule {
             vibrato_depth: 0.0,
             vibrato_delay: 0.3,
             vibrato_onset: 0.0,
+            analog: 0.0,
+            analog_count: 0,
+            analog_hits: 0,
+        }
+    }
+
+    /// `analog` on an FM voice is the least of it, an FM instrument being a
+    /// digital one: each voice a few cents off, each operator a cent or so
+    /// off its ratio and a fraction of a dB off its level, the envelopes a
+    /// few percent longer or shorter. The operators keep their phase: the
+    /// phase between a modulator and its carrier is the timbre.
+    fn set_analog(&mut self, a: f32) {
+        self.analog = a;
+        for (i, v) in self.voices.iter_mut().enumerate() {
+            let card = i as u32;
+            if a > 0.0 {
+                let whole = analog::spread(ANALOG_SEED, 1, card) * analog::FM_TUNE_CENTS;
+                for k in 0..4 {
+                    let own = analog::bi(ANALOG_SEED, 0x100 + k as u32 * 8 + card) * analog::FM_OP_CENTS;
+                    v.tune[k] = analog::cents((whole + own) * a);
+                    v.op_gain[k] =
+                        analog::db(analog::bi(ANALOG_SEED, 0x900 + k as u32 * 8 + card) * analog::FM_OP_DB * a);
+                }
+            } else {
+                v.tune = [1.0; 4];
+                v.op_gain = [1.0; 4];
+                v.level = 1.0;
+                v.amp = 1.0;
+                v.amp_step = 0.0;
+                for op in &mut v.ops {
+                    op.env.stretch(1.0, 1.0, 1.0);
+                }
+            }
+        }
+    }
+
+    /// What `analog` gives the note voice `idx` is about to be struck with.
+    fn loosen(&mut self, idx: usize) {
+        let a = self.analog;
+        let card = idx as u32;
+        let note = crate::rng::stir(ANALOG_SEED ^ 0x9E37_79B9, self.analog_hits);
+        self.analog_hits = self.analog_hits.wrapping_add(1);
+        let v = &mut self.voices[idx];
+        let k = 1.0 + analog::spread(ANALOG_SEED, 0x400, card) * analog::ENV_VOICE * a;
+        for (i, op) in v.ops.iter_mut().enumerate() {
+            op.env.stretch(
+                k * (1.0 + analog::bi(note, 0x500 + i as u32) * analog::ENV_NOTE * a),
+                k * (1.0 + analog::bi(note, 0x600 + i as u32) * analog::ENV_NOTE * a),
+                k,
+            );
+        }
+        v.level = analog::db(
+            (analog::spread(ANALOG_SEED, 2, card) * analog::LEVEL_DB + analog::bi(note, 4) * analog::NOTE_DB) * a,
+        );
+        // A voice taken over while it sounds slides to its new level.
+        if !v.active {
+            v.loud_walk.start(crate::rng::stir(note, 3));
+            v.amp = v.level * analog::db(v.loud_walk.value() * analog::LEVEL_WALK_DB * a);
+            v.amp_step = 0.0;
+        }
+    }
+
+    fn wander(&mut self) {
+        let a = self.analog;
+        for v in self.voices.iter_mut().filter(|v| v.active) {
+            let to = v.level * analog::db(v.loud_walk.step() * analog::LEVEL_WALK_DB * a);
+            v.amp_step = (to - v.amp) / analog::TICK as f32;
         }
     }
 
@@ -371,6 +463,7 @@ impl FmModule {
                 }
             }
             FmParam::Level => self.level = value,
+            FmParam::Analog => self.set_analog(math::clamp(value, 0.0, 1.0)),
             FmParam::ChorusMix => {
                 self.chorus_mix = value;
                 self.chorus.set_mix(value);
@@ -590,6 +683,9 @@ impl Module for FmModule {
         self.voices[idx].algorithm = self.algorithm;
         self.voices[idx].mod_index = self.mod_index;
         self.voices[idx].age = self.voice_counter;
+        if self.analog > 0.0 {
+            self.loosen(idx);
+        }
         self.voices[idx].note_on(note, velocity);
     }
 
@@ -617,6 +713,8 @@ impl Module for FmModule {
         self.pitch_bend_ratio = 1.0;
         self.vibrato_phase = 0.0;
         self.vibrato_onset = 0.0;
+        self.analog_count = 0;
+        self.analog_hits = 0;
     }
 }
 
@@ -624,6 +722,13 @@ impl FmModule {
     /// Every voice summed, modulated and DC-blocked, before the chorus.
     fn render_dry(&mut self, output: &mut [f32]) {
         for sample in output.iter_mut() {
+            if self.analog > 0.0 {
+                self.analog_count += 1;
+                if self.analog_count >= analog::TICK {
+                    self.analog_count = 0;
+                    self.wander();
+                }
+            }
             let lfo_val = self.lfo_router.next_sample();
 
             // Pitch LFO modulation
@@ -653,8 +758,8 @@ impl FmModule {
             let combined_pitch = pitch_mult * vibrato_mult * self.pitch_bend_ratio;
             for voice in &mut self.voices {
                 if voice.active {
-                    for op in &mut voice.ops {
-                        op.osc.set_frequency(op.base_freq() * op.ratio * combined_pitch);
+                    for (op, tune) in voice.ops.iter_mut().zip(voice.tune) {
+                        op.osc.set_frequency(op.base_freq() * op.ratio * combined_pitch * tune);
                     }
                 }
             }
@@ -671,7 +776,8 @@ impl FmModule {
 
             let mut sum = 0.0;
             for voice in &mut self.voices {
-                sum += voice.next_sample();
+                voice.amp += voice.amp_step;
+                sum += voice.next_sample() * voice.amp;
             }
 
             // Apply LFO amplitude modulation

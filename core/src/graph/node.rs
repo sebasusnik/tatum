@@ -1243,6 +1243,23 @@ impl NoteOsc {
         self.osc.set_frequency((freq + self.env).max(1.0));
     }
 
+    /// What `analog` does to an oscillator when its note starts: its drift
+    /// begins somewhere along the walk `drift_seed` describes and reaches
+    /// `more` times as far, and with a `phase` the cycle begins there, as an
+    /// oscillator that never stopped running would be found.
+    pub fn loosen(&mut self, drift_seed: u32, more: f32, phase: Option<f32>) {
+        self.osc.start_drift(drift_seed, more);
+        if let Some(p) = phase {
+            self.osc.set_phase(p);
+        }
+    }
+
+    /// Move a pulse's own width, the one its `width` port adds to.
+    pub fn set_duty(&mut self, duty: f32) {
+        self.duty = duty;
+        self.osc.set_waveform(Waveform::Pulse(crate::math::clamp(duty, 0.05, 0.95)));
+    }
+
     fn next_modulated(&mut self) -> f32 {
         if self.env != 0.0 {
             self.env *= self.env_coeff;

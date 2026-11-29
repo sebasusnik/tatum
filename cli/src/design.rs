@@ -155,8 +155,9 @@ fn sound_json(state: &State) -> String {
                 })
                 .collect();
             format!(
-                "\"gain\":{},\"nodes\":[{}],\"connections\":[{}]",
+                "\"gain\":{},\"analog\":{},\"nodes\":[{}],\"connections\":[{}]",
                 g.gain.map_or("null".into(), json_num),
+                g.analog.map_or("null".into(), json_num),
                 nodes_json.join(","),
                 wires.join(",")
             )
@@ -1143,6 +1144,21 @@ mod tests {
         assert!(s.text().contains("gain 0.8"));
         apply(&mut s, "gain=").expect("no gain");
         assert!(!s.text().contains("gain"));
+        // `analog`, a share of the instrument: set, turned, written, unset.
+        apply(&mut s, "analog=25%").expect("a share");
+        assert!(s.text().contains("  analog 25%\n"), "{}", s.text());
+        let json = |s: &Sound| sound_json(&state_of(&s.text(), Path::new("s.synth"), None));
+        assert!(json(&s).contains("\"analog\":0.25"), "{}", json(&s));
+        apply(&mut s, "analog=0.6").expect("a share written as a number");
+        assert!(s.text().contains("  analog 60%\n"), "{}", s.text());
+        let again = Sound::parse(&s.text()).expect("reads back");
+        assert!(again.same_as(&s));
+        for bad in ["analog=120%", "analog=-1", "analog=lots", "analog=nan"] {
+            assert!(apply(&mut s, bad).is_err(), "{bad} was taken");
+        }
+        apply(&mut s, "analog=").expect("no analog");
+        assert!(!s.text().contains("analog"));
+        assert!(json(&s).contains("\"analog\":null"));
         let mut m = Sound::parse("module bass b { }\n").expect("parses");
         for bad in ["cutoff=NaN", "cutoff=inf", "env0.a=nan"] {
             assert!(apply(&mut m, bad).is_err(), "{bad} was taken");

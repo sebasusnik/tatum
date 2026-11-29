@@ -305,4 +305,5 @@ pub fn cpu(r: &mut Report) {
         r.info("cpu", &format!("{name}: a voice, a sample"), per, "ns", "this machine");
         r.info("cpu", &format!("{name}: eight voices against real time"), 100.0 * best / 10.0, "%", "of one core");
     }
+    crate::analog::cpu(r);
 }

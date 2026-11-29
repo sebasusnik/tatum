@@ -72,6 +72,9 @@ pub struct Envelope {
     attack_coeff: f32,
     decay_coeff: f32,
     release_coeff: f32,
+    /// What the attack, the decay and the release are each multiplied by on
+    /// their way to a rate: 1, unless [`Self::stretch`] said otherwise.
+    stretch: [f32; 3],
 }
 
 impl Envelope {
@@ -87,6 +90,7 @@ impl Envelope {
             attack_coeff: 0.0,
             decay_coeff: 0.0,
             release_coeff: 0.0,
+            stretch: [1.0; 3],
         };
         env.recalc_rates();
         env
@@ -130,10 +134,18 @@ impl Envelope {
         self.recalc_rates();
     }
 
+    /// Make the attack, the decay and the release this many times as long
+    /// as they are set, whatever they are set to now or later: the few
+    /// percent one voice's envelope differs from another's (`analog`).
+    pub fn stretch(&mut self, attack: f32, decay: f32, release: f32) {
+        self.stretch = [attack, decay, release];
+        self.recalc_rates();
+    }
+
     fn recalc_rates(&mut self) {
-        self.attack_coeff = stage_coeff(self.attack, self.sample_rate);
-        self.decay_coeff = stage_coeff(self.decay, self.sample_rate);
-        self.release_coeff = stage_coeff(self.release, self.sample_rate);
+        self.attack_coeff = stage_coeff(self.attack * self.stretch[0], self.sample_rate);
+        self.decay_coeff = stage_coeff(self.decay * self.stretch[1], self.sample_rate);
+        self.release_coeff = stage_coeff(self.release * self.stretch[2], self.sample_rate);
     }
 
     pub fn gate_on(&mut self) {

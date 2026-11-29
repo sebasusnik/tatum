@@ -9,6 +9,11 @@ impl Rng {
         Self { state: if seed == 0 { 1 } else { seed } }
     }
 
+    /// As it is, with no seed to check: for a place that cannot call `new`.
+    pub const fn from_state(state: u32) -> Self {
+        Self { state }
+    }
+
     #[inline]
     pub fn next_u32(&mut self) -> u32 {
         self.state = self.state.wrapping_mul(1664525).wrapping_add(1013904223);
