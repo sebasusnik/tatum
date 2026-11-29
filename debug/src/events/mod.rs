@@ -587,3 +587,5 @@ pub(crate) fn db(power: f32) -> f32 {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_fuzz;

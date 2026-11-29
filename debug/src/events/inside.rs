@@ -549,6 +549,9 @@ pub(crate) fn read(c: &Ctx, ridge: &Ridge, over_floor_db: f32, onsets: &[(usize,
             .collect()
     };
     let wide = smooth(band(&c.mono[wa..wb], 0.5 * f_on, wide_hi));
+    if wide.len() < 2 {
+        return None;
+    }
     let w_rel = |n: usize| n.saturating_sub(wa).min(wide.len() - 1);
     let before = &wide[w_rel(early.saturating_sub(samples(70.0)))..w_rel(early.saturating_sub(samples(8.0)))];
     let (w_bed, w_stray) = if before.len() < samples(5.0) {
@@ -579,7 +582,7 @@ pub(crate) fn read(c: &Ctx, ridge: &Ridge, over_floor_db: f32, onsets: &[(usize,
         }
     };
     let attack = (cross(t90, at(0.9)) - cross(t10 + 1, at(0.1))).max(0.0) * 1000.0 / SR;
-    let start = wa + t10 + 1;
+    let start = (wa + t10 + 1).min(total - 1);
     // Several partials in the attack's band beat against each other at
     // their spacing (the sidebands of an FM bell, 264 Hz apart, rise to a
     // crest in a millisecond and a half however the sound starts): the
@@ -619,7 +622,7 @@ pub(crate) fn read(c: &Ctx, ridge: &Ridge, over_floor_db: f32, onsets: &[(usize,
     // more of the event in the narrow band is the one followed.
     let lo_hz = 0.5 * ridge.hz.iter().fold(f32::MAX, |m, v| m.min(*v));
     let hi_hz = (4.0 * ridge.hz.iter().fold(0.0f32, |m, v| m.max(*v))).min(0.45 * SR);
-    let until = next_any.unwrap_or(to).clamp(start + 1, to);
+    let until = next_any.unwrap_or(to).max(start + 1).min(to);
     let fine = phase_path(c.mono, from, to, start, until, lo_hz, hi_hz, &coarse);
     let kept = |level: &[f32]| -> f64 {
         let (a, b) = (rel(start, level.len()), rel(ridge_end.max(start + samples(5.0)), level.len()));
@@ -655,7 +658,11 @@ pub(crate) fn read(c: &Ctx, ridge: &Ridge, over_floor_db: f32, onsets: &[(usize,
     let cut_short = next_near.is_some_and(|n| rel(n, level.len()) <= end + 1);
     // Cut short by the next strike, the fall is read up to where that
     // strike's own rise, smeared back by the band's low-pass, begins.
-    let fall_end = if cut_short { end.saturating_sub(smear).max(pk_i + 1) } else { end };
+    // The last reading there is: a peak on it (a swell cut by the end of
+    // the file, a square held to the last sample in a band under it) has
+    // nothing after it, and nothing is read one past it.
+    let last_i = level.len() - 1;
+    let fall_end = if cut_short { end.saturating_sub(smear).max(pk_i + 1).min(last_i) } else { end };
     let stop = (pk_i..=fall_end)
         .find(|&i| level[i] < (pk * 0.0316).max(bed * 2.0))
         .unwrap_or(fall_end)
@@ -692,7 +699,7 @@ pub(crate) fn read(c: &Ctx, ridge: &Ridge, over_floor_db: f32, onsets: &[(usize,
     let deep_lim = if cut_short {
         fall_end
     } else {
-        rel(next_near.map_or(to - 1, |n| n.saturating_sub(smear)), level.len()).max(pk_i + 1)
+        rel(next_near.map_or(to - 1, |n| n.saturating_sub(smear)), level.len()).max(pk_i + 1).min(last_i)
     };
     let deep_stop =
         (pk_i..=deep_lim).find(|&i| level[i] < (pk * 1e-3).max(bed * 5.0)).unwrap_or(deep_lim).max(pk_i + 1);
@@ -829,7 +836,9 @@ pub(crate) fn read(c: &Ctx, ridge: &Ridge, over_floor_db: f32, onsets: &[(usize,
     // the phase gives there: its first reading averages its first cycle and
     // a half.
     let first_cycle = |i: usize| (0.75 * SR / tr.hz[(i + samples(1.0)).min(tr.hz.len() - 1)].max(1.0)) as usize;
-    let v0 = (begin + if swept { first_cycle(begin).max(samples(0.5)) } else { cycles }).min(pk_i.max(begin + 1));
+    let v0 = (begin + if swept { first_cycle(begin).max(samples(0.5)) } else { cycles })
+        .min(pk_i.max(begin + 1))
+        .min(level.len() - 1);
     let quiet = (pk * 0.1).max(bed * 2.0);
     let v1 = (v0..=end).rev().find(|&i| level[i] >= quiet).unwrap_or(v0).max(v0);
     let stride = ((v1 - v0) / 400).max(samples(1.0).min(if swept { samples(0.5) } else { usize::MAX })).max(1);
