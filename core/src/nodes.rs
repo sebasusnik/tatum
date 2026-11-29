@@ -181,7 +181,7 @@ const FILTER_POS: &[Arg] = &[
     arg!("resonance", 0.0, 1.0, 0.01, "0.01 is flat, 0.1 a bump, 0.3 a whistle, 1 a Q of 20 (Q = 0.5 + n*19.5); it does not sing: `svf` and `ladder` do"),
 ];
 const LADDER_POS: &[Arg] = &[
-    arg!("cutoff", 20.0, 20000.0, 1000.0, "Hz: where it resonates, and 12 dB down with no resonance"),
+    arg!("cutoff", 20.0, 20000.0, 1000.0, "Hz: where it resonates, and 12 dB down with no resonance; from 10 kHz up it opens faster than written, and 20 kHz is wide open (1 dB down at 6.6 kHz, 4.7 dB at 15 kHz)"),
     arg!(
         "resonance",
         0.0,

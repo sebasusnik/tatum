@@ -266,6 +266,75 @@ fn the_ladder_is_where_its_cutoff_says() {
     }
 }
 
+/// At the top of its range the ladder is open. Its cutoff is where its four
+/// poles are, 12 dB down, and stopped at 0.49 of the sample rate that left
+/// the filter 3 dB down at 6.6 kHz and 12 dB down at 15 kHz with the knob at
+/// its end. From 10 kHz up the poles now go further than written, to past
+/// the sample rate at 20 kHz (the ladder runs at four times it): 1 dB down
+/// at 6.6 kHz and 4.7 dB at 15 kHz. Not flat: the stages are stepped, and
+/// lose a little of the top wherever the poles are.
+#[test]
+fn the_ladder_opens_at_the_top_of_its_range() {
+    let mut f = LadderFilter::new(SAMPLE_RATE);
+    f.set_params(20000.0, 0.0);
+    let ir = impulse(|v| f.process(v), 1e-3, N);
+    let low = response(&ir, scaled(200.0));
+    for (hz, most) in [(3000.0, 0.4), (6600.0, 1.3), (10000.0, 2.8), (15000.0, 5.5), (20000.0, 8.5)] {
+        let down = low - response(&ir, scaled(hz));
+        assert!(down < most, "wide open, {:.0} Hz is {down:.2} dB down", scaled(hz));
+    }
+    // Under 10 kHz nothing moved: at 8 kHz it is the filter it was, 12 dB
+    // down a little under the cutoff as before (216 cents at 44.1 kHz).
+    if FS >= 44100.0 {
+        let mut f = LadderFilter::new(SAMPLE_RATE);
+        f.set_params(8000.0, 0.0);
+        let ir = impulse(|v| f.process(v), 1e-3, N);
+        let down = response(&ir, 400.0) - response(&ir, 8000.0);
+        assert!((12.0..20.0).contains(&down), "cutoff 8 kHz: {down:.2} dB down at 8 kHz");
+    }
+    // And it gets there without a jump: each third of an octave of the knob
+    // from 5 kHz up lets more through at 0.3 of the rate, and never a step
+    // of more than 5 dB.
+    let at = 0.3 * FS;
+    let mut last: Option<f64> = None;
+    let mut cutoff = 5000.0f64;
+    while cutoff <= 20000.0 {
+        let mut f = LadderFilter::new(SAMPLE_RATE);
+        f.set_params(cutoff as f32, 0.0);
+        let ir = impulse(|v| f.process(v), 1e-3, N);
+        let here = response(&ir, at) - response(&ir, scaled(200.0));
+        if let Some(l) = last {
+            assert!(here >= l - 0.01 && here - l < 5.0, "cutoff {cutoff:.0}: {here:.2} dB at {at:.0} Hz after {l:.2}");
+        }
+        last = Some(here);
+        cutoff *= 1.1;
+    }
+}
+
+/// With its cutoff thrown anywhere in its range on every sample, the top
+/// included, at full resonance and with noise at full scale coming in, the
+/// ladder stays where the `tanh`s hold it.
+#[test]
+fn the_ladder_holds_with_its_cutoff_thrown_about() {
+    let mut rng = 7u32;
+    let mut draw = || {
+        rng = rng.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (rng >> 8) as f32 / (1 << 24) as f32
+    };
+    let mut f = LadderFilter::new(SAMPLE_RATE);
+    f.set_params(1000.0, 1.0);
+    let mut top = 0.0f32;
+    for i in 0..(FS as usize * 4) {
+        // Half the time over the whole range, half in its top octave.
+        let cutoff = if i % 2 == 0 { 20.0 * 1000f32.powf(draw()) } else { 10000.0 + 10000.0 * draw() };
+        f.set_cutoff(cutoff);
+        let y = f.process(2.0 * draw() - 1.0);
+        assert!(y.is_finite(), "sample {i}: {y}");
+        top = top.max(y.abs());
+    }
+    assert!(top < 3.0, "it reaches {top}");
+}
+
 /// Its four times the rate is real: what a loud sine makes in it past half
 /// the sample rate does not come back down. It used to (-42 dBc from a sine
 /// at 5 kHz and half scale, -20 dBc at twice full scale).

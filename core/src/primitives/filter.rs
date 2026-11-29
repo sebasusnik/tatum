@@ -232,6 +232,19 @@ pub struct LadderFilter {
     dc_y1: f32,
 }
 
+/// Up to here a cutoff is where the ladder's poles are, to the cent.
+const LADDER_KNEE: f32 = 10_000.0;
+/// The top of the range a cutoff is written in (the node table's, and the
+/// `bass` knob's).
+const LADDER_WRITTEN_TOP: f32 = 20_000.0;
+/// Where the poles are with the cutoff at that top, as a share of the rate
+/// the ladder runs at, four times the sample rate: 1.08 times the sample
+/// rate (47.6 kHz at 44.1 kHz). The stage coefficient is 0.6 there. It can
+/// not go much further: the loop sings where its poles are, and from 0.35 of
+/// this rate what it sings folds back into the band on the way down
+/// (measured: +32 dB at 10 kHz at resonance 1).
+const LADDER_OPEN: f32 = 0.27;
+
 /// The loop gain at `resonance` 1, against the gain the loop holds a note
 /// at for ever: a little over, so it starts by itself from any sound and
 /// grows until the `tanh`s hold it.
@@ -258,7 +271,7 @@ impl LadderFilter {
     }
 
     pub fn set_params(&mut self, cutoff: f32, resonance: f32) {
-        self.cutoff = math::clamp(cutoff, 20.0, self.sample_rate * 0.49);
+        self.cutoff = self.place(cutoff);
         self.resonance = math::clamp(resonance, 0.0, 1.0);
         self.retune();
     }
@@ -266,8 +279,36 @@ impl LadderFilter {
     /// Update only the cutoff frequency.
     /// Use this for per-sample cutoff modulation after calling set_params once.
     pub fn set_cutoff(&mut self, cutoff: f32) {
-        self.cutoff = math::clamp(cutoff, 20.0, self.sample_rate * 0.49);
+        self.cutoff = self.place(cutoff);
         self.retune();
+    }
+
+    /// Where the poles go for a cutoff as it is written.
+    ///
+    /// Up to 10 kHz, there. Four poles on one frequency are 12 dB down at it
+    /// and 3 dB down at less than half of it, so a ladder whose cutoff stops
+    /// at the top of the band is never open: held under half the sample rate,
+    /// as it was, the knob at its end left it 3 dB down at 6.6 kHz and 12 dB
+    /// down at 15 kHz. The ladder runs at four times the rate and has the
+    /// room, so from 10 kHz to the 20 kHz the range ends at the poles go
+    /// further than written, evenly in pitch, to 1.08 times the sample rate:
+    /// wide open it is 0.2 dB down at 3 kHz, 1.0 at 6.6 kHz, 2.3 at 10 kHz,
+    /// 4.7 at 15 kHz and 7.5 at 20 kHz (the stages are stepped, not solved,
+    /// and each still takes a little off the top; it was 0.7, 3, 6, 12 and
+    /// 17 dB). Past 10 kHz, then, a cutoff is how open the filter is, and no
+    /// longer where it rings.
+    fn place(&self, cutoff: f32) -> f32 {
+        let open = LADDER_OPEN * self.sample_rate_4x;
+        let knee = if LADDER_KNEE < open { LADDER_KNEE } else { open };
+        if cutoff <= knee {
+            return if cutoff < 20.0 { 20.0 } else { cutoff };
+        }
+        let t = math::ln(cutoff / knee) / math::ln(LADDER_WRITTEN_TOP / knee);
+        if t >= 1.0 {
+            open
+        } else {
+            knee * math::pow(open / knee, t)
+        }
     }
 
     /// The stage coefficient and the feedback for this cutoff and resonance.
