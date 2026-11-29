@@ -125,3 +125,40 @@ fn a_sine_is_made_at_the_sample_rate_itself() {
         assert_eq!(o.next_sample(), want, "sample {i}");
     }
 }
+
+/// The drift is a slow walk, not a jitter: the pitch used to be drawn again
+/// every 11.6 ms and held, a move of up to 1.4 cents at once, which on a
+/// sine stood as noise 38 dB under the note from 8 to 60 Hz either side.
+#[test]
+fn the_drift_walks_slowly_and_as_far_as_it_did() {
+    let mut o = Oscillator::new(Waveform::Sine, SAMPLE_RATE);
+    o.set_frequency(scaled(880.0) as f32);
+    let x: Vec<f32> = (0..N).map(|_| o.next_sample()).collect();
+    let mag = spectrum(&x);
+    let k0 = bin(scaled(880.0));
+    let fund = mag[k0 - 8..k0 + 9].iter().fold(0.0f64, |m, v| m.max(*v));
+    let near = |lo: f64, hi: f64| mag[bin(lo)..bin(hi)].iter().fold(0.0f64, |m, v| m.max(*v));
+    let f0 = scaled(880.0);
+    let skirt = db(near(f0 + 8.0, f0 + 60.0).max(near(f0 - 60.0, f0 - 8.0)) / fund);
+    assert!(skirt < -80.0, "the drift leaves {skirt:.1} dBc 8 to 60 Hz from the note");
+
+    // A minute of it, read off the phase increment in cents from the note.
+    let mut o = Oscillator::new(Waveform::Sine, SAMPLE_RATE);
+    o.set_frequency(440.0);
+    let base = 440.0 / FS;
+    let (mut last, mut step, mut far, mut sum) = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
+    let n = (FS * 60.0) as usize;
+    for _ in 0..n {
+        o.next_sample();
+        let cents = 1200.0 * (o.phase_inc() as f64 / base).log2();
+        step = step.max((cents - last).abs());
+        far = far.max(cents.abs());
+        sum += cents * cents;
+        last = cents;
+    }
+    let rms = (sum / n as f64).sqrt();
+    assert!(step < 0.02, "the pitch moves {step:.3} cents at once");
+    // What the old drift measured: 2.1 cents at its furthest, 0.7 rms.
+    assert!(far > 1.0 && far < 2.2, "the drift reaches {far:.2} cents");
+    assert!(rms > 0.5 && rms < 1.0, "the drift is {rms:.2} cents rms");
+}

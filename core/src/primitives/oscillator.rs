@@ -22,17 +22,32 @@ pub struct Oscillator {
     drift_counter: u32,
     drift_rng: Rng,
     drift_enabled: bool,
+    /// The drift's walk: where the stretch it is on started and where it
+    /// ends, how many samples long it is and how many of them are gone.
+    drift_from: f32,
+    drift_to: f32,
+    drift_len: u32,
+    drift_pos: u32,
     /// The two filters that bring a waveform made at four times the rate
     /// back down to it (see `next_sample`).
     down_wide: Halfband<1>,
     down_steep: Halfband<3>,
 }
 
-/// Samples between two moves of the drift: 512 at 44.1 kHz, the same 11.6 ms
-/// at any rate (it was 512 samples at any rate: 23 ms at 22.05 kHz).
-const DRIFT_UPDATE_INTERVAL: u32 = crate::every(512);
+/// Samples between two moves of the drift: 16 at 44.1 kHz, the same 0.36 ms
+/// at any rate. One move is a few thousandths of a cent.
+const DRIFT_UPDATE_INTERVAL: u32 = crate::every(16);
 // ±3 cents = 2^(3/1200) - 1 ≈ 0.001731
 const DRIFT_AMOUNT: f32 = 0.001731;
+/// How far a stretch of the walk can end from the note, as a share of
+/// `DRIFT_AMOUNT`: 2.07 cents. Each end is the mean of two draws, so most
+/// fall well inside it, and the walk between them sits 0.73 cents rms from
+/// the note: what the drift it replaces measured (2.1 cents at its furthest,
+/// 0.7 rms).
+const DRIFT_REACH: f32 = 0.689;
+/// A stretch takes between 0.4 and 0.9 s.
+const DRIFT_SHORTEST: f32 = 0.4;
+const DRIFT_SPREAD: f32 = 0.5;
 
 /// Wrap value to [0, 1).
 #[inline]
@@ -91,6 +106,10 @@ impl Oscillator {
             drift_counter: 0,
             drift_rng: Rng::new(42),
             drift_enabled: true,
+            drift_from: 0.0,
+            drift_to: 0.0,
+            drift_len: 0,
+            drift_pos: 0,
             down_wide: Halfband::new(WIDE),
             down_steep: Halfband::new(STEEP),
         }
@@ -118,13 +137,33 @@ impl Oscillator {
         self.phase_inc = (self.freq * drift_mult) / self.sample_rate;
     }
 
+    /// The drift: a slow walk of the pitch around the note, a few cents
+    /// wide, as an analog oscillator's is.
+    ///
+    /// It walks from one random place to the next in a smooth curve, each
+    /// stretch 0.4 to 0.9 s long, and the pitch follows every 0.36 ms. It
+    /// used to be drawn again every 11.6 ms and held between: the same reach,
+    /// but 77% of its movement was faster than 2 Hz, each move was up to 1.4
+    /// cents at once, and on a sine it stood as noise 38 dB under the note
+    /// from 8 to 60 Hz either side of it -- a grain on the note, where two
+    /// analog oscillators beat slowly against each other.
     fn update_drift(&mut self) {
         self.drift_counter += 1;
         if self.drift_counter >= DRIFT_UPDATE_INTERVAL {
             self.drift_counter = 0;
-            // Smooth drift: blend towards new random target
-            let target = self.drift_rng.next_bipolar();
-            self.drift_value += (target - self.drift_value) * 0.3;
+            self.drift_pos += DRIFT_UPDATE_INTERVAL;
+            if self.drift_pos >= self.drift_len {
+                self.drift_from = self.drift_to;
+                let end = 0.5 * (self.drift_rng.next_bipolar() + self.drift_rng.next_bipolar());
+                self.drift_to = end * DRIFT_REACH;
+                let secs = DRIFT_SHORTEST + DRIFT_SPREAD * self.drift_rng.next_f32();
+                self.drift_len = ((secs * self.sample_rate) as u32).max(DRIFT_UPDATE_INTERVAL);
+                self.drift_pos = 0;
+            }
+            // A smooth step from one end to the other: no corner where two
+            // stretches meet.
+            let t = self.drift_pos as f32 / self.drift_len as f32;
+            self.drift_value = self.drift_from + (self.drift_to - self.drift_from) * t * t * (3.0 - 2.0 * t);
             self.update_phase_inc();
         }
     }
@@ -298,6 +337,11 @@ impl Oscillator {
         self.phase = 0.0;
         self.drift_value = 0.0;
         self.drift_counter = 0;
+        // The walk starts again from the note itself.
+        self.drift_from = 0.0;
+        self.drift_to = 0.0;
+        self.drift_len = 0;
+        self.drift_pos = 0;
         self.down_wide.reset();
         self.down_steep.reset();
     }
