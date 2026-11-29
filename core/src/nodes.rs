@@ -181,7 +181,7 @@ const FILTER_POS: &[Arg] = &[
     arg!("resonance", 0.0, 1.0, 0.01, "0.01 is flat, 0.1 a bump, 0.3 a whistle, 1 a Q of 20 (Q = 0.5 + n*19.5); it does not sing: `svf` and `ladder` do"),
 ];
 const LADDER_POS: &[Arg] = &[
-    arg!("cutoff", 20.0, 20000.0, 1000.0, "Hz: where it resonates, and 12 dB down with no resonance"),
+    arg!("cutoff", 20.0, 20000.0, 1000.0, "Hz: where it resonates, and 12 dB down with no resonance; from 10 kHz up it opens faster than written, and 20 kHz is wide open (1 dB down at 6.6 kHz, 4.7 dB at 15 kHz)"),
     arg!(
         "resonance",
         0.0,
@@ -401,9 +401,10 @@ pub const NODES: &[NodeDefSpec] = &[
         waveform: false, rhythm: false, in_chains: true, doc: "High shelf at any frequency: `highshelf(5khz, -3db)`." },
     NodeDefSpec { name: "clip", aliases: &[], category: Category::Effect,
         positional: &[arg!("drive", 0.1, 20.0, 1.0, "gain into the ceiling; 2 clips 6 dB off the peaks")],
-        named: &[arg!("ceiling", -24.0, 0.0, 0.0, "dB where it cuts")],
+        named: &[arg!("ceiling", -24.0, 0.0, 0.0, "dB where it cuts"),
+                 arg!("exact", 0.0, 1.0, 0.0, "1 cuts once more at the sample rate itself, so that no sample tops the ceiling; what that last cut makes folds back (see the description)")],
         waveform: false, rhythm: false, in_chains: true,
-        doc: "Hard clipper, antialiased (four times the sample rate): everything under the ceiling passes untouched, what goes over is cut flat. The density of a club kick: `clip(2)`, then level it after. `saturate` rounds instead of cutting. What comes out has no harmonics past the top of the band, so a wave driven all the way to a square rings a little over the ceiling (0.7 dB on a low one, up to 2.2 dB on one at 10 kHz); the output stage holds the peak of the song." },
+        doc: "Hard clipper, antialiased (four times the sample rate): everything under the ceiling passes at its level, what goes over is cut flat. The density of a club kick: `clip(2)`, then level it after. `saturate` rounds instead of cutting. What comes out has no harmonics past the top of the band and its phase is not kept near the top of it, so the samples are not held under the ceiling: a low wave (a kick, a bass) stays within 0.3 dB of it, a wave driven to a square tops it by 2 to 3 dB from 1 kHz up, and noise or a hat by 6 to 9 dB, cut or not. The output stage holds the peak of the song. `exact=1` holds every sample under the ceiling with one more cut, which folds back like a plain clip wherever it has work to do: a 5 kHz sine at drive 4 goes from -73 dBc to -24 dBc of tones that are no harmonic of it, a 100 Hz one stays clean." },
     NodeDefSpec { name: "transient", aliases: &[], category: Category::Effect,
         positional: &[arg!("attack", -24.0, 24.0, 0.0, "dB on the hit"), arg!("sustain", -24.0, 24.0, 0.0, "dB on the tail")], named: &[],
         waveform: false, rhythm: false, in_chains: true,

@@ -90,6 +90,40 @@ fn a_stolen_voice_fades_instead_of_stopping() {
     }
 }
 
+#[test]
+fn a_whole_chord_on_a_full_instrument_steals_without_a_step() {
+    // Every note of a chord struck on one sample steals a voice. With four
+    // spare voices the fifth steal found none free and started in a voice
+    // that had not begun to fade: a step of that voice's whole value.
+    let one = peak(&run(&mut held(&[33]), secs(0.5))[secs(0.2)..]);
+    for chord in [5usize, 6, MAX_VOICES] {
+        for k in 0..8 {
+            let mut inst = held(&(33..33 + MAX_VOICES as u8).collect::<Vec<_>>());
+            let before = run(&mut inst, secs(0.3) + k * 131);
+            // The new notes are low sines too, so that all of them together
+            // move less in a sample than one voice cut dead would.
+            let notes: Vec<u8> = (0..chord as u8).map(|n| 36 + n * 2).collect();
+            for &n in &notes {
+                inst.note_on(n, 1.0);
+            }
+            let after = run(&mut inst, secs(0.02));
+            let calm = max_step(&before[before.len() - 2048..]);
+            let mut joined = vec![*before.last().unwrap()];
+            joined.extend_from_slice(&after);
+            let step = max_step(&joined);
+            // A sine at full level moves by its angle a sample at most.
+            let own: f32 = notes.iter().map(|&n| std::f32::consts::TAU * hz(n) / SAMPLE_RATE).sum();
+            assert!(
+                step < calm + 1.05 * own + 0.01 * one,
+                "{chord} notes, place {k}: a step of {step} (the sum moved by at most {calm} before, the new notes move by {own}; one voice peaks at {one})"
+            );
+            // And the first sample after the chord is where the sound was.
+            let first = (joined[1] - joined[0]).abs();
+            assert!(first < calm + 0.01 * one, "{chord} notes, place {k}: the first sample jumps by {first}");
+        }
+    }
+}
+
 fn held(notes: &[u8]) -> Instrument {
     let mut inst = Instrument::new(graph(SINES));
     for &n in notes {
@@ -116,7 +150,11 @@ fn the_new_note_is_not_late_and_the_stolen_one_is_gone_in_five_ms() {
     let without = run(&mut without, at + len);
     let mut stolen = held(&[33]);
     let stolen = run(&mut stolen, at + len);
-    let mut ninth = held(&[60]);
+    // Alone, and struck at the same moment: where an oscillator is on its
+    // drift goes by when the note comes.
+    let mut ninth = held(&[]);
+    run(&mut ninth, at);
+    ninth.note_on(60, 1.0);
     let ninth = run(&mut ninth, len);
 
     let fade = secs(0.005);
@@ -178,6 +216,12 @@ fn more_notes_at_once_than_spare_voices_still_play_and_end() {
     }
     let x = run(&mut inst, secs(0.3));
     assert!(x.iter().all(|v| v.is_finite()));
+    // The eight that gave way faded; the ninth to sixteenth took the place of
+    // notes struck on this very sample, which had not sounded yet.
+    // So nothing moves faster while they change places than the eight new
+    // notes do by themselves once they are up.
+    let (step, later) = (max_step(&x[..secs(0.02)]), max_step(&x[secs(0.1)..]));
+    assert!(step < later + 0.02, "a step of {step} under sixteen notes at once (the notes alone move by {later})");
     for n in 8..16u8 {
         assert!(tone(&x[secs(0.05)..], hz(70 + n)) > 0.05, "note {} is not sounding", 70 + n);
     }

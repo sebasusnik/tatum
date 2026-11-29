@@ -146,7 +146,11 @@ impl SongEngine {
     /// that names the module, so each gets its own voices and envelopes.
     fn build_instrument(kind: &CompiledInstrumentKind, tempo: f32) -> SongInstrument {
         match kind.clone() {
-            CompiledInstrumentKind::Graph(template) => SongInstrument::Graph(Instrument::new(*template)),
+            CompiledInstrumentKind::Graph(template) => {
+                let mut inst = Instrument::new(*template);
+                inst.set_bpm(tempo);
+                SongInstrument::Graph(inst)
+            }
             CompiledInstrumentKind::Bass(preset) => {
                 let mut m = BassModule::new();
                 for (name, value) in &preset.params {

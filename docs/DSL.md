@@ -360,7 +360,7 @@ master { in > eq(low=1.5, mid=1.0, high=1.2) > compressor(-10, ratio=4, attack=2
 
 | effect | arguments | notes |
 |--------|-----------|-------|
-| `saturate(drive)` / `drive(drive)` | drive gain, 1.0 = mild | tanh soft clip |
+| `saturate(drive)` / `drive(drive)` | drive gain, 1.0 = mild | tanh soft clip. It and `clip` run at four times the sample rate and come out 3.4 samples late: their own `wet=` blends in step (the dry side is made as late), but inside an instrument a wire that goes round one and is mixed back with it combs (9 dB down at 5 kHz at equal levels) |
 | `gain(amount)` | linear multiplier | |
 | `lowpass(cutoff_hz, resonance)` / `highpass` / `bandpass` | Hz, 0..1 (Q 0.5..20: 0.05 is gentle, 0.3 is already a +15 dB peak) | options: envelope `ea= ed= es= er= edepth=` (seconds, level, Hz); LFO `lfo_bars=` or `lfo_hz=` with `lfo_depth=` in Hz, e.g. `lowpass(800, 0.6, lfo_bars=2, lfo_depth=600)` |
 | `ladder(cutoff_hz, resonance)` | Hz, 0..1 | Moog-style 4-pole, same envelope and LFO options. The cutoff is where it resonates (and 12 dB down with no resonance); at resonance 1 it sings there by itself |
@@ -377,7 +377,7 @@ master { in > eq(low=1.5, mid=1.0, high=1.2) > compressor(-10, ratio=4, attack=2
 | `eq(low=, mid=, high=)` | dB per band (200Hz, 1kHz, 8kHz) | |
 | `bell(freq, gain, q)` | Hz, dB -24..24, 0.1..18 | parametric bell at any frequency: `bell(300hz, -4db, 1.5)` takes the box out of a kick |
 | `lowshelf(freq, gain)` / `highshelf(freq, gain)` | Hz, dB | shelves at any corner: `lowshelf(60hz, 2db)`, `highshelf(6khz, -2db)` |
-| `clip(drive, ceiling=)` | 0.1..20, dB -24..0 | hard clipper, antialiased: under the ceiling nothing changes, over it is cut flat. The density of a club kick |
+| `clip(drive, ceiling=, exact=)` | 0.1..20, dB -24..0, 0 or 1 | hard clipper, antialiased: under the ceiling nothing changes level, over it is cut flat. The density of a club kick. The ceiling is where it cuts, not a bound on the samples: a kick or a bass stays within 0.3 dB of it, a bright square tops it by 2 to 3 dB, noise and hats by 6 to 9. `exact=1` holds every sample under it and folds back like a plain clip on bright sound |
 | `transient(attack, sustain)` | dB -24..24 each | the hit and the tail turned up or down whatever the level; a steady tone passes |
 | `tilt(amount)` | -1..1, negative = darker | one-knob tilt EQ |
 | `delay(1/8, feedback, wow=, flutter=)` | note division, 0..1, 0..1, 0..1 | tempo-synced delay inside a chain; `wow` and `flutter` as below |
@@ -992,15 +992,52 @@ and renders identically.
 `ladder(cutoff, resonance)` and the `bass` module's filter are one filter, and its `cutoff`
 is where its four poles are: where it resonates, where it sings by itself at resonance 1
 (within a cent, at any sample rate), and 12 dB down when there is no resonance (it is 3 dB
-down at 0.43 of the cutoff, as four poles in a row are). Songs written before this was so
-were heard through a filter whose poles sat at about 1.87 times the number written, and
-whose resonance stopped short of singing. To hear such a song as it was, multiply its
-ladder and `bass` cutoffs by 1.87 (1.9 to 2.1 for cutoffs written over 2 kHz), its
-envelope depths (`cutoff_env`, `edepth=`) by 1.87 too, and its resonances by 0.93 (0.8
-around 1 kHz written at the top of the range, 0.7 at 4 kHz). A `bass` cutoff written 0..1,
-as an `auto` lane writes it, goes up by 0.09 instead (the curve is 20 Hz times 1000 to
-that power). `examples/techno_robot.synth` rewritten so plays within 0.2 dB of how it
-played before, in any 50 ms of its first 16 bars.
+down at 0.43 of the cutoff, as four poles in a row are). That holds up to 10 kHz. From
+there to the 20 kHz the range ends at, the poles go further than written, to past the top
+of the band, so that the end of the range is the filter open (1 dB down at 6.6 kHz, 4.7 dB
+at 15 kHz): over 10 kHz a cutoff says how open the filter is, not where it rings.
+
+Songs written before this was so were heard through a filter whose poles sat at about 1.87
+times the number written, and whose resonance stopped short of singing. To hear such a
+song about as it was, everything that adds up to the cutoff in Hz is multiplied by 1.87
+and every resonance by 0.93:
+
+| what | where it is written | becomes |
+|---|---|---|
+| cutoff in Hz | `cutoff 400hz` on a `bass`, `ladder(400, ...)`, a step's `cutoff=`, an `auto` or `set` in Hz | × 1.87 |
+| cutoff as a knob, 0..1 | `cutoff 0.5`, an `auto bass.cutoff 0.3 > 0.7`, a MIDI knob's range | + 0.09 (the curve is 20 Hz × 1000^knob) |
+| envelope depth | `cutoff_env` on a `bass` (as a knob: + 0.10), `edepth=` on a `ladder`, a step's `edepth=` | × 1.87 |
+| key tracking | `keytrack` on a `bass` (it adds the note's frequency times this) | × 1.87 |
+| a `ladder`'s own LFO | `lfo_depth=`, in Hz | × 1.87 |
+| resonance | `resonance`, a step's `resonance=`, an `auto` | × 0.93 |
+
+A `bass`'s `lfo_depth` to its cutoff is in octaves and stays as it is.
+
+It is a rule of thumb, not an identity, and these are its limits:
+
+- **How close.** Measured on bass tracks soloed, the rewritten song against its old
+  render, level over any 50 ms of the first 16 bars: with resonance 0.5
+  (`examples/techno_robot.synth`) 0.2 dB at worst and every octave band within 0.1 dB but
+  2 and 4 kHz (-0.8 dB); with resonance 0.8 automated to 0.9 (`examples/breaks.synth`)
+  0.7 dB at worst, the 8 kHz band 2 dB down; an acid line at resonance 0.82 with its
+  cutoff automated (`examples/acid_arp.synth`) 1.9 dB at worst, 0.7 dB at the median.
+- **Why not closer.** The old filter's poles were not at one multiple of the cutoff: 1.83
+  times it at 100 Hz, 1.9 to 2.1 over 2 kHz, 2.35 at 8 kHz. And the same resonance number
+  made a lower peak then (at 0.9: +20 dB, now +31.6 at 1 kHz), by an amount that moved
+  with the cutoff: 0.93 is right at low cutoffs, 0.8 around 1 kHz for a resonance near the
+  top of its range, 0.7 at 4 kHz. A line that sweeps its cutoff passes through all of
+  those.
+- **What cannot be written.** `cutoff_env` ends at 8 kHz, so a depth written over
+  4.28 kHz has no equivalent (`examples/shiva_circuit.synth`'s sitar and
+  `sets/hiperespacio/_t10.synth`'s scream, 5 kHz each); `keytrack` ends at 1, so one over
+  0.53 has none; a resonance over 0.93 times the old top does not exist either, the old
+  filter never sang.
+- **Over 10 kHz.** A sound whose old cutoff, envelope and key tracking together went over
+  5.3 kHz lands, times 1.87, where the new filter opens faster than written: it comes out
+  brighter than the rule says, not darker.
+
+No song in the repository has been rewritten this way: they play darker than they did, by
+about 0.9 octave at 100 Hz to 1.26 at 8 kHz, until someone decides.
 
 ## Recipes
 
@@ -1069,7 +1106,9 @@ Any effect of the table can be written in a graph as well as in a chain: `src >
 phaser(0.5, bars=4) as ph`, `vowel(a, o, bars=2)`, `capture`, beside the filters,
 `saturate`, `chorus` and the rest. Inside an instrument it is one per voice, it starts
 again with each note, and it has one channel, as a voice has: the stereo ones play their
-left side. So `autopan` and `panenv`, which only move a sound between left and right,
+left side. A sweep written in bars (`phaser(0.5, bars=4)`) follows the song's tempo there
+as in a chain, starting from the top with each note; a filter's `lfo_bars=` does not yet
+inside an instrument, where it sweeps at 0.25 Hz at any tempo (write `lfo_hz=`). So `autopan` and `panenv`, which only move a sound between left and right,
 pass it through untouched there, and `autowah` holds its filter where it starts instead
 of following the level; those three belong after the track's `out`, where an effect is
 one for the whole track, in stereo.
@@ -1582,7 +1621,9 @@ a port is still waited for until it has rung out.
 An instrument has 8 voices (`MAX_VOICES`), and a note that finds none free takes one:
 of the voices already releasing the quietest, and with none releasing the oldest. The
 voice it takes is not cut: it fades out over 4 ms while the new note starts at once in a
-spare voice, so the ninth note is on time and nothing clicks. A tail longer than eight
+spare voice, so the ninth note is on time and nothing clicks. There are as many spare
+voices as voices, so a whole chord struck on a full instrument fades the voices it takes;
+only more than eight steals inside one 4 ms fade cut one, the quietest. A tail longer than eight
 notes apart still ends early: `hat(decay=...)` over 960 ms on sixteenths at 125 BPM,
 `tom(release=5000ms)` or `snare(wires=3000ms)` on quarter notes, a pad with a 2 s release
 under a run of sixteenths; it ends in a fade instead of a step. (A drum node is never
