@@ -992,10 +992,16 @@ and renders identically.
 `ladder(cutoff, resonance)` and the `bass` module's filter are one filter, and its `cutoff`
 is where its four poles are: where it resonates, where it sings by itself at resonance 1
 (within a cent, at any sample rate), and 12 dB down when there is no resonance (it is 3 dB
-down at 0.43 of the cutoff, as four poles in a row are). That holds up to 10 kHz. From
-there to the 20 kHz the range ends at, the poles go further than written, to past the top
-of the band, so that the end of the range is the filter open (1 dB down at 6.6 kHz, 4.7 dB
-at 15 kHz): over 10 kHz a cutoff says how open the filter is, not where it rings.
+down at 0.43 of the cutoff, as four poles in a row are). That holds at every cutoff with a
+resonance of 0.25 or more, and up to 10 kHz with less. With no resonance, from 10 kHz to
+the 20 kHz the range ends at the poles go further than written, to past the top of the
+band, so that the end of the range is the filter open (1 dB down at 6.6 kHz, 4.7 dB at
+15 kHz, where poles at 20 kHz leave it 3 and 12 dB down): there a cutoff says how open the
+filter is. Between no resonance and 0.25 they go part of the way, less the more resonance
+there is (0.4 of it at 0.05, an eighth at 0.1). With resonance the filter has to ring where
+the cutoff says, so nothing is moved, and its top is the one four poles at the cutoff
+give: at resonance 0.5 and a cutoff of 20 kHz the band sits 10 dB down (the resonance takes
+it, as at any cutoff: 8.2 dB at 10 kHz) with the peak above it, and 15 kHz is 0.5 dB down.
 
 Songs written before this was so were heard through a filter whose poles sat at about 1.87
 times the number written, and whose resonance stopped short of singing. To hear such a
@@ -1032,9 +1038,10 @@ It is a rule of thumb, not an identity, and these are its limits:
   `sets/hiperespacio/_t10.synth`'s scream, 5 kHz each); `keytrack` ends at 1, so one over
   0.53 has none; a resonance over 0.93 times the old top does not exist either, the old
   filter never sang.
-- **Over 10 kHz.** A sound whose old cutoff, envelope and key tracking together went over
-  5.3 kHz lands, times 1.87, where the new filter opens faster than written: it comes out
-  brighter than the rule says, not darker.
+- **Over 10 kHz.** A sound with a resonance under 0.25 whose old cutoff, envelope and key
+  tracking together went over 5.3 kHz lands, times 1.87, where the new filter opens faster
+  than written: it comes out brighter than the rule says, not darker. With more resonance
+  the rule holds to the top.
 
 No song in the repository has been rewritten this way: they play darker than they did, by
 about 0.9 octave at 100 Hz to 1.26 at 8 kHz, until someone decides.
@@ -1721,6 +1728,13 @@ Put it on a bus fed by the tracks you want to capture. On a track's own insert
 chain it captures that track alone, which is the freeze gesture rather than the
 resample one. The buffer is sized at compile time from the song's slowest tempo
 and allocated when the chain is built, so nothing is allocated while audio runs.
+
+Inside an `instrument { }` it is one window per voice, and an instrument holds
+sixteen voices (eight that play and eight for a stolen voice to fade out in), each
+with its window from the start: `capture(2)` at 120 BPM is 22.6 MB for that one
+instrument (1.4 MB a voice: four seconds, two channels), and each note starts by
+clearing its own. In a chain or on a bus it is one window, 1.4 MB. Unless each note
+has to hold its own loop, put it after the instrument, on the track.
 
 ## Sidechain
 

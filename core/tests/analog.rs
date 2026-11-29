@@ -1,7 +1,8 @@
 //! `analog`: two voices of one instrument are two voices.
 //!
-//! Without it two voices on one note are the same samples, and nothing but
-//! the oscillators' pitch moves over time. With it each voice card has its
+//! Without it two voices struck together on one note are the same samples,
+//! a note is what the moment it is struck at makes it whichever voice plays
+//! it, and nothing but the oscillators' pitch moves over time. With it each voice card has its
 //! own tuning, cutoff, envelope times and level, each note its own start, and
 //! cutoff, pulse width and level wander. These tests measure the sizes the
 //! docs state (`core/src/analog.rs`), that they scale with the setting, that
@@ -131,7 +132,7 @@ fn drift_reach(a: f32) -> f32 {
 }
 
 #[test]
-fn without_it_two_notes_are_the_same_samples() {
+fn without_it_a_note_is_its_moments_whichever_voice_plays_it() {
     let t = sine("");
     assert_eq!(t.analog, 0.0);
     let notes = eight_notes(&t, 0.5);
@@ -177,15 +178,47 @@ fn the_voices_are_tuned_apart_by_what_the_docs_say() {
     }
 }
 
+/// The same A4 struck once, and struck twice on the same sample: one voice,
+/// and two voices that have the note, the moment and the velocity in common
+/// and differ in nothing but which of the instrument's cards each is.
+fn one_and_two_voices(template: &GraphTemplate) -> (Vec<f32>, Vec<f32>) {
+    let play = |voices: usize| {
+        let mut inst = Instrument::new(template.clone());
+        for _ in 0..voices {
+            inst.note_on(69, 1.0);
+        }
+        run_by(&mut inst, secs(0.5), BLOCK_SIZE)
+    };
+    (play(1), play(2))
+}
+
 #[test]
-fn two_notes_struck_alike_are_no_longer_the_same_samples() {
-    let notes = eight_notes(&sine("analog 25%"), 0.5);
-    let a = &notes[0];
-    let b = &notes[1];
-    let diff: Vec<f32> = a.iter().zip(b).map(|(x, y)| x - y).collect();
-    // Two sines a few cents and some part of a cycle apart: the difference is
-    // as loud as either.
-    assert!(db(rms(&diff)) - db(rms(a)) > -20.0, "two voices {:.1} dB apart", db(rms(&diff)) - db(rms(a)));
+fn without_it_two_voices_struck_together_are_the_same_samples() {
+    let (one, two) = one_and_two_voices(&sine(""));
+    assert!(rms(&one) > 0.01, "the note is silent");
+    // The second voice is the first again: together they are it twice over,
+    // to the bit (a sum of two equal numbers is exact).
+    let apart = one.iter().zip(&two).filter(|(a, b)| **b != 2.0 * **a).count();
+    assert_eq!(apart, 0, "{apart} samples of two voices are not twice one voice's");
+}
+
+/// With it the second voice is another card: its own tuning, level and
+/// start. What it adds to the first is no longer the first again. (Two notes
+/// one after the other differ without `analog` as well, by where each finds
+/// its drift, -2 dB apart: that was what this test compared, and it could
+/// not fail.)
+#[test]
+fn with_it_two_voices_struck_together_are_two_voices() {
+    let (one, two) = one_and_two_voices(&sine("analog 25%"));
+    let second: Vec<f32> = two.iter().zip(&one).map(|(t, o)| t - o).collect();
+    let diff: Vec<f32> = second.iter().zip(&one).map(|(s, o)| s - o).collect();
+    let apart = db(rms(&diff)) - db(rms(&one));
+    eprintln!("the second voice is {apart:.1} dB from the first at 25%");
+    assert!(apart > -20.0, "the two voices are {apart:.1} dB apart");
+    // And it is a voice as loud as the first, give or take the cards'
+    // levels: not silence, and not something else.
+    let level = db(rms(&second)) - db(rms(&one));
+    assert!(level.abs() < 1.0, "the second voice is {level:+.1} dB against the first");
 }
 
 /// A filter rung by a click and left to ring: where it rings is its cutoff.
