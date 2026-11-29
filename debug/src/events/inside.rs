@@ -1277,7 +1277,7 @@ fn whole_decay(x: &[f32], from: usize, to: usize, start: usize, until: usize, hz
         return no_room;
     };
     let too_fast = |rate: f32| rate > 8.686 / (3.0 * smooth_ms);
-    let fast = Fig::No("as a whole it falls faster than its partials' beating against each other is averaged out");
+    let fast = Fig::No("as a whole it falls within 12 cycles of its pitch (or 12 ms): partials beating against each other are not averaged out in less");
     if let Some(st) = stages(&deep, -fit.slope as f64) {
         return if st.crossing_db() > -10.0 {
             Fig::No("two stages: the second takes over before the first has fallen 10 dB")

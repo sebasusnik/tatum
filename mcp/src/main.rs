@@ -335,7 +335,7 @@ fn tool_definitions() -> Vec<Value> {
         }),
         json!({
             "name": "tatum_events",
-            "description": "What each event of a sound is like inside, for events on no grid (pings, bubbles, drops, struck notes) over whatever bed runs under them: found where a band jumps over its own floor, then each read along its own partial: attack (10-90%) and how much sits above the resonance in its first 5 ms (a click reads high), decay in dB/ms and how exponential, pitch at the start and end with the bend and its shape, the -3 dB width and Q of the resonance, the partial against the rest of the event (clean reads high), 2nd and 3rd harmonics, level over the bed in its own band and against the whole mix (subtle reads low), left over right, side over mid and correlation, the energy left 50-400 ms after it beyond its own decay (reverb), and echoes (interval, loss per repeat). A figure outside its estimator's domain is not a number: it is a bound (`< -40 dB`, `> 172 Hz`; in JSON `median: null` with `at_most`/`at_least`) or `not measurable here` with the reason (JSON `why`); never steer by a bound as if it were a value. With under 3 events, or `sustained`, also what holds: third-octave spectrum, the partials of the steadiest stretch and how far and how fast each one's level and pitch move, beats, flux, width per octave. Always: what should not be in a render -- partials folded back from above Nyquist, DC, steps in the wave, a modulation that moves in stairs, a tone left in the quiet -- each in dB under the signal. `against` measures a second WAV the same way and returns both side by side, the rows outside the first file's own spread flagged (with under 4 events a side: past the measure's own error), and what differs most as advice, never from a bound or a missing figure: `path` is the reference, `against` is yours. Writes a PNG sheet with events of each file up close on the same time and frequency scales, at two resolutions, and their median level and pitch curves: open it. Render the sound alone (tatum_render with solo) to measure it; in a mix every figure includes what plays with it.",
+            "description": "What each event of a sound is like inside, for events on no grid (pings, bubbles, drops, struck notes) over whatever bed runs under them: found where a band jumps over its own floor, then each read along its own partial: attack (10-90%) and how much sits above the resonance in its first 5 ms (a click reads high), decay in dB/ms of its first stage and how exponential, a slower second stage under it (a reverb, a second envelope stage) with its level and rate, the decay of the whole sound with every partial together (what an FM bell, whose strongest partial changes, still has), pitch at the start and end with the bend and its shape, the -3 dB width and Q of the resonance, the partial against the rest of the event (clean reads high), 2nd and 3rd harmonics as lines over what lies beside them (noise struck with the event is a bound on them, not a harmonic), level over the bed in its own band and against the whole mix (subtle reads low), left over right, side over mid and correlation, the energy left 50-400 ms after it beyond its own decay (reverb), and echoes (interval, loss per repeat). A figure outside its estimator's domain is not a number: it is a bound (`< -40 dB`, `> 172 Hz`; in JSON `median: null` with `at_most`/`at_least`) or `not measurable here` with the reason (JSON `why`); never steer by a bound as if it were a value. With under 3 events, or `sustained`, also what holds: third-octave spectrum, the note or notes its partials fit (a chord is several notes), the partials of the steadiest stretch and how far and how fast each one's level and pitch move, beats, flux, width per octave. Two files' held figures are compared only when both hold (not struck or falling), their partials' swings only on the same note, and their spectra band by band (each against its own level) only on the same note or the same partials: a transposed patch is said to be another note, not an EQ. Always: what should not be in a render -- partials folded back from above Nyquist, DC, steps in the wave, a modulation that moves in stairs, a tone left in the quiet -- each in dB under the signal. `against` measures a second WAV the same way and returns both side by side, the rows outside the first file's own spread flagged (with under 4 events a side: past the measure's own error), and what differs most as advice, never from a missing figure, and from a bound only when the bound decides it (`< -30 dB` against `-19 dB`: at least 11 dB more): `path` is the reference, `against` is yours. Writes a PNG sheet with events of each file up close on the same time and frequency scales, at two resolutions, and their median level and pitch curves: open it. Render the sound alone (tatum_render with solo) to measure it; in a mix every figure includes what plays with it.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -665,8 +665,17 @@ fn tool_events(ctx: &Ctx, args: &Value) -> Result<String, String> {
         None => Ok(()),
     }
     .and_then(|()| events::draw::sheet(&a, &name_a, b.as_ref().map(|(n, r)| (r, n.as_str())), 6).save(&sheet));
-    // JSON stays one document: the sheet's path is not added to it.
-    if !json {
+    // JSON stays one document: the sheet's path, or why it was not
+    // written, goes in as its last member.
+    if json {
+        let member = match saved {
+            Ok(()) => format!(",\"sheet\":{}", Value::from(sheet.display().to_string())),
+            Err(e) => format!(",\"sheet\":null,\"sheet_error\":{}", Value::from(e)),
+        };
+        if let Some(end) = out.rfind('}') {
+            out.insert_str(end, &member);
+        }
+    } else {
         match saved {
             Ok(()) => out.push_str(&format!("sheet: {}\n", sheet.display())),
             Err(e) => out.push_str(&format!("sheet: not written ({e})\n")),
@@ -1263,6 +1272,9 @@ mod tests {
         assert!(v["a"]["events"].as_array().unwrap().len() >= 8, "{text}");
         assert_eq!(v["advice"].as_array().unwrap().len(), 0, "{text}");
         assert!(v["rows"].as_array().unwrap().iter().all(|r| r["flagged"] == false));
+        // In JSON the sheet's path is a member of the document.
+        assert!(v["sheet"].as_str().is_some_and(|p| p.ends_with("events_test/three.png")), "{text}");
+        assert!(c.render_dir.join("events_test/three.png").exists());
         // Only a WAV is read, and the sheet stays inside the render directory.
         for args in [
             json!({ "path": "/etc/passwd" }),
