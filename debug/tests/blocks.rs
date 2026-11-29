@@ -115,6 +115,31 @@ fn a_saw_keeps_its_top() {
 
 /// A sine has nothing to fold and is made as it always was: the FM
 /// operators, the kick and every sub are the samples they were.
+/// A saw or a square with a top to its band is as loud as the one it
+/// replaces and peaks higher: the way down from four times the rate rings
+/// past each edge, as any steep lowpass does, and this one's phase is not
+/// linear, which puts the ringing all on one side. About 3 dB over the old
+/// peak on a saw or a square (not the 1.5 dB first written down), 4.4 dB on a
+/// square at 7 kHz. It is headroom, not loudness: whatever comes after a raw
+/// oscillator (a `clip`, a `saturate`, a compressor) is driven that much harder
+/// by the edges.
+#[test]
+fn a_saw_is_as_loud_as_it_was_and_peaks_three_db_higher() {
+    for (wave, rms_ideal) in [(Waveform::Saw, (1.0f64 / 3.0).sqrt()), (Waveform::Square, 1.0)] {
+        for at in [110.0, 440.0, 1760.0] {
+            let x = osc(wave, scaled(at));
+            let rms = (x.iter().map(|v| (*v as f64).powi(2)).sum::<f64>() / x.len() as f64).sqrt();
+            let peak = x.iter().fold(0.0f64, |m, v| m.max(v.abs() as f64));
+            let (level, over) = (db(rms / rms_ideal), db(peak));
+            assert!(level.abs() < 0.3, "{wave:?} at {at} Hz: {level:+.2} dB against the ideal wave");
+            assert!(over > 2.0 && over < 3.6, "{wave:?} at {at} Hz peaks at {over:+.2} dB");
+        }
+    }
+    let x = osc(Waveform::Square, scaled(7040.0));
+    let over = db(x.iter().fold(0.0f64, |m, v| m.max(v.abs() as f64)));
+    assert!(over < 4.8, "a square at 7 kHz peaks at {over:+.2} dB");
+}
+
 #[test]
 fn a_sine_is_made_at_the_sample_rate_itself() {
     let mut o = Oscillator::new(Waveform::Sine, SAMPLE_RATE);
