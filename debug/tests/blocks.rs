@@ -336,6 +336,108 @@ fn the_ladder_opens_at_the_top_of_its_range() {
     }
 }
 
+/// What a quiet sine at `hz` comes out of the ladder at, in dB, once settled.
+fn ladder_passes(cutoff: f64, resonance: f32, hz: f64) -> f64 {
+    let mut f = LadderFilter::new(SAMPLE_RATE);
+    f.set_params(cutoff as f32, resonance);
+    let n = FS as usize;
+    let w = std::f64::consts::TAU * hz / FS;
+    let (mut re, mut im, mut all) = (0.0f64, 0.0f64, 0.0f64);
+    for i in 0..n {
+        let y = f.process((0.01 * (w * i as f64).sin()) as f32) as f64;
+        if i >= n / 2 {
+            let h = 1.0 - (std::f64::consts::TAU * (i - n / 2) as f64 / (n / 2) as f64).cos();
+            re += y * h * (w * i as f64).cos();
+            im += y * h * (w * i as f64).sin();
+            all += h;
+        }
+    }
+    db(2.0 * (re * re + im * im).sqrt() / all / 0.01)
+}
+
+/// The same for the ladder with its four poles on `cutoff` and the feedback
+/// that belongs there, worked out from its loop: four stages
+/// `g / (1 - (1 - g) z^-1)` at four times the rate, fed back one step late.
+/// It is the filter the ladder was at every cutoff before its top was
+/// opened, and is at every cutoff up to 10 kHz.
+fn poles_on_the_cutoff_pass(cutoff: f64, resonance: f64, hz: f64) -> f64 {
+    let cutoff = cutoff.min(0.49 * FS);
+    let w = std::f64::consts::TAU * cutoff / (4.0 * FS);
+    let t = (std::f64::consts::PI - w) / 4.0;
+    let half = (w / 2.0).sin();
+    let g = 2.0 * (t + w / 2.0).cos() * half / (w + t).sin();
+    let lost = 1.0 + 4.0 * (1.0 - g) * half * half / (g * g);
+    let feedback = resonance * 1.06 * lost * lost;
+    // One stage at `hz`: g / (1 - r (cos a - i sin a)).
+    let a = std::f64::consts::TAU * hz / (4.0 * FS);
+    let (dr, di) = (1.0 - (1.0 - g) * a.cos(), (1.0 - g) * a.sin());
+    let (sr, si) = (g * dr / (dr * dr + di * di), -g * di / (dr * dr + di * di));
+    let (s2r, s2i) = (sr * sr - si * si, 2.0 * sr * si);
+    let (s4r, s4i) = (s2r * s2r - s2i * s2i, 2.0 * s2r * s2i);
+    // 1 + feedback z^-1 G^4
+    let (lr, li) = (1.0 + feedback * (s4r * a.cos() + s4i * a.sin()), feedback * (s4i * a.cos() - s4r * a.sin()));
+    db((1.0 + resonance * 1.06) * ((s4r * s4r + s4i * s4i) / (lr * lr + li * li)).sqrt())
+}
+
+/// With resonance the top of the range is what it was with the poles on the
+/// cutoff, and never less. Opening it by moving the poles out at every
+/// resonance took the passband down with them: at resonance 0.5 and the
+/// cutoff at 20 kHz, 200 Hz came out at -13.8 dB where it had been -10.0,
+/// and 15 kHz at -12.5 where it had been -0.5, so the last octave of the
+/// knob was a fader. Now the poles move out only under resonance 0.25, less
+/// the more there is, with the feedback of the cutoff as written.
+#[test]
+fn the_ladders_top_is_no_less_open_with_resonance() {
+    let heard = [200.0, 3000.0, 6600.0, 10000.0, 15000.0].map(scaled);
+    for cutoff in [14000.0, 20000.0] {
+        for resonance in [0.0f32, 0.05, 0.1, 0.15, 0.2, 0.25, 0.5, 0.75, 0.95] {
+            for hz in heard {
+                let (now, on_it) =
+                    (ladder_passes(cutoff, resonance, hz), poles_on_the_cutoff_pass(cutoff, resonance as f64, hz));
+                // Past 0.94 it sings by itself and the `tanh`s take a little
+                // off everything else.
+                let slack = if resonance > 0.9 { 0.5 } else { 0.25 };
+                assert!(
+                    now > on_it - slack,
+                    "cutoff {cutoff}, resonance {resonance}: {hz:.0} Hz passes at {now:.2} dB, {on_it:.2} with the poles on the cutoff"
+                );
+                if resonance >= 0.25 {
+                    assert!(
+                        now < on_it + slack,
+                        "cutoff {cutoff}, resonance {resonance}: {hz:.0} Hz passes at {now:.2} dB, not the {on_it:.2} of poles on the cutoff"
+                    );
+                }
+            }
+        }
+    }
+    // With none it is more open than that at the end of the knob, by decibels.
+    for (hz, by) in [(heard[2], 1.0), (heard[3], 2.0), (heard[4], 3.0)] {
+        let (now, on_it) = (ladder_passes(20000.0, 0.0, hz), poles_on_the_cutoff_pass(20000.0, 0.0, hz));
+        assert!(now > on_it + by, "cutoff 20 kHz, no resonance: {hz:.0} Hz passes at {now:.2} dB against {on_it:.2}");
+    }
+    // The last octave of the knob is not a fader: at any resonance what it
+    // takes off the bottom of the band from 10 kHz to 20 kHz is the 2 dB the
+    // growing feedback always took, and each step of the way is small.
+    for resonance in [0.0f32, 0.1, 0.25, 0.5, 0.75, 0.95] {
+        let at_knee = ladder_passes(10000.0, resonance, heard[0]);
+        let mut last = at_knee;
+        let mut cutoff = 10000.0f64;
+        while cutoff < 20000.0 {
+            cutoff = (cutoff * 1.1).min(20000.0);
+            let here = ladder_passes(cutoff, resonance, heard[0]);
+            assert!(
+                (here - last).abs() < 0.6,
+                "resonance {resonance}: 200 Hz goes {last:.2} to {here:.2} dB at cutoff {cutoff:.0}"
+            );
+            last = here;
+        }
+        assert!(
+            last > at_knee - 2.6,
+            "resonance {resonance}: 200 Hz is {at_knee:.2} dB at 10 kHz and {last:.2} at 20 kHz"
+        );
+    }
+}
+
 /// With its cutoff thrown anywhere in its range on every sample, the top
 /// included, at full resonance and with noise at full scale coming in, the
 /// ladder stays where the `tanh`s hold it.
@@ -346,18 +448,25 @@ fn the_ladder_holds_with_its_cutoff_thrown_about() {
         rng = rng.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
         (rng >> 8) as f32 / (1 << 24) as f32
     };
-    let mut f = LadderFilter::new(SAMPLE_RATE);
-    f.set_params(1000.0, 1.0);
-    let mut top = 0.0f32;
-    for i in 0..(FS as usize * 4) {
-        // Half the time over the whole range, half in its top octave.
-        let cutoff = if i % 2 == 0 { 20.0 * 1000f32.powf(draw()) } else { 10000.0 + 10000.0 * draw() };
-        f.set_cutoff(cutoff);
-        let y = f.process(2.0 * draw() - 1.0);
-        assert!(y.is_finite(), "sample {i}: {y}");
-        top = top.max(y.abs());
+    // At every resonance: under 0.25 the poles are placed by the resonance
+    // as well as the cutoff. `None` throws the resonance about too.
+    for resonance in [Some(0.0f32), Some(0.1), Some(0.24), Some(0.25), Some(0.5), Some(0.95), Some(1.0), None] {
+        let mut f = LadderFilter::new(SAMPLE_RATE);
+        f.set_params(1000.0, resonance.unwrap_or(1.0));
+        let mut top = 0.0f32;
+        for i in 0..(FS as usize * 2) {
+            // Half the time over the whole range, half in its top octave.
+            let cutoff = if i % 2 == 0 { 20.0 * 1000f32.powf(draw()) } else { 10000.0 + 10000.0 * draw() };
+            match resonance {
+                Some(_) => f.set_cutoff(cutoff),
+                None => f.set_params(cutoff, draw()),
+            }
+            let y = f.process(2.0 * draw() - 1.0);
+            assert!(y.is_finite(), "resonance {resonance:?}, sample {i}: {y}");
+            top = top.max(y.abs());
+        }
+        assert!(top < 3.0, "resonance {resonance:?}: it reaches {top}");
     }
-    assert!(top < 3.0, "it reaches {top}");
 }
 
 /// Its four times the rate is real: what a loud sine makes in it past half
@@ -503,6 +612,54 @@ fn a_shaper_leaves_and_enters_bypass_without_a_skip() {
         let rms = |x: &[f32]| (x.iter().map(|v| (*v as f64).powi(2)).sum::<f64>() / x.len() as f64).sqrt();
         let diff = db(rms(&moved[mid.clone()]) / rms(&wire[mid]));
         assert!(diff.abs() < 0.2, "{node}: {diff:+.2} dB with the wet up");
+    }
+}
+
+/// A wet that only touches nothing, a knob jittering between its two lowest
+/// values or an `auto` grazing zero, does not send the dry side across and
+/// back each time. Every crossing blends the sound with its late copy for
+/// 5 ms, a notch in the top while it lasts: with the wet turned on and off
+/// every 5 ms a sine at 6.4 kHz was 3.1 dB down on average and dipped to
+/// -12 dB. The dry side now starts back only after the wet has rested at
+/// nothing for a quarter of a second.
+#[test]
+fn a_wet_jittering_at_nothing_does_not_notch_the_top() {
+    use tatum_core::song_engine::SongEngine;
+    for node in ["saturate(0.1, wet=0.0)", "clip(1.0, wet=0.0)"] {
+        let hz = scaled(6400.0);
+        let src = format!(
+            "tempo 120\ninstrument n {{\n  fixosc sine({hz}) as src\n  src > adsr(0.001, 0.1, 1.0, 0.1) as amp\n  amp > out\n}}\n\
+             pattern p {{ C3 ..*63 }}\ntrack t {{ play p using n level 0.05 out > {node} > master }}\n"
+        );
+        let every = (0.005 * FS) as usize;
+        let play = |jitter: bool| {
+            let mut e = SongEngine::from_source(&src).unwrap_or_else(|e| panic!("{e}"));
+            e.set_output_gain(1.0);
+            e.start();
+            let (mut l, mut r) = (vec![0.0f32; every], vec![0.0f32; every]);
+            let mut x = Vec::new();
+            for turn in 0..300 {
+                if jitter && turn >= 40 {
+                    assert!(e.set_node_wet(0, 0, if turn % 2 == 0 { 0.01 } else { 0.0 }));
+                }
+                e.process_block_stereo(&mut l, &mut r);
+                x.extend_from_slice(&l);
+            }
+            x
+        };
+        let (wire, moved) = (play(false), play(true));
+        let rms = |x: &[f32]| (x.iter().map(|v| (*v as f64).powi(2)).sum::<f64>() / x.len() as f64).sqrt();
+        // From a tenth of a second after the jitter starts to the end.
+        let from = 60 * every;
+        let whole = db(rms(&moved[from..]) / rms(&wire[from..]));
+        assert!(whole.abs() < 0.3, "{node}: {whole:+.2} dB with the wet jittering at nothing");
+        let window = (FS / 700.0) as usize;
+        let lowest = moved[from..]
+            .chunks_exact(window)
+            .zip(wire[from..].chunks_exact(window))
+            .map(|(m, w)| db(rms(m) / rms(w)))
+            .fold(f64::MAX, f64::min);
+        assert!(lowest > -1.0, "{node}: it dips to {lowest:+.1} dB with the wet jittering at nothing");
     }
 }
 
