@@ -193,7 +193,7 @@ impl SongInstrument {
 
     pub(super) fn set_bpm(&mut self, bpm: f32) {
         match self {
-            Self::Graph(_) => {} // Graph instruments don't have BPM
+            Self::Graph(inst) => inst.set_bpm(bpm),
             Self::Bass(m) => m.set_bpm(bpm),
             Self::Fm(m) => m.set_bpm(bpm),
             Self::Keys(m) => m.set_bpm(bpm),

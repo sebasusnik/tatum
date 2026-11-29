@@ -72,6 +72,10 @@ pub struct GraphTemplate {
     /// One bit per node that has to be told each note's number and moment:
     /// `rand`, `wander`, `dust`. 0 for a graph without them.
     pub random_mask: u32,
+    /// One bit per node whose sweep is written in bars and has to be told
+    /// the tempo: a `phaser`, `vowel` or `autopan` with `bars=`. 0 for a
+    /// graph without them.
+    pub tempo_mask: u32,
     /// Samples a note written `~note` takes to slide to its pitch without
     /// starting again; 0, the instrument does not slide and the note starts
     /// anew. From an oscillator's `glide=`.
@@ -91,7 +95,8 @@ pub struct GraphTemplate {
     /// where a ratio a few cents off or a phase left to chance is a different
     /// timbre and not a detune; and one with a pitch envelope, whose attack
     /// is its start. These keep their phase and take only the tuning of the
-    /// whole voice.
+    /// whole voice. With or without `analog` they share one drift, so the
+    /// voice drifts and the ratio holds.
     pub locked_mask: u32,
 }
 
@@ -459,6 +464,14 @@ impl GraphBuilder {
             }
         });
 
+        let tempo_mask = self.specs[..node_count as usize].iter().enumerate().fold(0u32, |m, (i, spec)| {
+            if spec.follows_tempo() {
+                m | 1 << i
+            } else {
+                m
+            }
+        });
+
         let mut filter_mask = 0u32;
         let mut pulse_mask = 0u32;
         let mut locked_mask = 0u32;
@@ -533,6 +546,7 @@ impl GraphBuilder {
             output_gain: 1.0,
             mod_masks,
             random_mask,
+            tempo_mask,
             glide_samples: 0,
             analog: 0.0,
             seed: 0,

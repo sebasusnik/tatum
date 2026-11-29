@@ -15,6 +15,8 @@ pub struct Frames {
     pub jump: Vec<f32>,
     /// The biggest step in it: a jump in the value itself, see `push`.
     pub step: Vec<f32>,
+    /// The biggest pair of opposite bends in it, a step or a steep edge.
+    pub edge: Vec<f32>,
     pub power: Vec<f32>,
     pub low: Vec<f32>,
     pub high: Vec<f32>,
@@ -22,7 +24,9 @@ pub struct Frames {
     high_pass: [Biquad; 2],
     cur_jump: f32,
     cur_step: f32,
-    last_bend: f32,
+    cur_edge: f32,
+    /// The three bends before this sample's, oldest first.
+    bends: [f32; 3],
     cur_sq: f64,
     cur_low: f64,
     cur_high: f64,
@@ -38,6 +42,7 @@ impl Default for Frames {
         Frames {
             jump: Vec::new(),
             step: Vec::new(),
+            edge: Vec::new(),
             power: Vec::new(),
             low: Vec::new(),
             high: Vec::new(),
@@ -45,7 +50,8 @@ impl Default for Frames {
             high_pass: [hp.clone(), hp],
             cur_jump: 0.0,
             cur_step: 0.0,
-            last_bend: 0.0,
+            cur_edge: 0.0,
+            bends: [0.0; 3],
             cur_sq: 0.0,
             cur_low: 0.0,
             cur_high: 0.0,
@@ -73,15 +79,27 @@ impl Frames {
         self.p1 = x;
         // A step is the value itself jumping: the wave bends one way to make
         // the jump and straight back the other to carry on as it was, two
-        // opposite bends of the same size on two samples running. A corner
-        // (a slope changing: an envelope turning) bends once. So the smaller
-        // of two opposite bends is the height of a step and nearly nothing
-        // for a corner, and a voice cut off under seven others shows as a
-        // step though the corner it makes is small beside the sound.
-        if bend * self.last_bend < 0.0 {
-            self.cur_step = self.cur_step.max(bend.abs().min(self.last_bend.abs()));
+        // opposite bends of the same size on two samples running, with the
+        // wave going its own way on the samples either side. A corner (a
+        // slope changing: an envelope turning) bends once. The edge of a saw
+        // or a square that a filter has rounded bends twice as well, where it
+        // stops speeding up and starts slowing down, but it takes several
+        // samples to fall and bends as much before and after that pair as in
+        // it. So the smaller of two opposite bends, less the larger of the
+        // bends beside them, is the height of a step, and nearly nothing for
+        // a corner or a rounded edge; a voice cut off under seven others
+        // shows as a step though the corner it makes is small beside the
+        // sound. Judged one sample late, when the bend after the pair is known.
+        // The pair as it is, without looking beside it, is kept too: it is
+        // what a step has to stand above in its neighbourhood, since the
+        // edges of the wave around it are what would mask it.
+        let [b0, b1, b2] = self.bends;
+        if b1 * b2 < 0.0 {
+            let pair = b1.abs().min(b2.abs());
+            self.cur_edge = self.cur_edge.max(pair);
+            self.cur_step = self.cur_step.max(pair - b0.abs().max(bend.abs()));
         }
-        self.last_bend = bend;
+        self.bends = [b1, b2, bend];
         let bend = bend.abs();
         self.cur_jump = self.cur_jump.max(bend);
         self.cur_sq += (x * x) as f64;
@@ -90,6 +108,8 @@ impl Frames {
             self.jump.push(self.cur_jump);
             self.step.push(self.cur_step);
             self.cur_step = 0.0;
+            self.edge.push(self.cur_edge);
+            self.cur_edge = 0.0;
             self.power.push((self.cur_sq / FRAME as f64) as f32);
             self.low.push((self.cur_low / FRAME as f64) as f32);
             self.high.push((self.cur_high / FRAME as f64) as f32);
@@ -209,9 +229,9 @@ const MERGE: usize = 30;
 /// sound it sits in: one voice of eight cut dead is a step 30 dB under the
 /// other seven, and every `UNDER_SOUND` corner test let it through (a run of
 /// notes with long releases ticked 34 times in 8 s and none was reported).
-/// It has to be this tall on its own, stand this far above every step near
-/// it (a saw, a square or noise are steps all the time), and be this much of
-/// the level around it.
+/// It has to be this tall on its own, stand this far above every step and
+/// steep edge near it (a saw, a square or noise are steps all the time), and
+/// be this much of the level around it.
 const MIN_STEP_DB: f32 = -66.0;
 const STEP_STANDS_OUT: f32 = 8.0; // 18 dB
 const STEP_UNDER_SOUND: f32 = 0.0125; // -38 dB
@@ -240,7 +260,7 @@ pub fn clicks(f: &Frames) -> Vec<Click> {
         };
         let (j, s) = (f.jump[i], f.step[i]);
         let corner = j >= floor && j >= near(&f.jump) * STANDS_OUT;
-        let step = s >= step_floor && s >= near(&f.step) * STEP_STANDS_OUT;
+        let step = s >= step_floor && s >= near(&f.edge) * STEP_STANDS_OUT;
         if !corner && !step {
             continue;
         }

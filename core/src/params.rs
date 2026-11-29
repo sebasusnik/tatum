@@ -496,7 +496,7 @@ pub const BASS_PARAMS: &[ParamSpec] = &[
         Range::Unit,
         0.433677,
         BASS_CUTOFF,
-        "Ladder filter cutoff, exponential 20Hz..20kHz (0.25 ≈ 110Hz, 0.5 ≈ 630Hz, 0.75 ≈ 3.5kHz)"
+        "Ladder filter cutoff, exponential 20Hz..20kHz (0.25 ≈ 110Hz, 0.5 ≈ 630Hz, 0.75 ≈ 3.5kHz); from 10kHz (0.9) up it opens faster than written, wide open at the top"
     ),
     spec!(
         "cutoff_env",

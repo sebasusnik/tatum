@@ -8,6 +8,10 @@ use crate::graph::node::{ChainStep, NodeKind};
 /// How far a wet moves in a sample: across its whole travel in 10 ms.
 const WET_STEP: f32 = 1.0 / (0.010 * crate::SAMPLE_RATE);
 
+/// How far a shaper's dry side moves in a sample between the sound itself
+/// and its late copy: all the way in 5 ms. See `FxChain::late`.
+const LATE_STEP: f32 = 1.0 / (0.005 * crate::SAMPLE_RATE);
+
 /// FX chain processing helper: a chain of NodeKind applied in series.
 pub(super) struct FxChain {
     pub(super) nodes: Vec<NodeKind>,
@@ -23,6 +27,17 @@ pub(super) struct FxChain {
     /// Without this a delay or reverb resumes with whatever it was holding
     /// when it was switched out, which arrives as a stale burst.
     bypassed: Vec<bool>,
+    /// For a node that is a few samples late (`saturate`, `clip`: they run
+    /// at four times the rate): how much of the dry side of its blend is the
+    /// late copy of the sound, 0 to 1. At any wet above nothing the dry side
+    /// has to be that copy whole, or the two comb; bypassed, the sound passes
+    /// as it is. So this crosses from one to the other over 5 ms as the node
+    /// leaves bypass, and back before it enters it, by time and not by how
+    /// much wet there is: a wet held at 1% is as much in step as one at 50%.
+    /// (It used to follow the wet, all the way at 2%: a knob resting under
+    /// that left the track through a comb, 39 dB down at 6.4 kHz at 1%.)
+    /// 0 for every other kind of node, always.
+    late: Vec<f32>,
 }
 
 impl FxChain {
@@ -31,7 +46,11 @@ impl FxChain {
         let nodes = steps.iter().map(|s| s.spec.instantiate_in_chain(slowest_bpm)).collect();
         let wet: Vec<f32> = steps.iter().map(|s| s.wet).collect();
         let bypassed = steps.iter().map(|s| s.wet <= 0.0).collect();
-        Self { nodes, target: wet.clone(), wet, bypassed }
+        let nodes: Vec<NodeKind> = nodes;
+        // A node that starts with some wet starts in step: there is no sound
+        // yet for its dry side to cross over.
+        let late = nodes.iter().zip(&wet).map(|(n, w)| if n.is_late() && *w > 0.0 { 1.0 } else { 0.0 }).collect();
+        Self { nodes, target: wet.clone(), wet, bypassed, late }
     }
 
     /// Set one node's dry/wet by position. Returns false if there is no such
@@ -64,7 +83,9 @@ impl FxChain {
             // effect that is switched off has to cost nothing, or a rig with a
             // full chain on every voice is unaffordable. Arriving there, it
             // is cleared, so it does not resume with a stale burst.
-            if wet <= 0.0 {
+            // A late node on its way into bypass runs on with no wet until
+            // its dry side is back on the sound itself.
+            if wet <= 0.0 && self.late[i] <= 0.0 {
                 if target <= 0.0 && !self.bypassed[i] {
                     node.reset();
                     self.bypassed[i] = true;
@@ -74,8 +95,20 @@ impl FxChain {
             let (wl, wr) = node.process_stereo(vl, vr);
             if wet >= 1.0 {
                 (vl, vr) = (wl, wr);
+                // Fully wet there is no dry side: when the wet comes down
+                // again it is the late copy from the first sample.
+                if node.is_late() {
+                    self.late[i] = 1.0;
+                }
             } else {
-                (vl, vr) = node.dry_for_blend((vl, vr), wet);
+                if let Some((ll, lr)) = node.late_dry() {
+                    let by = if wet > 0.0 { self.late[i] + LATE_STEP } else { self.late[i] - LATE_STEP };
+                    let by = by.clamp(0.0, 1.0);
+                    self.late[i] = by;
+                    // A smooth step, so the crossing has no corner at its ends.
+                    let by = by * by * (3.0 - 2.0 * by);
+                    (vl, vr) = (vl + (ll - vl) * by, vr + (lr - vr) * by);
+                }
                 vl += (wl - vl) * wet;
                 vr += (wr - vr) * wet;
             }
