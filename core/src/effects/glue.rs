@@ -136,9 +136,16 @@ impl Glue {
         }
     }
 
+    /// Its reading of the level is exactly nothing: where silence has to
+    /// leave it, not on a subnormal.
+    pub fn level_is_at_rest(&self) -> bool {
+        self.level == 0.0
+    }
+
     #[inline]
     fn gain(&mut self, power: f32) -> f32 {
-        self.level += (power - self.level) * rate_const::LEVEL;
+        // Flushed: in silence it would fall for ever through the subnormals.
+        self.level = math::flush(self.level + (power - self.level) * rate_const::LEVEL);
         if power > FLOOR {
             // Until there is a fifth of a second of sound to average, the
             // average of what there is: the first hit of a song is its own

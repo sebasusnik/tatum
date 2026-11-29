@@ -508,3 +508,23 @@ fn a_live_edit_of_the_glue_does_not_step_the_level() {
     let settled = db(rms(&edited[later..later + w]) / rms(&still[later..later + w]));
     assert!(settled > 0.2 && settled < 1.2, "glue(90%) against glue(100%), settled: {settled} dB");
 }
+
+/// After a sound, in silence, what it holds reaches zero and stays there:
+/// it is not left falling through the subnormals, which cost a processor
+/// many times a normal number on every sample. The slow stage takes longest
+/// (1.5 s a step of 8.7 dB): a minute and a half covers it.
+#[test]
+fn glue_is_not_left_on_denormals_in_silence() {
+    let mut g = Glue::new(0.5);
+    for v in hits(secs(1.0), 0.1) {
+        g.process_stereo(v, v);
+    }
+    for _ in 0..secs(1.0) {
+        g.process_stereo(0.0, 0.0);
+    }
+    assert!(g.level_is_at_rest(), "a second into silence the level reading has not reached zero");
+    for _ in 0..secs(90.0) {
+        g.process_stereo(0.0, 0.0);
+    }
+    assert_eq!(g.reduction_db(), 0.0, "still taking {} dB after a minute and a half of silence", g.reduction_db());
+}
