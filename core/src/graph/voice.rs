@@ -8,9 +8,12 @@ use crate::{BLOCK_SIZE, MAX_VOICES};
 
 /// Voices kept beyond the ones that play, for a stolen voice to fade out in
 /// while the note that took its place starts in another: the new note is not
-/// late and the old one is not cut. With every spare busy fading, the one
-/// nearest its end is taken as it is.
-pub const SPARE_VOICES: usize = 4;
+/// late and the old one is not cut. As many as the voices that play, so a
+/// whole chord struck on a full instrument finds every voice it steals a
+/// place to fade in. With every spare busy fading (more than `MAX_VOICES`
+/// steals inside one fade), the quietest of the fading ones is taken as it
+/// is: of notes struck on one sample that is one that has not sounded yet.
+pub const SPARE_VOICES: usize = MAX_VOICES;
 const POOL: usize = MAX_VOICES + SPARE_VOICES;
 
 /// How long a stolen voice takes to fade: 4 ms, as samples.
@@ -310,15 +313,16 @@ impl Instrument {
             let victim = quietest.map(|(i, _)| i).or(oldest.map(|(i, _)| i)).unwrap_or(0);
             self.voices[victim].steal();
         }
-        // A free voice; with none, the fading voice nearest its end.
+        // A free voice; with none, the quietest of the fading ones (the
+        // first of equals): what is cut is the least there is to cut.
         let idx = self.voices.iter().position(|v| !v.active).unwrap_or_else(|| {
-            let mut nearest = (0usize, u32::MAX);
+            let mut quietest = (0usize, f32::INFINITY);
             for (i, v) in self.voices.iter().enumerate() {
-                if v.fade_left > 0 && v.fade_left < nearest.1 {
-                    nearest = (i, v.fade_left);
+                if v.fade_left > 0 && v.level < quietest.1 {
+                    quietest = (i, v.level);
                 }
             }
-            nearest.0
+            quietest.0
         });
         self.voices[idx].init(&self.template, note, velocity);
         let hit = self.hits;
@@ -535,11 +539,14 @@ impl Instrument {
                 for (o, &b) in output[..len].iter_mut().zip(self.node_bufs[out_idx][..len].iter()) {
                     voice.fade_left -= 1;
                     let t = voice.fade_left as f32 / STEAL_FADE as f32;
-                    *o += b * vel * (t * t * (3.0 - 2.0 * t));
+                    let x = b * vel * (t * t * (3.0 - 2.0 * t));
+                    *o += x;
+                    level = math::abs(x).max(level * LEVEL_FALL);
                     if voice.fade_left == 0 {
                         break;
                     }
                 }
+                voice.level = level;
                 if voice.fade_left == 0 {
                     voice.active = false;
                     voice.held = false;
