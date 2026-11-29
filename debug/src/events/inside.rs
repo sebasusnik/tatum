@@ -120,6 +120,11 @@ pub struct Inside {
     /// dB/ms. With none found, the level is a bound: none over it.
     pub stage2_db: Fig,
     pub stage2_decay_db_ms: Fig,
+    /// How fast the whole sound falls, every partial together (its power
+    /// from 20 Hz up), dB/ms: what a sound whose strongest partial changes
+    /// as it falls (an FM bell) still has. Its first stage when it falls in
+    /// two; withheld when its partials do not fall together as one decay.
+    pub whole_decay_db_ms: Fig,
     /// The pitch as read, for the sheet and the other checks.
     pub start_hz: f32,
     pub end_hz: f32,
@@ -389,9 +394,16 @@ struct Bed {
     mean: Vec<f64>,
     spread: Vec<f64>,
     frames: usize,
+    /// Something louder was dying away in the 0.6 s before: the bed is
+    /// read from the last 0.2 s only.
+    after_another: bool,
 }
 
-/// The frames whose window ends before sample `before`, up to 0.6 s of them.
+/// The frames whose window ends before sample `before`, up to 0.6 s of
+/// them. When the last third of that holds under a quarter of the power of
+/// the first two (the event before this one is in it, dying away), the bed
+/// is the last third alone: what the earlier event has left by then is
+/// what this one starts on, and what it was at its loudest is not.
 fn bed_spectrum(s: &Stft, before: usize) -> Option<Bed> {
     let last = (before.checked_sub(s.size / 2)? / s.hop).min(s.frames() - 1);
     let count = ((0.6 / s.frame_s()) as usize).max(8).min(last + 1);
@@ -399,6 +411,12 @@ fn bed_spectrum(s: &Stft, before: usize) -> Option<Bed> {
         return None;
     }
     let first = last + 1 - count;
+    let third = (count / 3).max(6);
+    let power = |a: usize, b: usize| -> f64 {
+        (a..=b).map(|u| s.row(u).iter().map(|p| *p as f64).sum::<f64>()).sum::<f64>() / (b + 1 - a) as f64
+    };
+    let after_another = count >= 2 * third && power(last + 1 - third, last) < 0.25 * power(first, last - third);
+    let (first, count) = if after_another { (last + 1 - third, third) } else { (first, count) };
     let mut mean = vec![0.0f64; s.bins];
     let mut sq = vec![0.0f64; s.bins];
     for u in first..=last {
@@ -417,7 +435,7 @@ fn bed_spectrum(s: &Stft, before: usize) -> Option<Bed> {
             (1.5 * (q / n - *m * *m).max(0.0).sqrt()).max(0.05 * *m)
         })
         .collect();
-    Some(Bed { mean, spread, frames: count })
+    Some(Bed { mean, spread, frames: count, after_another })
 }
 
 /// A sum of `(power - bed)` over frames and bins, with the variance a
@@ -562,9 +580,33 @@ pub(crate) fn read(c: &Ctx, ridge: &Ridge, over_floor_db: f32, onsets: &[(usize,
     };
     let attack = (cross(t90, at(0.9)) - cross(t10 + 1, at(0.1))).max(0.0) * 1000.0 / SR;
     let start = wa + t10 + 1;
+    // Several partials in the attack's band beat against each other at
+    // their spacing (the sidebands of an FM bell, 264 Hz apart, rise to a
+    // crest in a millisecond and a half however the sound starts): the
+    // band resolves no attack under eight tenths of the period of the
+    // closest two that started with the event within 14 dB of its
+    // strongest.
+    let beat_floor_ms = {
+        let u = ((start + s.size / 4) / hop).min(s.frames() - 1);
+        let was = (start.saturating_sub(s.size / 2) / hop).min(u);
+        let (ka, kb) = (s.bin(0.5 * f_on).max(1), s.bin(wide_hi).min(s.bins - 2));
+        let top = (ka..=kb).map(|k| s.at(u, k)).fold(0.0f32, f32::max);
+        let strong: Vec<usize> = (ka..=kb)
+            .filter(|&k| {
+                let p = s.at(u, k);
+                p >= 0.04 * top
+                    && p >= s.at(u, k - 1)
+                    && p > s.at(u, k + 1)
+                    && p >= 10.0 * c.floor.at(u, k)
+                    && (was == u || p >= 4.0 * s.at(was, k))
+            })
+            .collect();
+        let closest = strong.windows(2).map(|w| w[1] - w[0]).filter(|d| *d >= 3).min();
+        closest.map_or(0.0, |d| 800.0 / (d as f32 * s.bin_hz()))
+    };
     let attack_ms = if 0.1 * (wp - w_bed) < 3.0 * w_stray {
         Fig::No("its start is within 20 dB of the bed in its band: the 10% point is in the bed")
-    } else if attack < 1.25 * attack_floor_ms(f_on) {
+    } else if attack < 1.25 * attack_floor_ms(f_on).max(beat_floor_ms) {
         // The band cannot rise faster than this at this pitch: the truth is
         // anywhere under what was read.
         Fig::AtMost(attack)
@@ -1024,10 +1066,33 @@ pub(crate) fn read(c: &Ctx, ridge: &Ridge, over_floor_db: f32, onsets: &[(usize,
         // What the partial's own onset puts above 1.5 f: its skirt from half
         // its frequency out (and from 2.5 f out of its mirror image).
         let own = energy * (skirt(tau, ramp, 0.5 * f_on as f64, 1e9) + skirt(tau, ramp, 2.5 * f_on as f64, 1e9)) * 0.5;
+        // What is above the resonance all along is no burst: a saw's or a
+        // pulse's harmonics are there for as long as the note is. What the
+        // band above holds 10 to 15 ms on, brought back to the start in
+        // the proportion the event itself (its wide band) fell or rose in
+        // between, is taken off; a burst is what the start holds beyond it.
+        let (la, lb) = (w_rel(start + 2 * five), w_rel(start + 3 * five));
+        let wide_power = |a: usize, b: usize| wide[a..b.max(a)].iter().map(|v| (*v as f64).powi(2)).sum::<f64>();
+        let (first, later) = (wide_power(a, b), wide_power(la, lb));
+        let lasting = if lb > la && later > 0.01 * first && first > 0.0 {
+            Some((power(&above, la, lb) - mean).max(0.0) * first / later)
+        } else {
+            None
+        };
         if it <= 0.0 || !stray.is_finite() {
             Fig::No("nothing of the resonance in its first 5 ms, or no bed before it to take off")
         } else {
-            share_db(power(&above, a, b) - mean - own, 3.0 * stray + 0.5 * own + 1e-7 * it, it)
+            let raw = power(&above, a, b) - mean - own;
+            let unsure = 3.0 * stray + 0.5 * own + 1e-7 * it;
+            match lasting {
+                Some(l) => share_db(raw - l, unsure + 0.25 * l + 3.0 * stray * first / later, it),
+                // Over within 10 ms: what is above it cannot be told from
+                // its harmonics, and is at most a burst.
+                None => match share_db(raw, unsure, it) {
+                    Fig::Value(v) => Fig::AtMost(v),
+                    other => other,
+                },
+            }
         }
     };
 
@@ -1069,6 +1134,8 @@ pub(crate) fn read(c: &Ctx, ridge: &Ridge, over_floor_db: f32, onsets: &[(usize,
     // What is left after it, beyond what its own decay still leaves.
     let rate_se = stages.as_ref().map(|st| 0.01 * st.r1);
     let tail_db = tail(&level, bed_part, begin, pk_i, pk, direct_end, fit, decay_db_ms, &points, rate_se, cutoff, ramp);
+
+    let whole_decay_db_ms = whole_decay(c.mono, from, to, start, until, f_mid);
 
     let curve_from = begin.saturating_sub(samples(10.0));
     let curve: Vec<f32> = (curve_from..=end.max(curve_from))
@@ -1123,6 +1190,7 @@ pub(crate) fn read(c: &Ctx, ridge: &Ridge, over_floor_db: f32, onsets: &[(usize,
             decay_r2,
             stage2_db,
             stage2_decay_db_ms,
+            whole_decay_db_ms,
             start_hz,
             end_hz,
             bend_st,
@@ -1154,6 +1222,79 @@ pub(crate) fn read(c: &Ctx, ridge: &Ridge, over_floor_db: f32, onsets: &[(usize,
             pitch,
         },
     })
+}
+
+/// The fall of the whole sound from `start` to `until`: its power from
+/// 20 Hz up (an analytic signal's, so one partial leaves no ripple),
+/// averaged over four cycles of `hz` (4 to 40 ms; partials beat against
+/// each other faster than that or are not told apart), the level before
+/// it taken off. A line through its first 30 dB when every reading is
+/// within 1 dB of it; the first of two stages when two are found.
+fn whole_decay(x: &[f32], from: usize, to: usize, start: usize, until: usize, hz: f32) -> Fig {
+    let smooth_ms = (4000.0 / hz.max(1.0)).clamp(4.0, 40.0);
+    let smooth = samples(smooth_ms).max(2);
+    let z = band(&x[from..to], 20.0, 0.47 * SR);
+    let mut sum = vec![0.0f64; z.len() + 1];
+    for (i, v) in z.iter().enumerate() {
+        sum[i + 1] = sum[i] + (v.0 as f64).powi(2) + (v.1 as f64).powi(2);
+    }
+    let mean = |a: usize, b: usize| {
+        (sum[b.min(z.len())] - sum[a.min(z.len())]) / (b.min(z.len()) - a.min(z.len())).max(1) as f64
+    };
+    let level = |i: usize| mean(i.saturating_sub(smooth / 2), i + smooth / 2 + 1);
+    let (a, b) = (start - from, (until - from).saturating_sub(smooth).min(z.len().saturating_sub(smooth)));
+    let bed_b = a.saturating_sub(smooth);
+    let bed_a = bed_b.saturating_sub(samples(120.0));
+    let bed = if bed_b > bed_a + samples(20.0) { mean(bed_a, bed_b) } else { 0.0 };
+    let step = (smooth / 4).max(1);
+    let no_room = Fig::No("it falls under 10 dB as a whole before the bed or the next event");
+    if b <= a + 8 * step {
+        return no_room;
+    }
+    let (pk_i, pk) = (a..(a + samples(300.0)).min(b)).step_by(step).fold((a, 0.0f64), |m, i| {
+        let v = level(i) - bed;
+        if v > m.1 {
+            (i, v)
+        } else {
+            m
+        }
+    });
+    if pk <= 4.0 * bed.max(1e-14) {
+        return no_room;
+    }
+    // Down to 60 dB under the peak, or to where what is left over the
+    // level before it is no more than that level.
+    let deep: Vec<(f64, f64)> = (pk_i..b)
+        .step_by(step.max((b - pk_i) / 400))
+        .map(|i| (to_ms(i - pk_i) as f64, (level(i) - bed) / pk))
+        .take_while(|p| p.1 > 1e-6 && p.1 * pk > bed)
+        .filter(|p| p.1 < 0.708)
+        .collect();
+    let first: Vec<(f32, f32)> =
+        deep.iter().map(|p| (p.0 as f32, (10.0 * p.1.log10()) as f32)).take_while(|p| p.1 > -30.0).collect();
+    let Some(fit) = line(&first).filter(|f| first.len() >= 6 && f.slope < 0.0 && first[first.len() - 1].1 <= -10.0)
+    else {
+        return no_room;
+    };
+    let too_fast = |rate: f32| rate > 8.686 / (3.0 * smooth_ms);
+    let fast = Fig::No("as a whole it falls faster than its partials' beating against each other is averaged out");
+    if let Some(st) = stages(&deep, -fit.slope as f64) {
+        return if st.crossing_db() > -10.0 {
+            Fig::No("two stages: the second takes over before the first has fallen 10 dB")
+        } else if too_fast(st.r1 as f32) {
+            fast
+        } else {
+            Fig::Value(st.r1 as f32)
+        };
+    }
+    if too_fast(-fit.slope) {
+        return fast;
+    }
+    let off = first.iter().map(|p| (p.1 - (fit.intercept + fit.slope * p.0)).abs()).fold(0.0f32, f32::max);
+    if off > 1.0 {
+        return Fig::No("its partials do not fall together as one decay");
+    }
+    Fig::Value(-fit.slope)
 }
 
 /// The frequency of the first whole cycle of `lo..hi` Hz from sample
@@ -1261,12 +1402,41 @@ fn spectral(
         e.sum += got;
         got
     };
+    // What lies beside a harmonic's place, `flank` bins either side just
+    // past its reach, brought to the width of the place itself: where
+    // nothing but noise or another partial's skirt is at 2 f, the place
+    // holds no more than its sides do, and a line stands over them.
+    let f_bins = f_mid / bin_hz;
+    let flank = reach.min((f_bins as usize).saturating_sub(2 * reach + 1));
+    let beside = |u: usize, hz: f32, e: &mut Excess, frames: &mut (f64, f64)| {
+        let b = (hz / bin_hz).round() as usize;
+        if flank == 0 || b + reach + flank >= s.bins || b < reach + flank + 1 {
+            return;
+        }
+        let scale = (2 * reach + 1) as f64 / (2 * flank) as f64;
+        let mut got = 0.0;
+        for d in reach + 1..=reach + flank {
+            for k in [b - d, b + d] {
+                got += scale * (s.at(u, k) as f64 - bed.mean[k]);
+                e.var += (scale * bed.spread[k]).powi(2);
+            }
+        }
+        e.sum += got;
+        // Over how many frames it is spread: their sum, squared, over the
+        // sum of their squares.
+        frames.0 += got.max(0.0);
+        frames.1 += got.max(0.0).powi(2);
+    };
+    let (mut over2, mut over3) = ((0.0f64, 0.0f64), (0.0f64, 0.0f64));
+    let (mut side2, mut side3) = (Excess::default(), Excess::default());
     for u in fa..=fb {
         let hz = path_at(u * s.hop);
         let got = region(u, hz, &mut t);
         frames_t.push(got);
         region(u, 2.0 * hz, &mut h2);
         region(u, 3.0 * hz, &mut h3);
+        beside(u, 2.0 * hz, &mut side2, &mut over2);
+        beside(u, 3.0 * hz, &mut side3, &mut over3);
         for k in 1..s.bins {
             all.sum += s.at(u, k) as f64 - bed.mean[k];
             all.var += bed.spread[k].powi(2);
@@ -1281,12 +1451,15 @@ fn spectral(
     }
     let m = bed.frames;
     if t.sum <= 3.0 * t.floor(n, m) {
-        return none("its partial does not stand over the bed in the spectrum");
+        return none(if bed.after_another {
+            "the event before it is still dying away where its partial is: it does not stand clear of that"
+        } else {
+            "its partial does not stand over the bed in the spectrum"
+        });
     }
     if fast > 0.1 * t.sum {
         return none("its pitch moves more within one spectrum frame than its partial is wide");
     }
-    let f_bins = f_mid / bin_hz;
     // The envelope's spectrum: the share of the partial within its reach,
     // and where its skirt lands.
     let r = reach as f64 * bin_hz as f64;
@@ -1304,11 +1477,11 @@ fn spectral(
             Fig::AtLeast(db((t.sum / (excess.max(0.0) + unsure)) as f32))
         }
     };
-    let harmonic = |e: &Excess, k: f64| -> Fig {
+    let harmonic = |e: &Excess, side: &Excess, over: (f64, f64), k: f64| -> Fig {
         if (k as f32) * f_mid >= 0.49 * SR {
             return Fig::No("past what the file holds");
         }
-        if (reach as f32) * 2.0 >= f_bins {
+        if flank == 0 {
             return Fig::No("its harmonics are closer to it than the spectrum resolves at this pitch");
         }
         let f = f_mid as f64;
@@ -1316,9 +1489,24 @@ fn spectral(
             * (skirt(tau, ramp, (k - 1.0) * f - r, (k - 1.0) * f + r)
                 + skirt(tau, ramp, (k + 1.0) * f - r, (k + 1.0) * f + r))
             * 0.5;
-        share_db(e.sum - own, e.floor(n, m) + 0.5 * own + numeric, t.sum)
+        // A harmonic is a line: what its place holds over what lies beside
+        // it (noise struck with the event, a reverb, the skirt of a partial
+        // that is no harmonic) and over the fundamental's own skirt. What
+        // lies beside it, beyond what the bed alone leaves there, is noise
+        // drawn a few times over: once for every eight frames it is spread
+        // over (they overlap eight to one) and every two bins of the
+        // place. The place's own draw and the sides' each stray by their
+        // share of that; three deviations of the two are left unsure. A
+        // 10 ms burst is one draw in time, and a line has to stand 7 dB
+        // over it to be read.
+        // The fundamental's own skirt is beside it too, and is no draw.
+        let beside = (side.sum - side.floor(n, m) - own).max(0.0);
+        let spread_over = if over.1 > 0.0 { over.0 * over.0 / over.1 } else { 1.0 };
+        let draws = (spread_over / 8.0).max(1.0) * (2 * reach + 1) as f64 / 2.0;
+        let unsure = 3.0 * (2.0 / draws).sqrt() * beside;
+        share_db(e.sum - own - beside, e.floor(n, m) + 0.5 * own + unsure + numeric, t.sum)
     };
-    let (h2_db, h3_db) = (harmonic(&h2, 2.0), harmonic(&h3, 3.0));
+    let (h2_db, h3_db) = (harmonic(&h2, &side2, over2, 2.0), harmonic(&h3, &side3, over3, 3.0));
 
     // The centroid over three frames around the loudest, with how far the
     // bed alone could move it.

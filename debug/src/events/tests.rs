@@ -149,13 +149,16 @@ fn a_damped_sine_gives_back_its_attack_decay_and_width() {
 #[test]
 fn on_damped_sines_every_value_is_near_the_truth_and_every_bound_holds_it() {
     // Pitches 50 Hz to 12 kHz, time constants 2 to 150 ms: inside a measure's
-    // domain the value, outside it a bound on the right side or nothing.
-    let holds = |f: Fig, truth: f32, tol: f32, what: &str| match f {
+    // domain the value (`must`), outside it a bound on the right side or
+    // nothing. A measure that refused everywhere would fail here.
+    let holds = |f: Fig, truth: f32, tol: f32, must: bool, what: &str| match f {
         Fig::Value(v) => assert!((v / truth - 1.0).abs() < tol, "{what}: {v} for {truth}"),
+        _ if must => panic!("{what}: {f:?} where a value is due, for {truth}"),
         Fig::AtMost(v) => assert!(truth <= v * 1.01, "{what}: at most {v} for {truth}"),
         Fig::AtLeast(v) => assert!(truth >= v * 0.99, "{what}: at least {v} for {truth}"),
         Fig::No(_) => {}
     };
+    let mut values = 0;
     for hz in [50.0f32, 110.0, 400.0, 1000.0, 5000.0, 12000.0] {
         for tau in [2.0f32, 6.0, 25.0, 150.0] {
             let gap = (tau * 0.014).max(0.5);
@@ -166,20 +169,68 @@ fn on_damped_sines_every_value_is_near_the_truth_and_every_bound_holds_it() {
             let r = run(x);
             assert_eq!(r.events.len(), 4, "{hz} Hz, tau {tau}");
             let what = |m: &str| format!("{hz} Hz, tau {tau}: {m}");
+            // The domains the docs state: a decay slower than 0.7 of the
+            // fastest the band follows; a pitch (and so a Q) with six
+            // cycles above -20 dB; the whole sound's decay with a time
+            // constant of 15 cycles and 15 ms.
+            let slow = 8.686 / tau < 0.7 * inside::fastest_decay(hz);
+            let pitched = slow && 2.3 * tau * hz / 1000.0 >= 6.0;
+            let whole = tau >= 15.0 * (1000.0 / hz).max(1.0);
+            values += [slow, pitched, whole].iter().filter(|v| **v).count();
             for e in &r.events {
                 let i = &e.inside;
-                holds(i.decay_db_ms, 8.686 / tau, 0.03, &what("decay"));
-                holds(i.t20_ms, tau * 10f32.ln(), 0.05, &what("fall to -20"));
-                holds(i.bandwidth_hz, 1000.0 / (std::f32::consts::PI * tau), 0.05, &what("width"));
-                holds(i.q, std::f32::consts::PI * hz * tau / 1000.0, 0.05, &what("Q"));
-                holds(i.ring_q, std::f32::consts::PI * hz * tau / 1000.0, 0.03, &what("ring Q"));
-                holds(i.start, hz, 0.015, &what("start pitch"));
-                // Struck with no rise: 0 ms is under every attack bound.
-                assert!(!matches!(i.attack_ms, Fig::Value(v) if v > 0.3), "{}: {:?}", what("attack"), i.attack_ms);
+                holds(i.decay_db_ms, 8.686 / tau, 0.03, slow, &what("decay"));
+                holds(i.t20_ms, tau * 10f32.ln(), 0.05, slow, &what("fall to -20"));
+                holds(i.whole_decay_db_ms, 8.686 / tau, 0.03, whole, &what("whole decay"));
+                holds(i.bandwidth_hz, 1000.0 / (std::f32::consts::PI * tau), 0.05, pitched, &what("width"));
+                holds(i.q, std::f32::consts::PI * hz * tau / 1000.0, 0.05, pitched, &what("Q"));
+                holds(i.ring_q, std::f32::consts::PI * hz * tau / 1000.0, 0.03, pitched, &what("ring Q"));
+                holds(i.start, hz, 0.015, pitched, &what("start pitch"));
+                // Struck with no rise: 0 ms is under every attack bound,
+                // and a bound is what there is.
+                assert!(
+                    matches!(i.attack_ms, Fig::AtMost(v) if v < 1.25 * inside::attack_floor_ms(hz)),
+                    "{}: {:?}",
+                    what("attack"),
+                    i.attack_ms
+                );
                 assert!(!matches!(i.tail_db, Fig::Value(_)), "{}: {:?}", what("tail"), i.tail_db);
+                // No second stage: a bound under -40 dB wherever the decay is read.
+                if slow {
+                    assert!(
+                        matches!(i.stage2_db, Fig::AtMost(v) if v < -40.0),
+                        "{}: {:?}",
+                        what("second stage"),
+                        i.stage2_db
+                    );
+                }
+                // The spectrum rows of a pure sine, on every one of the
+                // four events: purity a bound well up, no harmonic over
+                // -40 dB where harmonics are resolved, the centroid on it.
+                if pitched {
+                    assert!(matches!(i.tonal_db, Fig::AtLeast(v) if v > 9.0), "{}: {:?}", what("purity"), i.tonal_db);
+                    // A damped sine that starts at a zero crossing has more
+                    // under its pitch than over it, the more the lower its Q.
+                    let q = std::f32::consts::PI * hz * tau / 1000.0;
+                    holds(i.centroid_hz, hz, if q >= 30.0 { 0.02 } else { 0.06 }, true, &what("centroid"));
+                    // No harmonic: a bound wherever harmonics are resolved,
+                    // under -30 dB where its own skirt at 2 f is (Q of 30 up).
+                    if (110.0..11_000.0).contains(&hz) {
+                        let under = if q >= 30.0 { -30.0 } else { -12.0 };
+                        assert!(
+                            matches!(i.h2_db, Fig::AtMost(v) if v < under),
+                            "{}: {:?}",
+                            what("2nd harmonic"),
+                            i.h2_db
+                        );
+                    }
+                }
             }
         }
     }
+    // Of the 24 cells, 17 are in the decay's domain, 16 in the pitch's, 8
+    // in the whole decay's.
+    assert_eq!(values, 41);
 }
 
 #[test]
@@ -368,8 +419,13 @@ fn harmonics_are_read_against_the_fundamental() {
 }
 
 /// Six pings at 1 kHz with a planted 2nd harmonic 20 dB down and noise
-/// struck with them 8 dB down, over a white bed `bed_db` under the ping.
+/// struck with them `noise` of their level (0.25: 14 dB down), over a
+/// white bed `bed_db` under the ping.
 fn coloured(bed_db: f32, seed: u32) -> Report {
+    coloured_with(0.25, bed_db, seed)
+}
+
+fn coloured_with(noise: f32, bed_db: f32, seed: u32) -> Report {
     let mut x = vec![0.0f32; at(6.0)];
     let mut n = Noise(99);
     for k in 0..6 {
@@ -378,7 +434,7 @@ fn coloured(bed_db: f32, seed: u32) -> Report {
         ping(&mut x, t, 2000.0, 40.0, 0.03, 2.0, 0.0);
         for i in 0..at(0.4) {
             let s = i as f32 / SR;
-            x[at(t) + i] += 0.3 * 0.55 * (s * 500.0).min(1.0) * (-s * 25.0).exp() * n.next();
+            x[at(t) + i] += 0.3 * noise * (s * 500.0).min(1.0) * (-s * 25.0).exp() * n.next();
         }
     }
     // The ping's peak is 0.212 rms; the bed's rms is amp / sqrt 3.
@@ -398,7 +454,7 @@ fn purity_and_harmonics_hold_as_the_bed_rises_until_they_are_withheld() {
     let cen_0: Vec<f32> = quiet.events.iter().map(|e| val(e.inside.centroid_hz, "centroid")).collect();
     let mv_0: Vec<f32> = quiet.events.iter().map(|e| val(e.inside.centroid_move_st, "move")).collect();
     for v in &h2_0 {
-        assert!((v + 20.0).abs() < 2.5, "h2 {v} for a planted -20");
+        assert!((v + 20.0).abs() < 1.0, "h2 {v} for a planted -20");
     }
     let mut last_values = usize::MAX;
     for bed_db in [-60.0, -50.0, -40.0, -30.0, -20.0, -10.0, 0.0, 6.0] {
@@ -1617,5 +1673,282 @@ fn held_naive_notes_fold_at_their_own_level_high_and_low() {
         let truth = 10.0 * (first..first + 300).map(|k| 1.0 / (k as f32).powi(2)).sum::<f32>().log10();
         assert!((a.db - truth).abs() < 3.0, "{f0} Hz: {} dB for {truth}", a.db);
         assert!((a.f0 / f0 - 1.0).abs() < 0.01, "{f0} Hz: read on {}", a.f0);
+    }
+}
+
+fn pink(n: usize, seed: u32) -> Vec<f32> {
+    let mut r = Noise(seed);
+    let mut b = [0.0f32; 7];
+    (0..n)
+        .map(|_| {
+            let w = r.next();
+            b[0] = 0.99886 * b[0] + w * 0.0555179;
+            b[1] = 0.99332 * b[1] + w * 0.0750759;
+            b[2] = 0.96900 * b[2] + w * 0.1538520;
+            b[3] = 0.86650 * b[3] + w * 0.3104856;
+            b[4] = 0.55000 * b[4] + w * 0.5329522;
+            b[5] = -0.7616 * b[5] - w * 0.0168980;
+            let v = 0.11 * (b[0] + b[1] + b[2] + b[3] + b[4] + b[5] + b[6] + w * 0.5362);
+            b[6] = w * 0.115926;
+            v
+        })
+        .collect()
+}
+
+/// `count` pings at `hz` every `gap` s with a 2 ms rise and `tau_ms`, a 2nd
+/// harmonic `h2` of the fundamental, and `extra(x, start sample, k)` added.
+fn plucks(hz: f32, tau_ms: f32, h2: f32, count: usize, gap: f32, extra: impl Fn(&mut [f32], usize, usize)) -> Vec<f32> {
+    let mut x = vec![0.0f32; at(0.7 + count as f32 * gap + 0.9)];
+    for k in 0..count {
+        let t = 0.7 + gap * k as f32;
+        ping(&mut x, t, hz, tau_ms, 0.3, 2.0, 0.0);
+        if h2 > 0.0 {
+            ping(&mut x, t, 2.0 * hz, tau_ms, 0.3 * h2, 2.0, 0.0);
+        }
+        extra(&mut x, at(t), k);
+    }
+    x
+}
+
+/// A 10 ms burst of noise, `level` against the ping's peak (as an rms),
+/// falling with a 2 ms time constant.
+fn exciter(level: f32) -> impl Fn(&mut [f32], usize, usize) {
+    move |x, s, k| {
+        let mut n = Noise(300 + k as u32);
+        for i in 0..at(0.01) {
+            x[s + i] += 0.3 * level * 1.7 * (-(i as f32) / SR / 0.002).exp() * n.next();
+        }
+    }
+}
+
+/// Noise that starts with the event and dies away over `tau` s, `level`
+/// against the ping (rms against rms).
+fn reverb(level: f32, tau: f32, seconds: f32) -> impl Fn(&mut [f32], usize, usize) {
+    move |x, s, k| {
+        let mut n = Noise(100 + k as u32);
+        for i in 0..at(seconds).min(x.len() - s) {
+            let t = i as f32 / SR;
+            x[s + i] += 0.212 * level * 1.7 * (-t / tau).exp() * n.next() * (t / 0.01).min(1.0);
+        }
+    }
+}
+
+fn nothing(_: &mut [f32], _: usize, _: usize) {}
+
+#[test]
+fn a_note_struck_again_while_the_one_before_is_in_the_bed_window_keeps_its_spectrum_rows() {
+    // 1 kHz with a 2nd harmonic 20 dB down, every 0.3 or 0.5 s: the 0.6 s
+    // the bed is read from holds the note before. Every event still gives
+    // its harmonics, purity and centroid.
+    let centroid = (1000.0 + 0.01 * 2000.0) / 1.01;
+    for (gap, tau) in [(0.3f32, 25.0f32), (0.5, 25.0), (0.5, 50.0)] {
+        let r = run(plucks(1000.0, tau, 0.1, 6, gap, nothing));
+        assert_eq!(r.events.len(), 6, "every {gap} s, tau {tau}");
+        for e in &r.events {
+            let what = |m: &str| format!("every {gap} s, tau {tau}, at {:.2} s: {m}", e.start_s);
+            let h2 = val(e.inside.h2_db, &what("2nd harmonic"));
+            assert!((h2 + 20.0).abs() < 0.5, "{}: {h2}", what("2nd harmonic"));
+            assert!(matches!(e.inside.h3_db, Fig::AtMost(v) if v < -40.0), "{}: {:?}", what("3rd"), e.inside.h3_db);
+            assert!(e.inside.tonal_db.any().is_some_and(|v| v > 15.0), "{}: {:?}", what("purity"), e.inside.tonal_db);
+            let c = val(e.inside.centroid_hz, &what("centroid"));
+            assert!((c / centroid - 1.0).abs() < 0.01, "{}: {c}", what("centroid"));
+        }
+    }
+    // Struck while the one before is still within 40 dB at its pitch: not
+    // read, and the reason is the ring, not a bed.
+    let r = run(plucks(1000.0, 50.0, 0.1, 6, 0.3, nothing));
+    assert_eq!(r.events.len(), 6);
+    assert!(r.events[0].inside.h2_db.value().is_some());
+    for e in &r.events[1..] {
+        assert!(matches!(e.inside.h2_db, Fig::No(why) if why.starts_with("it starts while")), "{:?}", e.inside.h2_db);
+    }
+}
+
+#[test]
+fn noise_that_comes_with_the_event_is_not_its_harmonics() {
+    let harmonics =
+        |r: &Report| -> Vec<Fig> { r.events.iter().flat_map(|e| [e.inside.h2_db, e.inside.h3_db]).collect() };
+    // A pure sine struck with a burst of noise 10 or 20 dB under it: there
+    // is no line at 2 f or 3 f, and what is there is a bound on one.
+    for level in [0.316f32, 0.1] {
+        let r = run(plucks(1000.0, 25.0, 0.0, 4, 1.0, exciter(level)));
+        assert_eq!(r.events.len(), 4);
+        for f in harmonics(&r) {
+            assert!(matches!(f, Fig::AtMost(v) if v < -25.0), "exciter {level}: {f:?}");
+        }
+    }
+    // A harmonic that is there is still read under the noise.
+    let r = run(plucks(1000.0, 25.0, 0.1, 4, 1.0, exciter(0.1)));
+    for e in &r.events {
+        let h2 = val(e.inside.h2_db, "2nd under an exciter");
+        assert!((h2 + 20.0).abs() < 0.5, "{h2}");
+        assert!(!matches!(e.inside.h3_db, Fig::Value(_)), "{:?}", e.inside.h3_db);
+    }
+    // The event's own reverb, starting with it 20 dB under it.
+    let wet = run(plucks(1000.0, 25.0, 0.0, 4, 1.2, reverb(0.1, 0.25, 0.9)));
+    assert_eq!(wet.events.len(), 4, "{:?}", wet.events.iter().map(|e| e.start_s).collect::<Vec<_>>());
+    for f in harmonics(&wet) {
+        assert!(!matches!(f, Fig::Value(_)), "reverb: {f:?}");
+    }
+    // Against the same dry: nothing about harmonics.
+    let dry = run(plucks(1000.0, 25.0, 0.0, 4, 1.2, nothing));
+    let lines = advice_of(&dry, &wet);
+    assert!(!lines.iter().any(|l| l.contains("harmonic")), "{lines:?}");
+    assert!(lines.iter().any(|l| l.starts_with("partial over the rest") && l.contains("reverb")), "{lines:?}");
+    // Noise with the event's own envelope 7 dB under it puts as much at
+    // 2 f as a harmonic 26 dB down: one 20 dB down stands 6 dB over that,
+    // hardly enough to tell a line from a draw of the noise. A bound just
+    // over the truth, or a number within 2 dB (its stated error is 6).
+    for e in &coloured_with(0.55, -70.0, 1).events {
+        match e.inside.h2_db {
+            Fig::AtMost(v) => assert!((-20.0..-17.5).contains(&v), "at most {v}"),
+            Fig::Value(v) => assert!((v + 20.0).abs() < 2.0, "{v}"),
+            other => panic!("{other:?}"),
+        }
+    }
+    // A bell whose partials are no harmonics (500, 1210, 1730, 2500 Hz):
+    // the skirt of the one at 1210 Hz is not a 2nd harmonic of 500.
+    let mut x = vec![0.0f32; at(9.0)];
+    for k in 0..4 {
+        for (f, tau, a) in
+            [(500.0f32, 400.0f32, 1.0f32), (1210.0, 150.0, 0.7), (1730.0, 80.0, 0.5), (2500.0, 40.0, 0.4)]
+        {
+            ping(&mut x, 0.5 + 2.0 * k as f32, f, tau, 0.25 * a, 0.0, 0.0);
+        }
+    }
+    let r = run(x);
+    assert_eq!(r.events.len(), 4);
+    for f in harmonics(&r) {
+        assert!(!matches!(f, Fig::Value(_)), "bell: {f:?}");
+    }
+}
+
+#[test]
+fn harmonics_that_last_are_not_a_burst_and_a_burst_over_them_is() {
+    let bursts = |r: &Report| -> Vec<Fig> { r.events.iter().map(|e| e.inside.burst_db).collect() };
+    // The same ping with a 2nd harmonic 20 or 30 dB down: it is there all
+    // along, and nothing starts above the resonance.
+    let (h20, h30) =
+        (run(plucks(1000.0, 25.0, 0.1, 6, 1.0, nothing)), run(plucks(1000.0, 25.0, 0.0316, 6, 1.0, nothing)));
+    for f in bursts(&h20).into_iter().chain(bursts(&h30)) {
+        assert!(matches!(f, Fig::AtMost(_)), "{f:?}");
+    }
+    let lines = advice_of(&h20, &h30);
+    assert!(lines.iter().any(|l| l.starts_with("2nd harmonic")), "{lines:?}");
+    assert!(!lines.iter().any(|l| l.contains("first 5 ms") || l.contains("burst")), "{lines:?}");
+    // A burst of noise is read the same with the harmonic under it as without.
+    let middle = |r: &Report| median_of(r, "burst_db").median().expect("a burst");
+    let alone = middle(&run(plucks(1000.0, 25.0, 0.0, 6, 1.0, exciter(0.1))));
+    let over = middle(&run(plucks(1000.0, 25.0, 0.1, 6, 1.0, exciter(0.1))));
+    assert!((alone - over).abs() < 1.5, "{alone} alone, {over} over a harmonic");
+    // Its energy above 1.5 kHz (0.87 of white noise's) over its 1 ms of
+    // fall, against the sine's first 5 ms: 2 ms of rise and 3 of a 25 ms
+    // fall, 2.9 ms at full level.
+    let truth = 10.0 * ((0.01f32 * 2.89 / 3.0 * 0.87 * 0.001) / (0.5 * 0.0029)).log10();
+    assert!((alone - truth).abs() < 1.5, "{alone} for {truth}");
+}
+
+#[test]
+fn a_reverb_dying_away_under_the_events_adds_no_events() {
+    // Eight pings 0.6 s apart, each with noise that dies away over 400 ms,
+    // 30, 20 and 10 dB under them: eight events, all at 1 kHz.
+    for level in [0.0316f32, 0.1, 0.316] {
+        let r = run(plucks(1000.0, 25.0, 0.0, 8, 0.6, reverb(level, 0.4, 1.5)));
+        let found: Vec<(f32, f32)> = r.events.iter().map(|e| (e.start_s, e.inside.start_hz)).collect();
+        assert_eq!(found.len(), 8, "reverb {level}: {found:?}");
+        for (k, (t, hz)) in found.iter().enumerate() {
+            assert!((t - (0.7 + 0.6 * k as f32)).abs() < 0.003 && (hz / 1000.0 - 1.0).abs() < 0.005, "{found:?}");
+        }
+    }
+    // A real event on the tail of another, 12 dB over the tail's level in
+    // the bins around it, is still found.
+    let mut x = plucks(1000.0, 25.0, 0.0, 4, 1.2, reverb(0.1, 0.4, 1.1));
+    for k in 0..4 {
+        ping(&mut x, 0.9 + 1.2 * k as f32, 3000.0, 25.0, 0.1, 1.0, 0.0);
+    }
+    assert_eq!(run(x).events.len(), 8);
+}
+
+#[test]
+fn a_held_low_note_and_noise_have_no_dc_and_an_offset_under_noise_is_found() {
+    // Whole cycles of 41 to 82 Hz do not fill a tenth of a second.
+    for hz in [41.2f32, 45.0, 50.0, 55.0, 61.7, 65.0, 75.0, 82.4] {
+        let r = run(sines(&[hz], 3.0, 0.5));
+        assert!(r.clean.dc_db < clean::DC_DB, "{hz} Hz: {}", r.clean.dc_db);
+    }
+    assert!(run(held_saw(55.0, 3.0, 15_000.0, 0.3, None)).clean.dc_db < clean::DC_DB);
+    // Pink noise has a low end, not an offset; what it could hide is said.
+    for seed in [1u32, 2, 3, 5, 8] {
+        let p: Vec<f32> = pink(at(4.0), seed).iter().map(|v| 0.3 * v).collect();
+        let level = (p.iter().map(|v| v * v).sum::<f32>() / p.len() as f32).sqrt();
+        let c = run(p.clone()).clean;
+        assert!(c.dc_db < clean::DC_DB, "pink {seed}: {}", c.dc_db);
+        assert!(!c.findings().iter().any(|l| l.starts_with("DC")), "{:?}", c.findings());
+        if c.dc_floor_db > clean::DC_DB {
+            assert!(c.lines().iter().any(|l| l.starts_with("DC: none over")), "{:?}", c.lines());
+            assert!(!c.lines().iter().any(|l| l.contains("nothing found: DC")), "{:?}", c.lines());
+        }
+        // An offset four times what the noise could hide is found, at its level.
+        let add = 4.0 * 10f32.powf(c.dc_floor_db / 20.0) * level;
+        let off: Vec<f32> = p.iter().map(|v| v + add).collect();
+        let total = (level * level + add * add).sqrt();
+        let dc = run(off).clean.dc_db;
+        assert!((dc - 20.0 * (add / total).log10()).abs() < 1.5, "pink {seed} with an offset: {dc}");
+    }
+}
+
+#[test]
+fn an_fm_bell_gives_its_whole_decay_and_no_attack_from_its_sidebands() {
+    // Carrier 440 Hz, modulator 616 Hz, index 5 falling over 100 ms, level
+    // falling over 500 ms: the strongest partial changes as it rings, no
+    // partial moves, and the sound as a whole falls 8.686 / 500 dB/ms.
+    let mut x = vec![0.0f32; at(9.0)];
+    for k in 0..4 {
+        let s = at(0.5 + 2.0 * k as f32);
+        for i in 0..at(1.96) {
+            let t = i as f32 / SR;
+            x[s + i] +=
+                0.3 * (-t / 0.5).exp() * (TAU * 440.0 * t + 5.0 * (-t / 0.1).exp() * (TAU * 616.0 * t).sin()).sin();
+        }
+    }
+    let r = run(x);
+    assert_eq!(r.events.len(), 4);
+    for e in &r.events {
+        let whole = val(e.inside.whole_decay_db_ms, "whole decay");
+        assert!((whole / (8.686 / 500.0) - 1.0).abs() < 0.03, "{whole}");
+        // It starts at once: its sidebands, 264 Hz apart, rise to a crest
+        // in 1.5 ms in the attack's band, and that is not an attack.
+        assert!(!matches!(e.inside.attack_ms, Fig::Value(_)), "{:?}", e.inside.attack_ms);
+        assert!(matches!(e.inside.attack_ms, Fig::AtMost(v) if v < 3.0), "{:?}", e.inside.attack_ms);
+    }
+    // Against the same bell ringing half as long: said as the whole sound's decay.
+    let mut y = vec![0.0f32; at(9.0)];
+    for k in 0..4 {
+        let s = at(0.5 + 2.0 * k as f32);
+        for i in 0..at(1.96) {
+            let t = i as f32 / SR;
+            y[s + i] +=
+                0.3 * (-t / 0.25).exp() * (TAU * 440.0 * t + 5.0 * (-t / 0.1).exp() * (TAU * 616.0 * t).sin()).sin();
+        }
+    }
+    let lines = advice_of(&r, &run(y));
+    assert!(
+        lines.iter().any(|l| l.starts_with("the whole sound falls") && l.contains("B dies away faster")),
+        "{lines:?}"
+    );
+    // An additive bell whose partials fall at their own rates has no one decay.
+    let mut x = vec![0.0f32; at(5.0)];
+    for k in 0..2 {
+        for (f, tau, a) in
+            [(500.0f32, 400.0f32, 1.0f32), (1210.0, 150.0, 0.7), (1730.0, 80.0, 0.5), (2500.0, 40.0, 0.4)]
+        {
+            ping(&mut x, 0.5 + 2.0 * k as f32, f, tau, 0.25 * a, 0.0, 0.0);
+        }
+    }
+    for e in &run(x).events {
+        if let Fig::Value(v) = e.inside.whole_decay_db_ms {
+            // Between its slowest partial's rate and its fastest's.
+            assert!(v > 0.9 * 8.686 / 400.0 && v < 8.686 / 40.0, "{v}");
+        }
     }
 }

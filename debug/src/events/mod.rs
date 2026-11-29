@@ -396,6 +396,22 @@ fn find(mono: &[f32], opts: &Options) -> Found {
     let strong = heights.get(heights.len() * 9 / 10).copied().unwrap_or(0.0);
     let need = (median + 3.0 * mad).max(0.05 * strong);
 
+    // The middle one of the 17 bins around `bin`, each averaged over the
+    // 100 ms before the frames an onset at `t` reaches: broadband sound
+    // that is there already (one ringing partial is not the middle bin).
+    let recent = ((0.1 / s.frame_s()).round() as usize).max(2);
+    let sounding = |t: usize, bin: usize| -> f32 {
+        let end = t.saturating_sub(lag + 1);
+        let start = end.saturating_sub(recent);
+        if end == start {
+            return 0.0;
+        }
+        let (a, z) = (bin.saturating_sub(8).max(1), (bin + 8).min(s.bins - 1));
+        let mut means: Vec<f32> =
+            (a..=z).map(|x| (start..end).map(|u| s.at(u, x)).sum::<f32>() / (end - start) as f32).collect();
+        means.sort_by(f32::total_cmp);
+        means[means.len() / 2]
+    };
     let mut ridges: Vec<(Ridge, f32)> = Vec::new();
     let mut starts: Vec<(usize, usize)> = Vec::new();
     for &t in peaks.iter().filter(|&&t| flux[t] >= need) {
@@ -422,10 +438,16 @@ fn find(mono: &[f32], opts: &Options) -> Found {
         } else {
             0.0
         };
-        if peak < ratio * floor.at(t + peak_i, peak_bin) || peak < 4.0 * before || ridge.hz.len() < 2 {
+        // The floor follows what is already sounding: the bin's own floor
+        // is its quietest tenth over three seconds, and a reverb's tail
+        // dying away over the events' quiet is 20 dB over that with peaks
+        // of its own. A tenth of what the bins around held on average over
+        // the 100 ms before is where a hiss at that level has its floor.
+        let under = floor.at(t + peak_i, peak_bin).max(0.1 * sounding(t, peak_bin));
+        if peak < ratio * under || peak < 4.0 * before || ridge.hz.len() < 2 {
             continue;
         }
-        let db = 10.0 * (peak / floor.at(t + peak_i, peak_bin)).log10();
+        let db = 10.0 * (peak / under).log10();
         starts.push((t, b));
         ridges.push((ridge, db.min(99.0)));
     }

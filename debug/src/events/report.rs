@@ -71,6 +71,7 @@ pub const MEASURES: &[Measure] = &[
     m("decay_r2", "decay straightness", "r2", |e| e.inside.decay_r2, 0.1, false, 0.2),
     m("stage2_db", "second stage, at the peak", "dB", |e| e.inside.stage2_db, 4.0, false, 4.0),
     m("stage2_decay_db_ms", "second stage's decay", "dB/ms", |e| e.inside.stage2_decay_db_ms, 1.3, true, 1.3),
+    m("whole_decay_db_ms", "decay of the whole sound", "dB/ms", |e| e.inside.whole_decay_db_ms, 1.3, true, 1.3),
     m("start_hz", "start pitch", "Hz", |e| e.inside.start, 1.12, true, 1.12),
     m("end_hz", "end pitch", "Hz", |e| e.inside.end, 1.12, true, 1.12),
     m("bend_st", "bend", "st", |e| e.inside.bend, 1.0, false, 2.0),
@@ -943,7 +944,7 @@ fn remedy(key: &str, more: bool) -> Option<&'static str> {
         ("burst_db", false) => "A starts with a click or noise that B has not: a brighter or noisier exciter",
         ("tonal_db", true) => "B is purer than A: A's events carry more beside their partial (noise, other partials)",
         ("tonal_db", false) => {
-            "B carries more beside its partial: less noise or drive in the exciter, fewer harmonics in the source"
+            "B carries more beside its partial: less noise in the exciter, less reverb on it, less drive, or fewer partials in the source"
         }
         ("h2_db" | "h3_db", true) => {
             "fewer harmonics in the source (a sine or triangle for a pulse or saw, less drive, a lower cutoff)"
@@ -1128,6 +1129,18 @@ pub fn advice(a: &Report, b: &Report, rows: &[Row], _name_b: &str) -> Vec<String
                     if longer { "less `resonance`, or a shorter decay" } else { "more `resonance`, or a longer decay" }
                 )
             }
+            // Said where the partial's own decay has nothing to say: a
+            // sound whose strongest partial changes as it falls.
+            "whole_decay_db_ms" if !has("decay_db_ms") && !has("t20_ms") => format!(
+                "the whole sound falls {} dB/ms against {}: {}",
+                n(y),
+                n(x),
+                if more {
+                    "B dies away faster: a longer decay or release on its level"
+                } else {
+                    "B dies away slower: a shorter decay or release on its level"
+                }
+            ),
             "ring_q" | "q" if r.key == "ring_q" || !has("ring_q") => format!(
                 "resonance Q {:.0} against {:.0}{}: {}",
                 y,
@@ -1142,7 +1155,7 @@ pub fn advice(a: &Report, b: &Report, rows: &[Row], _name_b: &str) -> Vec<String
                 if more {
                     "B is purer than A: A's events carry more beside their partial (noise, other partials)"
                 } else {
-                    "B carries more beside its partial: less noise or drive in the exciter, fewer harmonics in the source"
+                    "B carries more beside its partial: less noise in the exciter, less reverb on it, less drive, or fewer partials in the source"
                 }
             ),
             "h2_db" | "h3_db" => format!(
@@ -1505,8 +1518,9 @@ fn json_report(r: &Report, name: &str) -> String {
     let c = &r.clean;
     let _ = write!(
         o,
-        ",\"clean\":{{\"dc_db\":{},\"aliasing_looked_for\":{},\"aliasing_unread\":{}",
+        ",\"clean\":{{\"dc_db\":{},\"dc_floor_db\":{},\"aliasing_looked_for\":{},\"aliasing_unread\":{}",
         js(c.dc_db),
+        js(c.dc_floor_db),
         c.alias_unread.is_none(),
         c.alias_unread.map_or("null".into(), jstr)
     );

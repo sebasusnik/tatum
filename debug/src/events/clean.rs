@@ -46,8 +46,12 @@ pub struct Buzz {
 
 #[derive(Clone, Debug, Default)]
 pub struct Clean {
-    /// The mean of the wave against its level, dB.
+    /// The mean of the wave against its level, dB; -120 when it is within
+    /// what the sound's own low end leaves unsure.
     pub dc_db: f32,
+    /// The level an offset would have to reach to be told from the sound's
+    /// own low end, dB against its level.
+    pub dc_floor_db: f32,
     /// `None`: nothing folds, or it could not be looked for (`alias_unread`).
     pub alias: Option<Alias>,
     /// Why folds were not looked for, when they were not.
@@ -111,10 +115,20 @@ impl Clean {
     /// not be looked at: never "nothing" where nothing was examined.
     pub fn lines(&self) -> Vec<String> {
         let mut out = self.findings();
-        if out.is_empty() {
+        // An offset the sound's own low end could hide is not "none".
+        let hidden = self.dc_db <= DC_DB && self.dc_floor_db > DC_DB;
+        if out.is_empty() && hidden {
+            out.push("nothing found: no steps, no zipper, nothing in the quiet".into());
+        } else if out.is_empty() {
             out.push(format!(
                 "nothing found: DC {:.0} dB under the signal, no steps, no zipper, nothing in the quiet",
                 -self.dc_db
+            ));
+        }
+        if hidden {
+            out.push(format!(
+                "DC: none over {:.0} dB under the signal; under that an offset cannot be told from the sound's own low end",
+                -self.dc_floor_db
             ));
         }
         if self.alias.is_none() {
@@ -138,7 +152,7 @@ impl Clean {
 pub(crate) fn measure(c: &Ctx, events: &[Event], sustained: Option<&Sustained>, native: bool) -> Clean {
     let x = c.mono;
     let level = rms(x).max(1e-9);
-    let dc_db = dc(x, level);
+    let (dc_db, dc_floor_db) = dc(x, level);
     let rest = residual(x);
     let onsets: Vec<(usize, usize)> = events
         .iter()
@@ -171,6 +185,7 @@ pub(crate) fn measure(c: &Ctx, events: &[Event], sustained: Option<&Sustained>, 
     };
     Clean {
         dc_db,
+        dc_floor_db,
         alias: found,
         alias_unread,
         alias_floor,
@@ -180,25 +195,45 @@ pub(crate) fn measure(c: &Ctx, events: &[Event], sustained: Option<&Sustained>, 
     }
 }
 
-/// The wave's mean against its level, dB: the median of the means of every
-/// tenth of a second, quiet ones included. An offset in the render is in
-/// all of them; a low note that starts on one side of zero leaves a mean
-/// only where it sounds, and in a file with any quiet in it that is not the
-/// median.
-fn dc(x: &[f32], level: f32) -> f32 {
-    let win = ms(100.0).max(1);
-    let mut means: Vec<f32> = x
-        .chunks(win)
-        .filter(|c| c.len() == win)
-        .map(|c| (c.iter().map(|v| *v as f64).sum::<f64>() / c.len() as f64) as f32)
+/// The wave's mean against its level, dB, and the level an offset would
+/// have to reach to be told from the sound's own low end, dB. The mean is
+/// the median of the means of every fifth of a second, quiet ones included,
+/// each under a Hann window (so a held low note, whose whole cycles do not
+/// fill a window, leaves no half cycle's mean behind). An offset in the
+/// render is in all of them; a low note that starts on one side of zero
+/// leaves a mean only where it sounds, and in a file with any quiet in it
+/// that is not the median. Noise has a low end of its own and its means
+/// stray either way: a median within three of its own standard errors of
+/// zero is no offset (-120), and what could hide under it is said.
+fn dc(x: &[f32], level: f32) -> (f32, f32) {
+    let to_db = |v: f64| (20.0 * (v.abs() / level as f64).max(1e-6).log10()) as f32;
+    let win = ms(200.0).max(2);
+    let hann: Vec<f64> =
+        (0..win).map(|i| 1.0 - (std::f64::consts::TAU * (i as f64 + 0.5) / win as f64).cos()).collect();
+    let mut means: Vec<f64> = (0..x.len().saturating_sub(win - 1))
+        .step_by(win / 2)
+        .map(|a| x[a..a + win].iter().zip(&hann).map(|(v, w)| *v as f64 * w).sum::<f64>() / win as f64)
         .collect();
-    let mean = if means.is_empty() {
-        (x.iter().map(|v| *v as f64).sum::<f64>() / x.len().max(1) as f64) as f32
+    if means.is_empty() {
+        return (to_db(x.iter().map(|v| *v as f64).sum::<f64>() / x.len().max(1) as f64), -120.0);
+    }
+    means.sort_by(f64::total_cmp);
+    let mean = means[means.len() / 2];
+    if means.len() < 4 {
+        return (to_db(mean), -120.0);
+    }
+    let mut off: Vec<f64> = means.iter().map(|m| (m - mean).abs()).collect();
+    off.sort_by(f64::total_cmp);
+    // The median's standard error from the middle spread of the means
+    // (1.4826 MAD is a standard deviation, a median strays 1.2533 of a
+    // mean's share of it); windows half over each other count two for three.
+    let se = 1.2533 * 1.4826 * off[off.len() / 2] / (means.len() as f64 / 1.5).sqrt();
+    let floor = to_db(3.0 * se);
+    if mean.abs() <= 3.0 * se {
+        (-120.0, floor)
     } else {
-        means.sort_by(f32::total_cmp);
-        means[means.len() / 2]
-    };
-    20.0 * (mean.abs() / level).max(1e-6).log10()
+        (to_db(mean), floor)
+    }
 }
 
 fn ms(v: f32) -> usize {
