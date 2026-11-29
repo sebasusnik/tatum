@@ -245,7 +245,7 @@ fn test_harmony_progression() {
     reverb.set_room_size(0.6);
     reverb.set_mix(0.25);
 
-    let saturator = Saturator::new(1.2);
+    let mut saturator = Saturator::new(1.2);
 
     let bpm = 120.0;
     let beats_per_chord = 4.0;

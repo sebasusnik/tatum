@@ -75,6 +75,7 @@ impl FxChain {
             if wet >= 1.0 {
                 (vl, vr) = (wl, wr);
             } else {
+                (vl, vr) = node.dry_for_blend((vl, vr), wet);
                 vl += (wl - vl) * wet;
                 vr += (wr - vr) * wet;
             }

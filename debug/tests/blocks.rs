@@ -281,3 +281,82 @@ fn the_ladder_does_not_fold_what_it_distorts() {
         assert!(found < limit, "a {hz:.0} Hz sine at {level}: {found:.1} dBc that is no harmonic of it");
     }
 }
+
+// ── The shapers ──
+
+use tatum_core::effects::clipper::Clipper;
+use tatum_core::effects::saturator::Saturator;
+
+fn sine(hz: f64, amp: f64, n: usize) -> Vec<f32> {
+    let w = std::f64::consts::TAU * hz / FS;
+    (0..n).map(|i| (amp * (w * i as f64).sin()) as f32).collect()
+}
+
+/// What a `tanh` or a clip makes past half the sample rate used to fold
+/// back: from a 5 kHz sine at 0.9, -23 dBc through `saturate(3)` and
+/// -23 dBc through `clip(4)`. Both run at four times the rate now.
+#[test]
+fn the_shapers_do_not_fold_what_they_make() {
+    let hz = scaled(5003.0);
+    let x = sine(hz, 0.9, N + 8192);
+    for (drive, limit) in [(1.0, -90.0), (3.0, -70.0), (10.0, -50.0)] {
+        let mut s = Saturator::new(drive);
+        let y: Vec<f32> = x.iter().map(|v| s.process(*v)).skip(8192).collect();
+        let found = stray(&spectrum(&y), hz, 0.45 * FS);
+        assert!(found < limit, "saturate({drive}): {found:.1} dBc that is no harmonic of the sine");
+    }
+    for (drive, limit) in [(2.0, -70.0), (4.0, -62.0), (10.0, -58.0)] {
+        let mut c = Clipper::new(drive, 1.0);
+        let y: Vec<f32> = x.iter().map(|v| c.process(*v)).skip(8192).collect();
+        let found = stray(&spectrum(&y), hz, 0.45 * FS);
+        assert!(found < limit, "clip({drive}): {found:.1} dBc that is no harmonic of the sine");
+    }
+}
+
+/// A clip that cuts nothing changes nothing: it used to take 0.6 dB off
+/// 5 kHz, 2.4 dB off 10 kHz and 6.4 dB off 15 kHz of whatever passed under
+/// its ceiling.
+#[test]
+fn a_clip_that_cuts_nothing_keeps_the_top() {
+    for at in [1000.0, 5000.0, 10000.0, 15000.0] {
+        let hz = scaled(at);
+        let mut c = Clipper::new(1.0, 1.0);
+        let y: Vec<f32> = sine(hz, 0.5, N + 8192).iter().map(|v| c.process(*v)).skip(8192).collect();
+        let power = y.iter().map(|v| (*v as f64) * (*v as f64)).sum::<f64>() / y.len() as f64;
+        let off = db((2.0 * power).sqrt() / 0.5);
+        assert!(off.abs() < 0.03, "a {hz:.0} Hz sine under the ceiling comes out {off:+.3} dB");
+    }
+}
+
+/// Blended half and half with the sound that went in, a shaper that is a
+/// few samples late would comb: a notch at 6.5 kHz. The dry side of the
+/// blend is made as late as the wet, at every frequency.
+#[test]
+fn a_shaper_blended_with_the_dry_sound_does_not_comb() {
+    use tatum_core::song_engine::SongEngine;
+    // Noise through `clip(1)` at a ceiling it never reaches, at wet 0.5,
+    // against the same with the clip switched off: the same level in every
+    // third of an octave up to 16 kHz.
+    let song = |wet: &str| {
+        format!(
+            "tempo 120\ninstrument n {{\n  noise as src\n  src > adsr(0.001, 0.1, 1.0, 0.1) as amp\n  amp > out\n}}\n\
+             pattern p {{ C3 ..*15 }}\ntrack t {{ play p using n level 0.05 out > clip(1.0, wet={wet}) > saturate(0.1, wet={wet}) > master }}\n"
+        )
+    };
+    let render = |wet: &str| {
+        let mut e = SongEngine::from_source(&song(wet)).unwrap_or_else(|e| panic!("{e}"));
+        e.set_output_gain(1.0);
+        e.render(2).0
+    };
+    let (half, off) = (render("0.5"), render("0.0"));
+    let (a, b) = (spectrum(&half[4096..]), spectrum(&off[4096..]));
+    let mut hz = scaled(200.0);
+    while hz < scaled(16000.0) {
+        let (lo, hi) = (bin(hz), bin(hz * 1.26));
+        let power = |m: &[f64]| m[lo..hi].iter().map(|v| v * v).sum::<f64>();
+        let diff = 10.0 * (power(&a) / power(&b)).log10();
+        // `saturate(0.1)` is all but a wire; half of it changes no level.
+        assert!(diff.abs() < 0.5, "{hz:.0} Hz: {diff:+.2} dB at wet 0.5 against the dry sound");
+        hz *= 1.26;
+    }
+}

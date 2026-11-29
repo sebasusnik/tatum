@@ -2097,6 +2097,27 @@ impl AsMut<NodeKind> for NodeKind {
 }
 
 impl NodeKind {
+    /// The dry side of a dry/wet blend, for a node whose output is late:
+    /// `dry` as it went into `process_stereo` just now, made as late as what
+    /// came out. A node that is not late gives `dry` back.
+    ///
+    /// The shapers run at four times the rate, and the way up and down is a
+    /// few samples long. Blended with the sound as it went in, their output
+    /// would comb (half and half: a notch at 6.5 kHz). So the dry is brought
+    /// down the same way, undriven. Under 2% wet it slides from the sound
+    /// itself to that late copy, so that a wet coming up from nothing, where
+    /// the node is bypassed and the sound passes untouched, does not skip.
+    #[inline]
+    pub fn dry_for_blend(&mut self, dry: (f32, f32), wet: f32) -> (f32, f32) {
+        let late = match self {
+            NodeKind::Saturator(s) => s.dry_stereo(),
+            NodeKind::Clip(c) => c.dry_stereo(),
+            _ => return dry,
+        };
+        let by = (wet * 50.0).min(1.0);
+        (dry.0 + (late.0 - dry.0) * by, dry.1 + (late.1 - dry.1) * by)
+    }
+
     /// Process one sample. Reads from `inputs` (gathered from connected nodes).
     #[inline]
     pub fn process(&mut self, inputs: &[f32; MAX_NODE_INPUTS], input_count: u8) -> f32 {
@@ -2222,7 +2243,7 @@ impl NodeKind {
             NodeKind::Clip(c) => c.process_stereo(l, r),
             NodeKind::Transient(t) => t.process_stereo(l, r),
             NodeKind::Bitcrusher(bc) => bc.process_stereo(l, r),
-            NodeKind::Saturator(sat) => (sat.process(l), sat.process(r)),
+            NodeKind::Saturator(sat) => sat.process_stereo(l, r),
             NodeKind::Gain(g) => (l * *g, r * *g),
             NodeKind::SwungGain { amount, by } => {
                 let g = *amount * (1.0 + *by).max(0.0);
@@ -2610,7 +2631,7 @@ impl NodeKind {
             NodeKind::Ladder(m) => m.reset(),
             NodeKind::Svf(m) => m.reset(),
             NodeKind::Mix | NodeKind::Gain(_) | NodeKind::SwungGain { .. } | NodeKind::Vca | NodeKind::Output => {}
-            NodeKind::Saturator(_) => {}
+            NodeKind::Saturator(s) => s.reset(),
             NodeKind::Chorus(c) => c.reset(),
             NodeKind::Bitcrusher(bc) => bc.reset(),
             NodeKind::Compressor(comp) => comp.reset(),

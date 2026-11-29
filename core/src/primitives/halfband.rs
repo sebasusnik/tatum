@@ -130,6 +130,71 @@ impl Times4 {
     }
 }
 
+/// One channel of something that bends the wave (a `tanh`, a clip), run at
+/// four times the rate so that what it makes past half the sample rate is
+/// filtered off and not folded.
+///
+/// The way up and down again is a few samples long, and not the same few
+/// at every frequency, so the sound that went in cannot be mixed with what
+/// comes out as it is: the two would comb. [`dry`](Self::dry) is the sound
+/// that went in brought down the same way with nothing done to it, in step
+/// with what comes out at every frequency; a chain blends with that.
+#[derive(Clone, Copy)]
+pub struct Shaped {
+    over: Times4,
+    /// The last four samples that went into the shaper, for `dry`, and the
+    /// one before them.
+    four: [f32; 4],
+    before: f32,
+    dry_wide: Halfband<1>,
+    dry_steep: Halfband<3>,
+}
+
+impl Default for Shaped {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Shaped {
+    pub const fn new() -> Self {
+        Self { over: Times4::new(), four: [0.0; 4], before: 0.0, dry_wide: Halfband::new(), dry_steep: Halfband::new() }
+    }
+
+    /// One sample through `shape`, which is called four times.
+    #[inline(always)]
+    pub fn run(&mut self, v: f32, mut shape: impl FnMut(f32) -> f32) -> f32 {
+        self.before = self.four[3];
+        self.four = self.over.up(v);
+        let mut out = self.four;
+        for o in out.iter_mut() {
+            *o = shape(*o);
+        }
+        self.over.down(out)
+    }
+
+    /// The sample `run` was last given, as late as what `run` returned.
+    #[inline(always)]
+    pub fn dry(&mut self) -> f32 {
+        let a = self.dry_wide.down(&WIDE, self.four[0], self.four[1]);
+        let b = self.dry_wide.down(&WIDE, self.four[2], self.four[3]);
+        self.dry_steep.down(&STEEP, a, b)
+    }
+
+    /// The same a quarter of a sample later still, for a shaper that is
+    /// itself that much late (the clipper's step and what evens it out).
+    #[inline(always)]
+    pub fn dry_late(&mut self) -> f32 {
+        let a = self.dry_wide.down(&WIDE, self.before, self.four[0]);
+        let b = self.dry_wide.down(&WIDE, self.four[1], self.four[2]);
+        self.dry_steep.down(&STEEP, a, b)
+    }
+
+    pub fn reset(&mut self) {
+        *self = Self::new();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     extern crate alloc;
