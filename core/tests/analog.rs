@@ -135,10 +135,18 @@ fn without_it_two_notes_are_the_same_samples() {
     let t = sine("");
     assert_eq!(t.analog, 0.0);
     let notes = eight_notes(&t, 0.5);
-    assert!(
-        notes[1..].iter().all(|n| *n == notes[0]),
-        "the instrument is not the same from note to note without analog"
-    );
+    // Without it a note is what its moment makes it (where each oscillator
+    // is on its drift goes by the clock and the note), and nothing of which
+    // of the eight cards it falls on or how many notes came before: the same
+    // note struck at that moment by an instrument that has played nothing
+    // yet is the same samples.
+    for k in [1usize, 5, 7] {
+        let mut inst = Instrument::new(t.clone());
+        run_by(&mut inst, k * (secs(0.5) + secs(0.3)), BLOCK_SIZE);
+        inst.note_on(69, 1.0);
+        let alone = run_by(&mut inst, secs(0.5), BLOCK_SIZE);
+        assert!(alone == notes[k], "note {k} is not the note an instrument with no notes behind it plays then");
+    }
     // Written as zero it is the same instrument, bit for bit.
     for zero in ["analog 0", "analog 0%"] {
         assert_eq!(eight_notes(&sine(zero), 0.5), notes, "`{zero}` is not the instrument without it");
