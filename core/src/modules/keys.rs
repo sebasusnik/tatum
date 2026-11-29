@@ -262,6 +262,11 @@ impl KeysModule {
     /// -- tuning, cutoff, resonance -- at this setting. At 0 every voice is
     /// the voice it was built as.
     fn set_analog(&mut self, a: f32) {
+        // The value it already has changes nothing: an automation sends it
+        // every block, and the walks must carry on under it.
+        if a == self.analog {
+            return;
+        }
         self.analog = a;
         let (base, res) = (self.cutoff_base, self.resonance);
         for (i, v) in self.voices.iter_mut().enumerate() {
@@ -283,7 +288,13 @@ impl KeysModule {
                 v.amp_step = 0.0;
                 v.env.stretch(1.0, 1.0, 1.0);
             }
-            v.cut = v.card_cut;
+            // Where the voice's walk is stays in its cutoff: only the card's
+            // share and the walk's reach are new.
+            v.cut = if a > 0.0 {
+                v.card_cut * math::pow2(v.cut_walk.value() * analog::CUTOFF_WALK_OCTAVES * a)
+            } else {
+                1.0
+            };
             v.filter.set_params(
                 FilterType::LowPass,
                 v.cutoff_lock.unwrap_or(base) * v.cut,
