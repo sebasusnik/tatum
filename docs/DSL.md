@@ -370,7 +370,7 @@ master { in > eq(low=1.5, mid=1.0, high=1.2) > compressor(-10, ratio=4, attack=2
 | `eq(low=, mid=, high=)` | dB per band (200Hz, 1kHz, 8kHz) | |
 | `bell(freq, gain, q)` | Hz, dB -24..24, 0.1..18 | parametric bell at any frequency: `bell(300hz, -4db, 1.5)` takes the box out of a kick |
 | `lowshelf(freq, gain)` / `highshelf(freq, gain)` | Hz, dB | shelves at any corner: `lowshelf(60hz, 2db)`, `highshelf(6khz, -2db)` |
-| `clip(drive, ceiling=)` | 0.1..20, dB -24..0 | hard clipper, antialiased: under the ceiling nothing changes, over it is cut flat. The density of a club kick |
+| `clip(drive, ceiling=, exact=)` | 0.1..20, dB -24..0, 0 or 1 | hard clipper, antialiased: under the ceiling nothing changes level, over it is cut flat. The density of a club kick. The ceiling is where it cuts, not a bound on the samples: a kick or a bass stays within 0.3 dB of it, a bright square tops it by 2 to 3 dB, noise and hats by 6 to 9. `exact=1` holds every sample under it and folds back like a plain clip on bright sound |
 | `transient(attack, sustain)` | dB -24..24 each | the hit and the tail turned up or down whatever the level; a steady tone passes |
 | `tilt(amount)` | -1..1, negative = darker | one-knob tilt EQ |
 | `delay(1/8, feedback, wow=, flutter=)` | note division, 0..1, 0..1, 0..1 | tempo-synced delay inside a chain; `wow` and `flutter` as below |

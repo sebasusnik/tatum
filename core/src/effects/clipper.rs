@@ -22,15 +22,24 @@
 //! keeps its level to a hundredth of a decibel up to 15 kHz.
 //!
 //! What comes back down is the clipped wave with nothing over half the
-//! sample rate in it, and such a wave is not quite flat on top. A low wave
-//! with its peaks shaved (a kick, a bass, a mix, driven 2 to 4 times) stays
-//! within a hundredth of the ceiling, 0.1 dB. Driven until it is a square,
-//! its edges ring 8% past it (0.7 dB), as any square with a top to its
-//! band does; and a bright one tops it by what its few harmonics left add
-//! up to, 2.2 dB for a 10 kHz sine driven to a square, the most there is.
-//! Cutting that flat again at the sample rate would fold it straight back
-//! (-24 dBc, measured), which is what this is here to prevent; the engine's
-//! output stage is what holds the peak of a song.
+//! sample rate in it, and such a wave is not quite flat on top; and the
+//! halfbands on the way up and down turn the phase of the top of the band
+//! (they are allpass chains, not linear-phase), which moves where the
+//! peaks of anything bright fall. So the ceiling is where the wave is cut,
+//! not a bound on the samples that come out:
+//! - a low wave with its peaks shaved (a kick, a bass, driven 2 to 10
+//!   times) stays within 0.15 dB of it, 0.3 dB at 20 times;
+//! - a sine driven to a square tops it by 1.8 dB at 1 kHz, 3.2 dB at 3 kHz,
+//!   2.8 dB at 5 kHz, 2.2 dB at 10 kHz;
+//! - white noise by 5.9 dB with nothing cut at all (drive 1, peaks at the
+//!   ceiling) and 8.7 dB driven 20 times. The bound for any input is what
+//!   the way down can add up to, 10.9 dB.
+//! Cutting it flat again at the sample rate holds every sample, and folds
+//! back what that cut makes: a 5 kHz sine at drive 4 goes from -73 dBc of
+//! folded tones to -24 dBc, where a plain clip is at -17. That is `exact`,
+//! off unless asked for (`clip(2, exact=1)`); a low wave loses nothing by
+//! it. Without it the engine's output stage is what holds the peak of a
+//! song.
 
 use crate::math;
 use crate::primitives::halfband::Shaped;
@@ -43,6 +52,8 @@ pub struct Clipper {
     /// The last two outputs of the step, per channel, for `EVEN`.
     even: [[f32; 2]; 2],
     channels: [Shaped; 2],
+    /// Cut again at the sample rate itself, so no sample tops the ceiling.
+    exact: bool,
 }
 
 /// The mean of two samples passes `cos (w/2)` of a sine that turns by `w` a
@@ -60,7 +71,14 @@ impl Clipper {
             last: [0.0; 2],
             even: [[0.0; 2]; 2],
             channels: [Shaped::new(); 2],
+            exact: false,
         }
+    }
+
+    /// Hold every sample under the ceiling with one more cut after the way
+    /// down, at the price of folding back what that cut makes.
+    pub fn set_exact(&mut self, exact: bool) {
+        self.exact = exact;
     }
 
     pub fn set_drive(&mut self, drive: f32) {
@@ -89,7 +107,11 @@ impl Clipper {
             out
         });
         (self.last[ch], self.even[ch]) = (last, even);
-        y * ceiling
+        if self.exact {
+            math::clamp(y, -1.0, 1.0) * ceiling
+        } else {
+            y * ceiling
+        }
     }
 
     /// The clip at 1 averaged over the step from the sample before to `x`,
@@ -193,10 +215,69 @@ mod tests {
         // A bright wave driven to a square has only its first harmonics
         // left under half the sample rate, and that wave is not flat: it
         // tops the ceiling by what those harmonics add up to (4/pi of the
-        // ceiling for one alone, 2.1 dB; 2.2 is measured), never more.
+        // ceiling for one alone, 2.1 dB; 2.2 is measured).
         let mut c = Clipper::new(20.0, 0.5);
         let top = sine(10000.0, 1.0, 4410).map(|x| c.process(x)).skip(2205).fold(0.0f32, |m, y| m.max(y.abs()));
         assert!(top < 0.5 * 1.30, "a 10 kHz sine driven to a square reaches {top} over a ceiling of 0.5");
+    }
+
+    fn noise(n: usize) -> impl Iterator<Item = f32> {
+        let mut rng = 12345u32;
+        (0..n).map(move |_| {
+            rng = rng.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (rng >> 8) as f32 / (1 << 23) as f32 - 1.0
+        })
+    }
+
+    /// The ceiling is where the wave is cut, not a bound on the samples:
+    /// what tops it, and by how much at most. These are the numbers the
+    /// reference gives; a square from 1 kHz up and anything noisy are well
+    /// over the "2.2 dB at most" this used to say.
+    #[test]
+    fn what_tops_the_ceiling_is_what_the_reference_says() {
+        let top = |c: &mut Clipper, x: &mut dyn Iterator<Item = f32>| {
+            let ys: Vec<f32> = x.map(|v| c.process(v)).collect();
+            20.0 * math::log10(ys[ys.len() / 2..].iter().fold(0.0f32, |m, y| m.max(y.abs())) / 0.5)
+        };
+        for (hz, drive, least, most) in [
+            (100.0, 10.0, 0.0, 0.2),
+            (100.0, 20.0, 0.0, 0.35),
+            (1000.0, 10.0, 1.0, 2.2),
+            (3000.0, 10.0, 2.5, 3.6),
+            (5000.0, 10.0, 2.0, 3.2),
+        ] {
+            // Half the level into half the ceiling: the wave is `0.9 drive` times the ceiling.
+            let db = top(&mut Clipper::new(drive, 0.5), &mut sine(hz, 0.45, 8820));
+            assert!(db > least && db < most, "a {hz} Hz sine at drive {drive} tops the ceiling by {db:+.2} dB");
+        }
+        // Noise that peaks at the ceiling, with nothing to cut, and driven hard.
+        for (drive, least, most) in [(1.0, 4.0, 7.0), (20.0, 7.0, 10.9)] {
+            let db = top(&mut Clipper::new(drive, 0.5), &mut noise(88200).map(|v| 0.5 * v));
+            assert!(db > least && db < most, "noise at drive {drive} tops the ceiling by {db:+.2} dB");
+        }
+    }
+
+    /// With `exact` no sample tops the ceiling, whatever comes in; and a low
+    /// wave, which was within a hair of it anyway, is not changed by more
+    /// than that hair.
+    #[test]
+    fn exact_holds_every_sample_under_the_ceiling() {
+        for drive in [1.0, 2.0, 4.0, 20.0] {
+            let mut c = Clipper::new(drive, 0.5);
+            c.set_exact(true);
+            let top = noise(88200).map(|v| c.process(0.5 * v)).fold(0.0f32, |m, y| m.max(y.abs()));
+            assert!(top <= 0.5, "noise at drive {drive} reaches {top} over an exact ceiling of 0.5");
+            for hz in [100.0, 1000.0, 5000.0, 10000.0, 15000.0] {
+                let mut c = Clipper::new(drive, 0.5);
+                c.set_exact(true);
+                let top = sine(hz, 0.9, 8820).map(|x| c.process(x)).fold(0.0f32, |m, y| m.max(y.abs()));
+                assert!(top <= 0.5, "a {hz} Hz sine at drive {drive} reaches {top} over an exact ceiling of 0.5");
+            }
+        }
+        let (mut a, mut b) = (Clipper::new(4.0, 0.5), Clipper::new(4.0, 0.5));
+        b.set_exact(true);
+        let off = sine(60.0, 0.9, 8820).map(|x| (a.process(x) - b.process(x)).abs()).fold(0.0f32, f32::max);
+        assert!(off < 0.5 * 0.012, "a 60 Hz wave is {off} off with the exact ceiling");
     }
 
     /// A slow wave, 0.5 Hz, driven 20 times into a ceiling at -24 dB,

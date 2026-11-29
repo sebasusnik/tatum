@@ -281,3 +281,28 @@ fn a_tempo_change_reaches_a_sweep_in_bars_inside_an_instrument() {
     assert!(synced[..half / 2] == fixed[..half / 2], "the same sweep until the tempo changes");
     assert!(synced[half..] != fixed[half..], "the sweep in bars did not follow the tempo");
 }
+
+/// `clip(..., exact=1)` written in a song holds every sample under the
+/// ceiling; without it noise tops the ceiling by several dB (the band-limited
+/// clip keeps neither the harmonics past the band nor the phase at its top).
+#[test]
+fn an_exact_clip_written_in_a_song_holds_its_ceiling() {
+    let peak = |clip: &str| {
+        let src = format!(
+            "tempo 120\ninstrument n {{\n  noise as src\n  src > adsr(0.001, 0.1, 1.0, 0.1) as amp\n  amp > out\n}}\n\
+             pattern p {{ C3 ..*15 }}\ntrack t {{ play p using n level 1.0 out > {clip} > master }}\n"
+        );
+        let mut engine = SongEngine::from_source(&src).unwrap_or_else(|e| panic!("{e}\n{src}"));
+        engine.set_output_gain(1.0);
+        engine.start();
+        engine.render_steps(16).0.iter().fold(0.0f32, |m, v| m.max(v.abs()))
+    };
+    let (open, exact) = (peak("clip(4, ceiling=-6db)"), peak("clip(4, ceiling=-6db, exact=1)"));
+    let quiet = peak("clip(4, ceiling=-12db, exact=1)");
+    // Whatever the mix does to a track's level, it does the same to all three.
+    assert!(
+        open > exact * 1.4,
+        "noise through a clip peaks at {open}, {exact} with exact=1: nothing topped the ceiling?"
+    );
+    assert!((exact / quiet - 2.0).abs() < 0.02, "an exact ceiling 6 dB lower peaks at {quiet}, not half of {exact}");
+}

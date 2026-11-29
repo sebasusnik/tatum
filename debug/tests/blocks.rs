@@ -348,16 +348,67 @@ fn a_shaper_blended_with_the_dry_sound_does_not_comb() {
         e.set_output_gain(1.0);
         e.render(2).0
     };
-    let (half, off) = (render("0.5"), render("0.0"));
-    let (a, b) = (spectrum(&half[4096..]), spectrum(&off[4096..]));
-    let mut hz = scaled(200.0);
-    while hz < scaled(16000.0) {
-        let (lo, hi) = (bin(hz), bin(hz * 1.26));
-        let power = |m: &[f64]| m[lo..hi].iter().map(|v| v * v).sum::<f64>();
-        let diff = 10.0 * (power(&a) / power(&b)).log10();
-        // `saturate(0.1)` is all but a wire; half of it changes no level.
-        assert!(diff.abs() < 0.5, "{hz:.0} Hz: {diff:+.2} dB at wet 0.5 against the dry sound");
-        hz *= 1.26;
+    let off = render("0.0");
+    let b = spectrum(&off[4096..]);
+    // Every wet, the first step of a knob and what an `auto` passes on its
+    // way up from nothing among them: under 2% the dry side used to be a
+    // weighted mix of the sound and its late copy, 39 dB down at 6.4 kHz at
+    // wet 0.01.
+    for wet in ["0.004", "0.0079", "0.01", "0.015", "0.02", "0.1", "0.5", "0.9"] {
+        let a = spectrum(&render(wet)[4096..]);
+        let mut hz = scaled(200.0);
+        while hz < scaled(16000.0) {
+            let (lo, hi) = (bin(hz), bin(hz * 1.26));
+            let power = |m: &[f64]| m[lo..hi].iter().map(|v| v * v).sum::<f64>();
+            let diff = 10.0 * (power(&a) / power(&b)).log10();
+            // `saturate(0.1)` is all but a wire; no share of it changes a level.
+            assert!(diff.abs() < 0.5, "{hz:.0} Hz: {diff:+.2} dB at wet {wet} against the dry sound");
+            hz *= 1.26;
+        }
+    }
+}
+
+/// A shaper's wet coming up from nothing and going back to it: the sound
+/// passes from the wire to the late copy and back without a skip, and once
+/// the wet is back at nothing the node is the wire again, to the bit.
+#[test]
+fn a_shaper_leaves_and_enters_bypass_without_a_skip() {
+    use tatum_core::song_engine::SongEngine;
+    for node in ["saturate(0.1, wet=0.0)", "clip(1.0, wet=0.0)"] {
+        // A sine at an eighth of the rate, where a skip of 3.4 samples is a
+        // jump as tall as the sine itself.
+        let hz = FS / 8.0;
+        let src = format!(
+            "tempo 120\ninstrument n {{\n  fixosc sine({hz}) as src\n  src > adsr(0.001, 0.1, 1.0, 0.1) as amp\n  amp > out\n}}\n\
+             pattern p {{ C3 ..*63 }}\ntrack t {{ play p using n level 0.05 out > {node} > master }}\n"
+        );
+        let play = |wets: &[f32]| {
+            let mut e = SongEngine::from_source(&src).unwrap_or_else(|e| panic!("{e}"));
+            e.set_output_gain(1.0);
+            e.start();
+            let mut x = e.render_steps(2).0;
+            for &w in wets {
+                assert!(e.set_node_wet(0, 0, w));
+                x.extend(e.render_steps(2).0);
+            }
+            x
+        };
+        let wire = play(&[0.0, 0.0, 0.0, 0.0]);
+        let moved = play(&[0.01, 0.3, 0.0, 0.0]);
+        assert_eq!(wire.len(), moved.len());
+        let step = |x: &[f32]| x.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0f32, f32::max);
+        let peak = wire.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+        // Nothing moves faster with the wet moving than the sine does alone.
+        let (own, with) = (step(&wire[wire.len() / 5..]), step(&moved[moved.len() / 5..]));
+        assert!(with < own * 1.02 + 1e-6, "{node}: a step of {with} with the wet moving, {own} without (peak {peak})");
+        // The last two steps are back at wet 0: by the end, the wire again.
+        let tail = wire.len() * 9 / 10;
+        assert!(moved[tail..] == wire[tail..], "{node}: back at wet 0 it is not the sound that went in");
+        // While the wet is up the sound is late, the same sine: the level holds.
+        let mid = wire.len() * 2 / 5..wire.len() * 3 / 5;
+        let rms = |x: &[f32]| (x.iter().map(|v| (*v as f64).powi(2)).sum::<f64>() / x.len() as f64).sqrt();
+        let diff = db(rms(&moved[mid.clone()]) / rms(&wire[mid]));
+        assert!(diff.abs() < 0.2, "{node}: {diff:+.2} dB with the wet up");
     }
 }
 

@@ -391,6 +391,8 @@ pub enum NodeSpec {
     Clip {
         drive: f32,
         ceiling: f32,
+        /// Cut again at the sample rate itself: nothing tops the ceiling.
+        exact: bool,
     },
     /// Transient shaper: attack and sustain in dB.
     Transient {
@@ -711,7 +713,11 @@ impl NodeSpec {
             NodeSpec::ParamEq { band, freq, gain_db, q } => {
                 NodeKind::ParamEq(ParamEq::new(band, freq, gain_db, q, SAMPLE_RATE))
             }
-            NodeSpec::Clip { drive, ceiling } => NodeKind::Clip(Clipper::new(drive, ceiling)),
+            NodeSpec::Clip { drive, ceiling, exact } => {
+                let mut c = Clipper::new(drive, ceiling);
+                c.set_exact(exact);
+                NodeKind::Clip(c)
+            }
             NodeSpec::Transient { attack_db, sustain_db } => {
                 NodeKind::Transient(Transient::new(attack_db, sustain_db, SAMPLE_RATE))
             }
@@ -2117,25 +2123,27 @@ impl AsMut<NodeKind> for NodeKind {
 }
 
 impl NodeKind {
-    /// The dry side of a dry/wet blend, for a node whose output is late:
-    /// `dry` as it went into `process_stereo` just now, made as late as what
-    /// came out. A node that is not late gives `dry` back.
-    ///
-    /// The shapers run at four times the rate, and the way up and down is a
-    /// few samples long. Blended with the sound as it went in, their output
-    /// would comb (half and half: a notch at 6.5 kHz). So the dry is brought
-    /// down the same way, undriven. Under 2% wet it slides from the sound
-    /// itself to that late copy, so that a wet coming up from nothing, where
-    /// the node is bypassed and the sound passes untouched, does not skip.
+    /// True for the nodes that run at four times the rate (`saturate`,
+    /// `clip`): the way up and down again makes their output a few samples
+    /// late, and not the same few at every frequency.
     #[inline]
-    pub fn dry_for_blend(&mut self, dry: (f32, f32), wet: f32) -> (f32, f32) {
-        let late = match self {
-            NodeKind::Saturator(s) => s.dry_stereo(),
-            NodeKind::Clip(c) => c.dry_stereo(),
-            _ => return dry,
-        };
-        let by = (wet * 50.0).min(1.0);
-        (dry.0 + (late.0 - dry.0) * by, dry.1 + (late.1 - dry.1) * by)
+    pub fn is_late(&self) -> bool {
+        matches!(self, NodeKind::Saturator(_) | NodeKind::Clip(_))
+    }
+
+    /// For such a node, the sound it was last given brought down the same
+    /// way with nothing done to it: as late as its output at every
+    /// frequency. Blended with the sound as it went in the output would comb
+    /// (half and half: a notch at 6.5 kHz), so a chain's dry/wet blend takes
+    /// this for its dry side, at any wet. `None` for every other node, whose
+    /// dry side is the sound itself.
+    #[inline]
+    pub fn late_dry(&mut self) -> Option<(f32, f32)> {
+        match self {
+            NodeKind::Saturator(s) => Some(s.dry_stereo()),
+            NodeKind::Clip(c) => Some(c.dry_stereo()),
+            _ => None,
+        }
     }
 
     /// Process one sample. Reads from `inputs` (gathered from connected nodes).
@@ -2699,7 +2707,8 @@ mod renew_tests {
         renews_like_new(NodeSpec::Chorus { mix: 0.5 });
         renews_like_new(NodeSpec::Saturator { drive: 2.0 });
         renews_like_new(NodeSpec::ParamEq { band: Band::Bell, freq: 300.0, gain_db: -6.0, q: 2.0 });
-        renews_like_new(NodeSpec::Clip { drive: 4.0, ceiling: 0.7 });
+        renews_like_new(NodeSpec::Clip { drive: 4.0, ceiling: 0.7, exact: false });
+        renews_like_new(NodeSpec::Clip { drive: 4.0, ceiling: 0.7, exact: true });
         renews_like_new(NodeSpec::Transient { attack_db: 6.0, sustain_db: -6.0 });
         renews_like_new(NodeSpec::Kick {
             note: 55.0,
