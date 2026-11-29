@@ -733,7 +733,7 @@ pub fn json() -> String {
         )
     };
     let mut out = String::from("[\n");
-    for (i, n) in NODES.iter().enumerate() {
+    for n in NODES.iter() {
         let pos: Vec<String> = n.positional.iter().map(arg_json).collect();
         let named: Vec<String> = n.named.iter().map(arg_json).collect();
         let aliases: Vec<String> = n.aliases.iter().map(|a| format!("\"{}\"", a)).collect();
