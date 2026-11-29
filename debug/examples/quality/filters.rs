@@ -114,6 +114,8 @@ pub fn run(r: &mut Report) {
     let bp_width = |fc: f64| {
         let mut f = BiquadFilter::new(SAMPLE_RATE);
         f.set_params(FilterType::BandPass, fc as f32, 0.3);
+        // As a `bandpass(...)` written in a song is made.
+        f.match_analog_band();
         let ir = impulse(|x| f.process(x), 1.0);
         let curve = |hz: f64| db(response(&ir, hz));
         (width(&curve, fc, 3.0), top(&curve, fc / 2.0, (fc * 2.0).min(0.98 * NYQ)).0)

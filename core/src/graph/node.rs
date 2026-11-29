@@ -550,6 +550,9 @@ impl NodeSpec {
                 f.set_params(filter_type, cutoff, resonance);
                 let mut fr = BiquadFilter::new(SAMPLE_RATE);
                 fr.set_params(filter_type, cutoff, resonance);
+                // A band written in a song is as wide as its Q says.
+                f.match_analog_band();
+                fr.match_analog_band();
                 let mut env = Envelope::new(SAMPLE_RATE);
                 env.set_adsr(env_attack, env_decay, env_sustain, env_release);
                 NodeKind::Biquad(ModBiquad {

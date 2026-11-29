@@ -439,3 +439,67 @@ fn the_svf_rings_longer_past_one_and_sings_at_the_top() {
     let top = sine(cutoff, 1.0, (FS * 2.0) as usize).iter().map(|v| f.process(*v).low.abs()).fold(0.0f32, f32::max);
     assert!(top < 8.0, "a full-scale sine on the resonance at 1.1 comes out at {top}");
 }
+
+// ── The width of a band ──
+
+use tatum_core::primitives::filter::{BiquadFilter, FilterType};
+
+/// The width of a bandpass between its two points 3 dB under its peak, in
+/// Hz, read off its impulse response.
+fn band_width(f: &mut BiquadFilter, centre: f64) -> f64 {
+    let ir = impulse(|v| f.process(v), 1.0, N);
+    let peak = response(&ir, centre);
+    let edge = |mut lo: f64, mut hi: f64| {
+        // `lo` is on the peak's side of the edge.
+        for _ in 0..40 {
+            let mid = 0.5 * (lo + hi);
+            if response(&ir, mid) > peak - 3.0103 {
+                lo = mid
+            } else {
+                hi = mid
+            }
+        }
+        lo
+    };
+    edge(centre, (centre * 4.0).min(0.4999 * FS)) - edge(centre, centre / 4.0)
+}
+
+/// A `bandpass(...)` written in a song is as wide as its Q says, wherever it
+/// sits and whatever the rate. It came out 5% narrow at 4 kHz, 20% at 8 kHz
+/// and 42% at 12 kHz at 44.1 kHz, and a band at 8.2 kHz 61% narrow at 22050.
+#[test]
+fn a_bandpass_written_in_a_song_is_as_wide_as_its_q() {
+    let q = 0.5 + 0.3 * 19.5;
+    for centre in [500.0, 2000.0, 4000.0, 8000.0, 12000.0] {
+        if centre > 0.4 * FS {
+            continue;
+        }
+        let mut f = BiquadFilter::new(SAMPLE_RATE);
+        f.set_params(FilterType::BandPass, centre as f32, 0.3);
+        f.match_analog_band();
+        let off = 100.0 * (band_width(&mut f, centre) * q / centre - 1.0);
+        assert!(off.abs() < 2.0, "a bandpass at {centre} Hz, Q {q}, is {off:+.1}% wide of it");
+    }
+}
+
+/// A band inside one of the engine's own voices (a drum's, a formant's) was
+/// tuned by ear as it sounds at 44.1 kHz, and is that wide at any rate: it
+/// used to be narrower the slower the engine.
+#[test]
+fn a_band_of_a_built_in_voice_is_as_wide_as_at_44100() {
+    for (centre, res) in [(2200.0, 0.35), (5500.0, 0.3), (8200.0, 0.45), (9000.0, 0.25)] {
+        if centre > 0.4 * FS {
+            continue;
+        }
+        let q: f64 = 0.5 + res * 19.5;
+        // What the plain design makes of it at 44.1 kHz: its edges are where
+        // the map `tan (pi f / fs)` puts those of the analog band.
+        let (h, t) = (0.5 / q, (std::f64::consts::PI * centre / 44100.0).tan());
+        let m = (1.0 + h * h).sqrt();
+        let at_44k = 44100.0 / std::f64::consts::PI * ((t * (m + h)).atan() - (t * (m - h)).atan());
+        let mut f = BiquadFilter::new(SAMPLE_RATE);
+        f.set_params(FilterType::BandPass, centre as f32, res as f32);
+        let off = 100.0 * (band_width(&mut f, centre) / at_44k - 1.0);
+        assert!(off.abs() < 1.5, "a band at {centre} Hz is {off:+.1}% off its width at 44.1 kHz");
+    }
+}

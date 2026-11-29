@@ -331,7 +331,7 @@ pub const NODES: &[NodeDefSpec] = &[
     NodeDefSpec { name: "highpass", aliases: &[], category: Category::Filter, positional: FILTER_POS, named: FILTER_ENV,
         waveform: false, rhythm: false, in_chains: true, doc: "12 dB biquad highpass; use it to keep pads out of the sub." },
     NodeDefSpec { name: "bandpass", aliases: &[], category: Category::Filter, positional: FILTER_POS, named: FILTER_ENV,
-        waveform: false, rhythm: false, in_chains: true, doc: "Biquad bandpass." },
+        waveform: false, rhythm: false, in_chains: true, doc: "Biquad bandpass, as wide as its Q says wherever it sits and at any sample rate (a band of Q 6 is `cutoff / 6` Hz wide between its -3 dB points)." },
     NodeDefSpec { name: "ladder", aliases: &[], category: Category::Filter, positional: LADDER_POS, named: FILTER_ENV,
         waveform: false, rhythm: false, in_chains: true, doc: "Moog-style 4-pole ladder lowpass with drive. `cutoff` is where its four poles are: 12 dB down there with no resonance (3 dB down at 0.43 of it), and where it resonates; at resonance 1 it sings at the cutoff by itself. It runs at four times the sample rate." },
     NodeDefSpec { name: "svf", aliases: &[], category: Category::Filter, positional: SVF_POS, named: SVF_NAMED,
