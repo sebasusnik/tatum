@@ -100,19 +100,22 @@ fn a_whole_chord_on_a_full_instrument_steals_without_a_step() {
         for k in 0..8 {
             let mut inst = held(&(33..33 + MAX_VOICES as u8).collect::<Vec<_>>());
             let before = run(&mut inst, secs(0.3) + k * 131);
-            for n in 0..chord as u8 {
-                inst.note_on(60 + n * 3, 1.0);
+            // The new notes are low sines too, so that all of them together
+            // move less in a sample than one voice cut dead would.
+            let notes: Vec<u8> = (0..chord as u8).map(|n| 36 + n * 2).collect();
+            for &n in &notes {
+                inst.note_on(n, 1.0);
             }
             let after = run(&mut inst, secs(0.02));
             let calm = max_step(&before[before.len() - 2048..]);
             let mut joined = vec![*before.last().unwrap()];
             joined.extend_from_slice(&after);
             let step = max_step(&joined);
-            // The new notes are higher sines rising over 5 ms: each moves by
-            // at most 0.04 of a voice a sample once it is up.
+            // A sine at full level moves by its angle a sample at most.
+            let own: f32 = notes.iter().map(|&n| std::f32::consts::TAU * hz(n) / SAMPLE_RATE).sum();
             assert!(
-                step < calm + 0.06 * one * chord as f32,
-                "{chord} notes, place {k}: a step of {step} (the sum moved by at most {calm} before; one voice peaks at {one})"
+                step < calm + 1.05 * own + 0.01 * one,
+                "{chord} notes, place {k}: a step of {step} (the sum moved by at most {calm} before, the new notes move by {own}; one voice peaks at {one})"
             );
             // And the first sample after the chord is where the sound was.
             let first = (joined[1] - joined[0]).abs();
