@@ -73,8 +73,8 @@ pub struct GraphTemplate {
     /// `rand`, `wander`, `dust`. 0 for a graph without them.
     pub random_mask: u32,
     /// One bit per node whose sweep is written in bars and has to be told
-    /// the tempo: a `phaser`, `vowel` or `autopan` with `bars=`, a filter
-    /// with `lfo_bars=`. 0 for a graph without them.
+    /// the tempo: a `phaser`, `vowel` or `autopan` with `bars=`. 0 for a
+    /// graph without them.
     pub tempo_mask: u32,
     /// Samples a note written `~note` takes to slide to its pitch without
     /// starting again; 0, the instrument does not slide and the note starts

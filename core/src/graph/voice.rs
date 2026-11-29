@@ -292,11 +292,10 @@ impl Instrument {
         }
     }
 
-    /// The song's tempo: a sweep written in bars (`phaser(bars=4)`, a
-    /// filter's `lfo_bars=`) takes its rate from it, in the voices that are
-    /// sounding now and in every note from here on. Nothing asked for it
-    /// before, and such a node swept at the rate it has with no `bars=` at
-    /// all, whatever the tempo.
+    /// The song's tempo: a sweep written in bars (`phaser(bars=4)`) takes
+    /// its rate from it, in the voices that are sounding now and in every
+    /// note from here on. Nothing told a voice before, and such a node swept
+    /// at the rate it has with no `bars=` at all, whatever the tempo.
     pub fn set_bpm(&mut self, bpm: f32) {
         self.bpm = bpm;
         let mask = self.template.tempo_mask;

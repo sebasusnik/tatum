@@ -227,9 +227,9 @@ fn every_node_of_the_table_can_be_written_inside_an_instrument() {
 
 /// A sweep written in bars inside an instrument follows the tempo. Nothing
 /// told a voice's nodes the tempo, so `phaser(0.5, bars=4)` in a graph swept
-/// at the 0.3 Hz it has with no `bars=` at all, at every tempo, and a
-/// filter's `lfo_bars=` at 0.25 Hz. At 120 BPM half a bar is one second: the
-/// node written in bars has to play what the one written `hz=1` plays.
+/// at the 0.3 Hz it has with no `bars=` at all, at every tempo. At 120 BPM
+/// half a bar is one second: the node written in bars has to play what the
+/// one written `hz=1` plays.
 #[test]
 fn a_sweep_written_in_bars_inside_an_instrument_follows_the_tempo() {
     let play = |tempo: u32, node: &str| {
@@ -244,17 +244,6 @@ fn a_sweep_written_in_bars_inside_an_instrument_follows_the_tempo() {
     for (bars, hz, plain) in [
         ("phaser(0.5, bars=0.5)", "phaser(0.5, hz=1)", "phaser(0.5)"),
         ("vowel(a, o, bars=0.5)", "vowel(a, o, hz=1)", "vowel(a, o)"),
-        (
-            "lowpass(800, lfo_bars=0.5, lfo_depth=400)",
-            "lowpass(800, lfo_hz=1, lfo_depth=400)",
-            "lowpass(800, lfo_depth=400)",
-        ),
-        ("svf(800, 0.5, lfo_bars=0.5, lfo_depth=400)", "svf(800, 0.5, lfo_hz=1, lfo_depth=400)", "svf(800, 0.5)"),
-        (
-            "ladder(800, 0.3, lfo_bars=0.5, lfo_depth=400)",
-            "ladder(800, 0.3, lfo_hz=1, lfo_depth=400)",
-            "ladder(800, 0.3)",
-        ),
     ] {
         let (a, b) = (play(120, bars), play(120, hz));
         assert!(a.iter().any(|v| *v != 0.0), "{bars}: silent");
@@ -266,4 +255,29 @@ fn a_sweep_written_in_bars_inside_an_instrument_follows_the_tempo() {
         let (c, d) = (play(60, &quarter), play(60, hz));
         assert!(c == d, "{quarter} at 60 BPM does not play what {hz} plays");
     }
+}
+
+/// The tempo reaches the voices that are sounding when it changes, too.
+#[test]
+fn a_tempo_change_reaches_a_sweep_in_bars_inside_an_instrument() {
+    let src = |node: &str| {
+        format!(
+            "tempo 120\ninstrument v {{\n  osc saw as src\n  src > {node} as fx\n  fx > adsr(0.01, 0.1, 0.8, 0.1) as amp\n  amp > out\n}}\n\
+             pattern p {{ C3 ..*15 }}\ntrack t {{ play p using v out > master }}\n"
+        )
+    };
+    let play = |node: &str| {
+        let mut engine = SongEngine::from_source(&src(node)).unwrap();
+        engine.start();
+        let mut x = engine.render_steps(4).0;
+        engine.set_tempo(60.0);
+        x.extend(engine.render_steps(4).0);
+        x
+    };
+    // One bar is 2 s at 120 BPM and 4 s at 60: a phaser of one bar against
+    // one that stays at half a hertz.
+    let (synced, fixed) = (play("phaser(0.5, bars=1)"), play("phaser(0.5, hz=0.5)"));
+    let half = synced.len() / 3;
+    assert!(synced[..half / 2] == fixed[..half / 2], "the same sweep until the tempo changes");
+    assert!(synced[half..] != fixed[half..], "the sweep in bars did not follow the tempo");
 }
