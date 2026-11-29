@@ -269,6 +269,9 @@ fn a_voice_that_leaves_the_numbers_is_dropped() {
         assert!(inst.is_idle(), "the voices are still running");
         // The same instrument, mended: its voices hold nothing of what broke.
         inst.template.specs[gain] = NodeSpec::Gain { amount: 1.0 };
+        // Its clock back at the top, where the new one's is: where an
+        // oscillator is on its drift goes by the moment the note is struck.
+        inst.reset();
         inst.note_on(48, 1.0);
         let mut out = Vec::new();
         for _ in 0..40 {

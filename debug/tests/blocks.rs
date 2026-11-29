@@ -115,6 +115,31 @@ fn a_saw_keeps_its_top() {
 
 /// A sine has nothing to fold and is made as it always was: the FM
 /// operators, the kick and every sub are the samples they were.
+/// A saw or a square with a top to its band is as loud as the one it
+/// replaces and peaks higher: the way down from four times the rate rings
+/// past each edge, as any steep lowpass does, and this one's phase is not
+/// linear, which puts the ringing all on one side. About 3 dB over the old
+/// peak on a saw or a square (not the 1.5 dB first written down), 4.4 dB on a
+/// square at 7 kHz. It is headroom, not loudness: whatever comes after a raw
+/// oscillator (a `clip`, a `saturate`, a compressor) is driven that much harder
+/// by the edges.
+#[test]
+fn a_saw_is_as_loud_as_it_was_and_peaks_three_db_higher() {
+    for (wave, rms_ideal) in [(Waveform::Saw, (1.0f64 / 3.0).sqrt()), (Waveform::Square, 1.0)] {
+        for at in [110.0, 440.0, 1760.0] {
+            let x = osc(wave, scaled(at));
+            let rms = (x.iter().map(|v| (*v as f64).powi(2)).sum::<f64>() / x.len() as f64).sqrt();
+            let peak = x.iter().fold(0.0f64, |m, v| m.max(v.abs() as f64));
+            let (level, over) = (db(rms / rms_ideal), db(peak));
+            assert!(level.abs() < 0.3, "{wave:?} at {at} Hz: {level:+.2} dB against the ideal wave");
+            assert!(over > 2.0 && over < 3.6, "{wave:?} at {at} Hz peaks at {over:+.2} dB");
+        }
+    }
+    let x = osc(Waveform::Square, scaled(7040.0));
+    let over = db(x.iter().fold(0.0f64, |m, v| m.max(v.abs() as f64)));
+    assert!(over < 4.8, "a square at 7 kHz peaks at {over:+.2} dB");
+}
+
 #[test]
 fn a_sine_is_made_at_the_sample_rate_itself() {
     let mut o = Oscillator::new(Waveform::Sine, SAMPLE_RATE);
@@ -266,6 +291,75 @@ fn the_ladder_is_where_its_cutoff_says() {
     }
 }
 
+/// At the top of its range the ladder is open. Its cutoff is where its four
+/// poles are, 12 dB down, and stopped at 0.49 of the sample rate that left
+/// the filter 3 dB down at 6.6 kHz and 12 dB down at 15 kHz with the knob at
+/// its end. From 10 kHz up the poles now go further than written, to past
+/// the sample rate at 20 kHz (the ladder runs at four times it): 1 dB down
+/// at 6.6 kHz and 4.7 dB at 15 kHz. Not flat: the stages are stepped, and
+/// lose a little of the top wherever the poles are.
+#[test]
+fn the_ladder_opens_at_the_top_of_its_range() {
+    let mut f = LadderFilter::new(SAMPLE_RATE);
+    f.set_params(20000.0, 0.0);
+    let ir = impulse(|v| f.process(v), 1e-3, N);
+    let low = response(&ir, scaled(200.0));
+    for (hz, most) in [(3000.0, 0.4), (6600.0, 1.3), (10000.0, 2.8), (15000.0, 5.5), (20000.0, 8.5)] {
+        let down = low - response(&ir, scaled(hz));
+        assert!(down < most, "wide open, {:.0} Hz is {down:.2} dB down", scaled(hz));
+    }
+    // Under 10 kHz nothing moved: at 8 kHz it is the filter it was, 12 dB
+    // down a little under the cutoff as before (216 cents at 44.1 kHz).
+    if FS >= 44100.0 {
+        let mut f = LadderFilter::new(SAMPLE_RATE);
+        f.set_params(8000.0, 0.0);
+        let ir = impulse(|v| f.process(v), 1e-3, N);
+        let down = response(&ir, 400.0) - response(&ir, 8000.0);
+        assert!((12.0..20.0).contains(&down), "cutoff 8 kHz: {down:.2} dB down at 8 kHz");
+    }
+    // And it gets there without a jump: each third of an octave of the knob
+    // from 5 kHz up lets more through at 0.3 of the rate, and never a step
+    // of more than 5 dB.
+    let at = 0.3 * FS;
+    let mut last: Option<f64> = None;
+    let mut cutoff = 5000.0f64;
+    while cutoff <= 20000.0 {
+        let mut f = LadderFilter::new(SAMPLE_RATE);
+        f.set_params(cutoff as f32, 0.0);
+        let ir = impulse(|v| f.process(v), 1e-3, N);
+        let here = response(&ir, at) - response(&ir, scaled(200.0));
+        if let Some(l) = last {
+            assert!(here >= l - 0.01 && here - l < 5.0, "cutoff {cutoff:.0}: {here:.2} dB at {at:.0} Hz after {l:.2}");
+        }
+        last = Some(here);
+        cutoff *= 1.1;
+    }
+}
+
+/// With its cutoff thrown anywhere in its range on every sample, the top
+/// included, at full resonance and with noise at full scale coming in, the
+/// ladder stays where the `tanh`s hold it.
+#[test]
+fn the_ladder_holds_with_its_cutoff_thrown_about() {
+    let mut rng = 7u32;
+    let mut draw = || {
+        rng = rng.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (rng >> 8) as f32 / (1 << 24) as f32
+    };
+    let mut f = LadderFilter::new(SAMPLE_RATE);
+    f.set_params(1000.0, 1.0);
+    let mut top = 0.0f32;
+    for i in 0..(FS as usize * 4) {
+        // Half the time over the whole range, half in its top octave.
+        let cutoff = if i % 2 == 0 { 20.0 * 1000f32.powf(draw()) } else { 10000.0 + 10000.0 * draw() };
+        f.set_cutoff(cutoff);
+        let y = f.process(2.0 * draw() - 1.0);
+        assert!(y.is_finite(), "sample {i}: {y}");
+        top = top.max(y.abs());
+    }
+    assert!(top < 3.0, "it reaches {top}");
+}
+
 /// Its four times the rate is real: what a loud sine makes in it past half
 /// the sample rate does not come back down. It used to (-42 dBc from a sine
 /// at 5 kHz and half scale, -20 dBc at twice full scale).
@@ -348,16 +442,67 @@ fn a_shaper_blended_with_the_dry_sound_does_not_comb() {
         e.set_output_gain(1.0);
         e.render(2).0
     };
-    let (half, off) = (render("0.5"), render("0.0"));
-    let (a, b) = (spectrum(&half[4096..]), spectrum(&off[4096..]));
-    let mut hz = scaled(200.0);
-    while hz < scaled(16000.0) {
-        let (lo, hi) = (bin(hz), bin(hz * 1.26));
-        let power = |m: &[f64]| m[lo..hi].iter().map(|v| v * v).sum::<f64>();
-        let diff = 10.0 * (power(&a) / power(&b)).log10();
-        // `saturate(0.1)` is all but a wire; half of it changes no level.
-        assert!(diff.abs() < 0.5, "{hz:.0} Hz: {diff:+.2} dB at wet 0.5 against the dry sound");
-        hz *= 1.26;
+    let off = render("0.0");
+    let b = spectrum(&off[4096..]);
+    // Every wet, the first step of a knob and what an `auto` passes on its
+    // way up from nothing among them: under 2% the dry side used to be a
+    // weighted mix of the sound and its late copy, 39 dB down at 6.4 kHz at
+    // wet 0.01.
+    for wet in ["0.004", "0.0079", "0.01", "0.015", "0.02", "0.1", "0.5", "0.9"] {
+        let a = spectrum(&render(wet)[4096..]);
+        let mut hz = scaled(200.0);
+        while hz < scaled(16000.0) {
+            let (lo, hi) = (bin(hz), bin(hz * 1.26));
+            let power = |m: &[f64]| m[lo..hi].iter().map(|v| v * v).sum::<f64>();
+            let diff = 10.0 * (power(&a) / power(&b)).log10();
+            // `saturate(0.1)` is all but a wire; no share of it changes a level.
+            assert!(diff.abs() < 0.5, "{hz:.0} Hz: {diff:+.2} dB at wet {wet} against the dry sound");
+            hz *= 1.26;
+        }
+    }
+}
+
+/// A shaper's wet coming up from nothing and going back to it: the sound
+/// passes from the wire to the late copy and back without a skip, and once
+/// the wet is back at nothing the node is the wire again, to the bit.
+#[test]
+fn a_shaper_leaves_and_enters_bypass_without_a_skip() {
+    use tatum_core::song_engine::SongEngine;
+    for node in ["saturate(0.1, wet=0.0)", "clip(1.0, wet=0.0)"] {
+        // A sine at an eighth of the rate, where a skip of 3.4 samples is a
+        // jump as tall as the sine itself.
+        let hz = FS / 8.0;
+        let src = format!(
+            "tempo 120\ninstrument n {{\n  fixosc sine({hz}) as src\n  src > adsr(0.001, 0.1, 1.0, 0.1) as amp\n  amp > out\n}}\n\
+             pattern p {{ C3 ..*63 }}\ntrack t {{ play p using n level 0.05 out > {node} > master }}\n"
+        );
+        let play = |wets: &[f32]| {
+            let mut e = SongEngine::from_source(&src).unwrap_or_else(|e| panic!("{e}"));
+            e.set_output_gain(1.0);
+            e.start();
+            let mut x = e.render_steps(2).0;
+            for &w in wets {
+                assert!(e.set_node_wet(0, 0, w));
+                x.extend(e.render_steps(2).0);
+            }
+            x
+        };
+        let wire = play(&[0.0, 0.0, 0.0, 0.0]);
+        let moved = play(&[0.01, 0.3, 0.0, 0.0]);
+        assert_eq!(wire.len(), moved.len());
+        let step = |x: &[f32]| x.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0f32, f32::max);
+        let peak = wire.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+        // Nothing moves faster with the wet moving than the sine does alone.
+        let (own, with) = (step(&wire[wire.len() / 5..]), step(&moved[moved.len() / 5..]));
+        assert!(with < own * 1.02 + 1e-6, "{node}: a step of {with} with the wet moving, {own} without (peak {peak})");
+        // The last two steps are back at wet 0: by the end, the wire again.
+        let tail = wire.len() * 9 / 10;
+        assert!(moved[tail..] == wire[tail..], "{node}: back at wet 0 it is not the sound that went in");
+        // While the wet is up the sound is late, the same sine: the level holds.
+        let mid = wire.len() * 2 / 5..wire.len() * 3 / 5;
+        let rms = |x: &[f32]| (x.iter().map(|v| (*v as f64).powi(2)).sum::<f64>() / x.len() as f64).sqrt();
+        let diff = db(rms(&moved[mid.clone()]) / rms(&wire[mid]));
+        assert!(diff.abs() < 0.2, "{node}: {diff:+.2} dB with the wet up");
     }
 }
 

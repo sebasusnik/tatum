@@ -136,10 +136,13 @@ impl Oscillator {
     }
 
     /// Begin the drift `seed` describes somewhere along its walk instead of on
-    /// the note, reaching `more` times as far as it does by itself: what an
-    /// instrument with `analog` gives each oscillator of each note, so that
-    /// two voices do not walk the same path and a short note is not still at
-    /// the start of it. Nothing happens on an oscillator whose drift is off.
+    /// the note, reaching `more` times as far as it does by itself: what a
+    /// voice gives each oscillator of each note, so that a short note is not
+    /// still at the start of the walk (50 ms in, it had moved 0.015 cents)
+    /// and no two notes bend along the same curve; and what an instrument
+    /// with `analog` gives it again with a seed of the voice's own and more
+    /// reach, so that two voices do not walk the same path. Nothing happens
+    /// on an oscillator whose drift is off.
     pub fn start_drift(&mut self, seed: u32, more: f32) {
         if !self.drift_enabled {
             return;
@@ -207,7 +210,11 @@ impl Oscillator {
     /// triangle had nothing at all (-34 dBc under a high note). At four
     /// times the rate the same two-sample rounding is a quarter as wide: what
     /// folds lands -96 dBc under 10 kHz at 880 Hz and the top of the band
-    /// loses 0.8 dB. The halfbands add a sample and a half of delay. A sine
+    /// loses 0.8 dB. The halfbands add a sample and a half of delay, and
+    /// ring past each edge on one side (their phase is not linear): a saw or
+    /// a square is as loud as it was, to 0.13 dB, and peaks about 3 dB
+    /// higher (1.37 for a saw, 1.4 for a square, 1.66 for a square at
+    /// 7 kHz, where the old ones peaked at 1). A sine
     /// has no harmonics to fold and is made as it always was, bit for bit.
     pub fn next_sample(&mut self) -> f32 {
         self.next_sample_with_pm(0.0)

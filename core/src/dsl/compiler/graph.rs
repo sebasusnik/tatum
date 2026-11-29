@@ -728,7 +728,8 @@ pub(super) fn node_def_to_spec(
         "clip" => {
             let drive = float_param_at(&node.params, 0).unwrap_or(1.0);
             let ceiling_db = named_param(&node.params, "ceiling").unwrap_or(0.0);
-            Ok(NodeSpec::Clip { drive, ceiling: crate::math::db_to_linear(ceiling_db) })
+            let exact = named_param(&node.params, "exact").unwrap_or(0.0) >= 0.5;
+            Ok(NodeSpec::Clip { drive, ceiling: crate::math::db_to_linear(ceiling_db), exact })
         }
         "transient" => {
             let attack_db = float_param_at(&node.params, 0).unwrap_or(0.0);
