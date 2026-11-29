@@ -73,7 +73,14 @@ fn measure(r: &mut Report, name: &str, l: &[f32], rr: &[f32], again: &[f32]) {
     r.over(name, "echo density 30 ms in (1 = noise)", dsp::echo_density(l, onset + secs(0.03)), "", 0.7, 0.4);
     r.over(name, "echo density 100 ms in", dsp::echo_density(l, onset + secs(0.1)), "", 0.9, 0.7);
     let mixed = (0..400).map(|i| onset + secs(0.01) + i * secs(0.005)).find(|&at| dsp::echo_density(l, at) >= 0.9);
-    r.under(name, "time until the echoes are as dense as noise", mixed.map_or(f64::NAN, |at| (at - onset) as f64 / FS * 1000.0), "ms", 80.0, 200.0);
+    r.under(
+        name,
+        "time until the echoes are as dense as noise",
+        mixed.map_or(f64::NAN, |at| (at - onset) as f64 / FS * 1000.0),
+        "ms",
+        80.0,
+        200.0,
+    );
 
     // The late tail: its spectrum, and left against right.
     let from = onset + secs(0.3);
@@ -92,11 +99,24 @@ fn measure(r: &mut Report, name: &str, l: &[f32], rr: &[f32], again: &[f32]) {
     // Is the tank moving? The same impulse struck 1.37 s later, against this
     // one: a tank that stands still answers the same both times.
     let n = secs(1.0).min(again.len() - a);
-    r.under(name, "the same hit 1.4 s later: how alike the two tails are", dsp::correlation(&l[a..a + n], &again[a..a + n]), "", 0.9, 0.99);
+    r.under(
+        name,
+        "the same hit 1.4 s later: how alike the two tails are",
+        dsp::correlation(&l[a..a + n], &again[a..a + n]),
+        "",
+        0.9,
+        0.99,
+    );
 
     // Level and balance.
     let e = |hz: f64| (dsp::octave_band(l, hz).iter().map(|v| v * v).sum::<f64>()).sqrt();
-    r.info(name, "energy in the 63 Hz octave against the 1 kHz one", db(e(63.0) / e(1000.0)), "dB", "-3 flat; no low cut inside");
+    r.info(
+        name,
+        "energy in the 63 Hz octave against the 1 kHz one",
+        db(e(63.0) / e(1000.0)),
+        "dB",
+        "-3 flat; no low cut inside",
+    );
     r.info(name, "wet level for noise in", db((l.iter().map(|&v| v as f64 * v as f64).sum::<f64>()).sqrt()), "dB", "");
 }
 

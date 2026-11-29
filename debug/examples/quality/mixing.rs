@@ -28,7 +28,14 @@ pub fn voices(r: &mut Report) {
         let step = (after[0] as f64 - *before.last().unwrap() as f64).abs();
         worst = worst.max(step - calm);
     }
-    r.under("voices", "a ninth note steals a held voice: the jump, against one voice's peak", db(worst / one), "dB", -40.0, -20.0);
+    r.under(
+        "voices",
+        "a ninth note steals a held voice: the jump, against one voice's peak",
+        db(worst / one),
+        "dB",
+        -40.0,
+        -20.0,
+    );
 
     // Long releases under a run of sixteenths at 120: each note needs its
     // voice for two seconds and gets one. The sharpest bend in the sum,
@@ -49,15 +56,35 @@ pub fn voices(r: &mut Report) {
         dsp::max_bend(&out[secs(1.0)..])
     };
     let (long, short) = (run_of(2.0), run_of(0.2));
-    r.info("voices", "sixteenths with a 0.2 s release: sharpest bend, against one voice", db(short / one), "dB", "nothing stolen");
-    r.under("voices", "the same with a 2 s release: how much sharper (stolen tails)", db(long / short), "dB", 3.0, 10.0);
+    r.info(
+        "voices",
+        "sixteenths with a 0.2 s release: sharpest bend, against one voice",
+        db(short / one),
+        "dB",
+        "nothing stolen",
+    );
+    r.under(
+        "voices",
+        "the same with a 2 s release: how much sharper (stolen tails)",
+        db(long / short),
+        "dB",
+        3.0,
+        10.0,
+    );
     r.info("voices", "voices an instrument has", MAX_VOICES as f64, "", "fixed");
 
     // ── One voice against another ──
     let saw = "  osc saw(110) as src\n  src > ladder(1200, 0.2) as filt\n  filt > adsr(0.005, 0.1, 1.0, 0.3) as amp\n  amp > out";
     let (a, b) = (play(saw, &[57], secs(2.0)), play(saw, &[57, 57], secs(2.0)));
     let diff: Vec<f32> = a.iter().zip(&b).map(|(x, y)| y - 2.0 * x).collect();
-    r.over("voices", "two voices on one note: how far apart they are", db(dsp::rms(&diff) / dsp::rms(&a)), "dB", -40.0, -80.0);
+    r.over(
+        "voices",
+        "two voices on one note: how far apart they are",
+        db(dsp::rms(&diff) / dsp::rms(&a)),
+        "dB",
+        -40.0,
+        -80.0,
+    );
 
     // ── Mono or stereo ──
     let src = |chain: &str| {
@@ -67,14 +94,27 @@ pub fn voices(r: &mut Report) {
     };
     let (l, rr) = song(&src("out > master"), 2);
     let side: Vec<f32> = l.iter().zip(&rr).map(|(a, b)| a - b).collect();
-    r.over("voices", "a chord on an instrument graph, no effects: side against mid", db(dsp::rms(&side) / dsp::rms(&l).max(1e-12)), "dB", -20.0, -40.0);
+    r.over(
+        "voices",
+        "a chord on an instrument graph, no effects: side against mid",
+        db(dsp::rms(&side) / dsp::rms(&l).max(1e-12)),
+        "dB",
+        -20.0,
+        -40.0,
+    );
     r.info("voices", "channels a voice of an instrument graph has", 1.0, "", "mono; `keys` pans in unison only");
 
     // ── Levels on the way out ──
     let (l, _) = song(&src("out > master").replace("level 0.2", "level 1.0").replace("[C3 E3 G3 B3]", "C3"), 2);
     r.info("levels", "one saw voice at level 1, nothing else: peak", db(dsp::peak(&l)), "dBFS", "");
     let (l, _) = song(&src("out > master").replace("level 0.2", "level 1.0"), 2);
-    r.info("levels", "a four-note chord of two saws at level 1: peak after the output stage", db(dsp::peak(&l)), "dBFS", "the ceiling is -1.2");
+    r.info(
+        "levels",
+        "a four-note chord of two saws at level 1: peak after the output stage",
+        db(dsp::peak(&l)),
+        "dBFS",
+        "the ceiling is -1.2",
+    );
 
     // ── The output stage ──
     let through = |x: &[f32]| -> Vec<f32> {
@@ -83,13 +123,28 @@ pub fn voices(r: &mut Report) {
     };
     for hz in [50.0, 1000.0] {
         let y = through(&dsp::sine(hz, 1.74, secs(0.5) + N));
-        r.under("output stage", &format!("{hz:.0} Hz sine 6 dB over the ceiling: harmonics"), partials(&y, hz, 0.0).thd_db, "dBc", -40.0, -26.0);
+        r.under(
+            "output stage",
+            &format!("{hz:.0} Hz sine 6 dB over the ceiling: harmonics"),
+            partials(&y, hz, 0.0).thd_db,
+            "dBc",
+            -40.0,
+            -26.0,
+        );
     }
     // A wave whose samples sit 3 dB under its true peak: a quarter of the
     // rate, sampled either side of each crest.
-    let x: Vec<f32> = (0..8192).map(|i| (1.2 * (std::f64::consts::FRAC_PI_2 * i as f64 + std::f64::consts::FRAC_PI_4).sin()) as f32).collect();
+    let x: Vec<f32> = (0..8192)
+        .map(|i| (1.2 * (std::f64::consts::FRAC_PI_2 * i as f64 + std::f64::consts::FRAC_PI_4).sin()) as f32)
+        .collect();
     let y = through(&x);
-    r.info("output stage", "a wave whose samples hide 3 dB: sample peak going in", db(dsp::peak(&x)), "dBFS", "under the ceiling");
+    r.info(
+        "output stage",
+        "a wave whose samples hide 3 dB: sample peak going in",
+        db(dsp::peak(&x)),
+        "dBFS",
+        "under the ceiling",
+    );
     r.under("output stage", "the same: true peak coming out", db(dsp::true_peak(&y[1024..7000])), "dBTP", -1.0, -0.5);
     // One hit 6 dB over, in a steady level: when the gain starts down, how
     // far, and how long until it is back.
@@ -103,9 +158,22 @@ pub fn voices(r: &mut Report) {
     let first = gain.iter().position(|&g| g < 0.999).unwrap_or(at);
     let low = gain.iter().cloned().fold(1.0, f64::min);
     let back = gain[at + secs(0.002)..].iter().position(|&g| g > 0.989).unwrap_or(0);
-    r.info("output stage", "a 2 ms hit 6 dB over: the gain starts down this long before it", (at as f64 - first as f64) / FS * 1000.0, "ms", "its look-ahead");
+    r.info(
+        "output stage",
+        "a 2 ms hit 6 dB over: the gain starts down this long before it",
+        (at as f64 - first as f64) / FS * 1000.0,
+        "ms",
+        "its look-ahead",
+    );
     r.info("output stage", "the same: deepest gain", db(low), "dB", "-6 holds the ceiling");
-    r.between("output stage", "the same: until the gain is back within 0.1 dB", back as f64 / FS * 1000.0, "ms", (50.0, 300.0), (20.0, 600.0));
+    r.between(
+        "output stage",
+        "the same: until the gain is back within 0.1 dB",
+        back as f64 / FS * 1000.0,
+        "ms",
+        (50.0, 300.0),
+        (20.0, 600.0),
+    );
     r.info("output stage", "what else it does", 0.0, "", "gain to -18 LUFS, then this limiter; no glue");
 }
 
@@ -125,24 +193,58 @@ pub fn modules(r: &mut Report) {
         "tempo 120\nmodule bass b {{\n  cutoff 20khz\n  cutoff_env 20hz\n  resonance 0%\n  sustain 100%\n}}\npattern p {{ {note} ..*15 }}\ntrack t {{ play p using b level 0.1 out > master }}\n"
     );
     let (p, f0) = stray(&bass);
-    r.under("module bass", &format!("three saws at {f0:.0} Hz, filter open: aliasing under 10 kHz"), p.stray_heard_dbc, "dBc", -80.0, -60.0);
+    r.under(
+        "module bass",
+        &format!("three saws at {f0:.0} Hz, filter open: aliasing under 10 kHz"),
+        p.stray_heard_dbc,
+        "dBc",
+        -80.0,
+        -60.0,
+    );
 
     let keys = format!(
         "tempo 120\nmodule keys k {{\n  voice_mode poly\n  cutoff 20khz\n  resonance 0%\n  chorus_mix 0%\n  detune 0%\n  attack 5ms\n  sustain 100%\n}}\npattern p {{ {note} ..*15 }}\ntrack t {{ play p using k level 0.1 out > master }}\n"
     );
     let (p, f0) = stray(&keys);
-    r.under("module keys", &format!("two saws at {f0:.0} Hz, filter open: aliasing under 10 kHz"), p.stray_heard_dbc, "dBc", -80.0, -60.0);
+    r.under(
+        "module keys",
+        &format!("two saws at {f0:.0} Hz, filter open: aliasing under 10 kHz"),
+        p.stray_heard_dbc,
+        "dBc",
+        -80.0,
+        -60.0,
+    );
     let chord = keys.replace(&format!("{note} ..*15"), "[C3 E3 G3] ..*15");
     let (l, rr) = song(&chord, 2);
     let side: Vec<f32> = l.iter().zip(&rr).map(|(a, b)| a - b).collect();
-    r.over("module keys", "a poly chord, no chorus: side against mid", db(dsp::rms(&side) / dsp::rms(&l).max(1e-12)), "dB", -20.0, -40.0);
+    r.over(
+        "module keys",
+        "a poly chord, no chorus: side against mid",
+        db(dsp::rms(&side) / dsp::rms(&l).max(1e-12)),
+        "dB",
+        -20.0,
+        -40.0,
+    );
     let (l, rr) = song(&chord.replace("chorus_mix 0%", "chorus_mix 30%"), 2);
     let side: Vec<f32> = l.iter().zip(&rr).map(|(a, b)| a - b).collect();
-    r.info("module keys", "the same with its chorus at the default 30%: side against mid", db(dsp::rms(&side) / dsp::rms(&l).max(1e-12)), "dB", "");
+    r.info(
+        "module keys",
+        "the same with its chorus at the default 30%: side against mid",
+        db(dsp::rms(&side) / dsp::rms(&l).max(1e-12)),
+        "dB",
+        "",
+    );
 
     let fm = format!(
         "tempo 120\nmodule fm f {{\n  algorithm two_op\n  mod_index 75%\n  sustain 100%\n}}\npattern p {{ {note} ..*15 }}\ntrack t {{ play p using f level 0.1 out > master }}\n"
     );
     let (p, f0) = stray(&fm);
-    r.under("module fm", &format!("two operators at {f0:.0} Hz, index 75%: aliasing under 10 kHz"), p.stray_heard_dbc, "dBc", -80.0, -60.0);
+    r.under(
+        "module fm",
+        &format!("two operators at {f0:.0} Hz, index 75%: aliasing under 10 kHz"),
+        p.stray_heard_dbc,
+        "dBc",
+        -80.0,
+        -60.0,
+    );
 }

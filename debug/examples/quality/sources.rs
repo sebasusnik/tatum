@@ -53,7 +53,14 @@ pub fn oscillators(r: &mut Report) {
             }
             worst_below = worst_below.max(p.stray_below_dbc);
             if matches!(m, 57 | 81 | 93 | 105 | 117) {
-                r.under(name, &format!("note at {:.0} Hz: aliasing under 10 kHz", hz), p.stray_heard_dbc, "dBc", -80.0, -60.0);
+                r.under(
+                    name,
+                    &format!("note at {:.0} Hz: aliasing under 10 kHz", hz),
+                    p.stray_heard_dbc,
+                    "dBc",
+                    -80.0,
+                    -60.0,
+                );
             }
         }
         r.under(name, "aliasing under the note itself, worst of A1..A8", worst_below, "dBc", -90.0, -70.0);
@@ -81,13 +88,27 @@ pub fn oscillators(r: &mut Report) {
     let tri = partials(&raw(Waveform::Triangle, hz, N), hz, 0.0);
     let n = 2.0 * (0.25 * NYQ / tri.f0 / 2.0).round() + 1.0;
     let ideal = 8.0 / (std::f64::consts::PI * std::f64::consts::PI * n * n);
-    r.within("osc triangle", "harmonic at 50% of Nyquist against the ideal", db(tri.spectrum.at(n * tri.f0) / ideal), "dB", 0.5, 1.5);
+    r.within(
+        "osc triangle",
+        "harmonic at 50% of Nyquist against the ideal",
+        db(tri.spectrum.at(n * tri.f0) / ideal),
+        "dB",
+        0.5,
+        1.5,
+    );
 
     // DC: the mean over the render against the peak.
     for (name, wave) in [("osc saw", Waveform::Saw), ("osc pulse 25%", Waveform::Pulse(0.25))] {
         // Bin 0 of the windowed spectrum, which reads a sine at twice its DC.
         let x = raw(wave, 220.5, N);
-        r.under(name, "DC offset against the peak", db(0.5 * dsp::Spectrum::of(&x).mag[0] / dsp::peak(&x)), "dB", -80.0, -60.0);
+        r.under(
+            name,
+            "DC offset against the peak",
+            db(0.5 * dsp::Spectrum::of(&x).mag[0] / dsp::peak(&x)),
+            "dB",
+            -80.0,
+            -60.0,
+        );
     }
 
     // Drift: read off the phase increment, twenty seconds of it.
@@ -162,8 +183,22 @@ pub fn oscillators(r: &mut Report) {
         N + secs(0.3),
     );
     let (a, b) = (partials(&still, hz, 0.015), partials(&pwm, hz, 0.015));
-    r.under("osc ports", &format!("pulse at {hz:.0} Hz, no modulation: aliasing under 10 kHz"), a.stray_heard_dbc, "dBc", -80.0, -60.0);
-    r.under("osc ports", "the same with PWM (5 Hz, +-0.3): aliasing under 10 kHz", b.stray_heard_dbc, "dBc", -80.0, -60.0);
+    r.under(
+        "osc ports",
+        &format!("pulse at {hz:.0} Hz, no modulation: aliasing under 10 kHz"),
+        a.stray_heard_dbc,
+        "dBc",
+        -80.0,
+        -60.0,
+    );
+    r.under(
+        "osc ports",
+        "the same with PWM (5 Hz, +-0.3): aliasing under 10 kHz",
+        b.stray_heard_dbc,
+        "dBc",
+        -80.0,
+        -60.0,
+    );
     let mid = 81u8.min(top);
     let hz = note_hz(mid);
     let fm = play(
@@ -171,23 +206,31 @@ pub fn oscillators(r: &mut Report) {
         &[mid],
         N + secs(0.3),
     );
-    r.under("osc ports", &format!("saw at {hz:.0} Hz, FM by a sine at the note, depth 1: aliasing under 10 kHz"), partials(&fm, hz, 0.015).stray_heard_dbc, "dBc", -80.0, -60.0);
+    r.under(
+        "osc ports",
+        &format!("saw at {hz:.0} Hz, FM by a sine at the note, depth 1: aliasing under 10 kHz"),
+        partials(&fm, hz, 0.015).stray_heard_dbc,
+        "dBc",
+        -80.0,
+        -60.0,
+    );
     let sync = play(
         &format!("  osc saw(110) as m\n  osc saw(110, pitch=17) as src\n  m > src.sync\n{AMP}"),
         &[mid],
         N + secs(0.3),
     );
-    r.under("osc ports", &format!("saw synced to a master at {hz:.0} Hz, 17 st up: aliasing under 10 kHz"), partials(&sync, hz, 0.015).stray_heard_dbc, "dBc", -80.0, -60.0);
+    r.under(
+        "osc ports",
+        &format!("saw synced to a master at {hz:.0} Hz, 17 st up: aliasing under 10 kHz"),
+        partials(&sync, hz, 0.015).stray_heard_dbc,
+        "dBc",
+        -80.0,
+        -60.0,
+    );
 
     // Phase at note-on: every oscillator starts its cycle with the note.
-    let body = format!(
-        "  osc saw(110) as a\n  osc saw(110, pitch=0.09) as b\n  osc saw(110, pitch=-0.09) as c\n  a > mix\n  b > mix\n  c > mix\n  mix > adsr(0.001, 0.1, 1.0, 0.1) as amp\n  amp > out"
-    );
-    let x = play(&body, &[45], secs(3.0));
-    let onset = dsp::peak(&x[secs(0.01)..secs(0.06)]);
-    let later = dsp::peak(&x[secs(1.0)..secs(3.0)]);
-    r.info("osc phase", "3 detuned saws: peak of the first 50 ms against the peak later", db(onset / later), "dB", "0 = free phases");
-    let mut inst = Instrument::new(crate::graph(&body).unwrap());
+    let body = "  osc saw(110) as a\n  osc saw(110, pitch=0.09) as b\n  osc saw(110, pitch=-0.09) as c\n  a > mix\n  b > mix\n  c > mix\n  mix > adsr(0.001, 0.1, 1.0, 0.1) as amp\n  amp > out";
+    let mut inst = Instrument::new(crate::graph(body).unwrap());
     inst.note_on(45, 1.0);
     let first = run(&mut inst, secs(0.5));
     inst.note_off(45);
@@ -225,7 +268,9 @@ pub fn envelopes(r: &mut Report) {
 
     // Stated against played. From 100 ms up a stage is 60 dB at its time;
     // under 10 ms the time is the time constant.
-    for (stated, name) in [(0.0f32, "0"), (0.001, "1 ms"), (0.005, "5 ms"), (0.02, "20 ms"), (0.1, "100 ms"), (1.0, "1 s")] {
+    for (stated, name) in
+        [(0.0f32, "0"), (0.001, "1 ms"), (0.005, "5 ms"), (0.02, "20 ms"), (0.1, "100 ms"), (1.0, "1 s")]
+    {
         let mut e = env(stated, 0.1, 1.0, 0.1);
         e.gate_on();
         let t90 = rise(&mut e, 0.9, secs(12.0));
@@ -245,7 +290,14 @@ pub fn envelopes(r: &mut Report) {
         let n = (0..secs(30.0)).position(|_| e.next_sample() < 0.001).unwrap_or(0) as f64 / FS;
         let ratio = n / stated as f64;
         if stated >= 0.1 {
-            r.within("adsr", &format!("release written {name}: 60 dB down, against the time"), (ratio - 1.0) * 100.0, "%", 2.0, 10.0);
+            r.within(
+                "adsr",
+                &format!("release written {name}: 60 dB down, against the time"),
+                (ratio - 1.0) * 100.0,
+                "%",
+                2.0,
+                10.0,
+            );
         } else {
             r.info("adsr", &format!("release written {name}: 60 dB down"), n * 1000.0, "ms", "the time written");
         }
@@ -265,7 +317,14 @@ pub fn envelopes(r: &mut Report) {
     all.extend((0..secs(0.5)).map(|_| e.next_sample()));
     e.gate_off();
     all.extend((0..secs(1.0)).map(|_| e.next_sample()));
-    r.under("adsr", "step at a release from mid-attack", db(dsp::max_step(&all[mid - 2..mid + 2])), "dBFS", -50.0, -40.0);
+    r.under(
+        "adsr",
+        "step at a release from mid-attack",
+        db(dsp::max_step(&all[mid - 2..mid + 2])),
+        "dBFS",
+        -50.0,
+        -40.0,
+    );
     r.under("adsr", "step at a strike during a release", db(dsp::max_step(&all[re - 2..re + 2])), "dBFS", -50.0, -40.0);
     // The largest jump anywhere that the slope around it does not explain.
     let mut jump = 0.0f64;
@@ -288,21 +347,48 @@ pub fn envelopes(r: &mut Report) {
             run_len = 0;
         }
     }
-    r.under("adsr", "10 s decay, its first 2 s: longest it sits on one value", longest as f64 / FS * 1000.0, "ms", 1.0, 5.0);
+    r.under(
+        "adsr",
+        "10 s decay, its first 2 s: longest it sits on one value",
+        longest as f64 / FS * 1000.0,
+        "ms",
+        1.0,
+        5.0,
+    );
 
     // In a voice: the click of the fastest attack on a low sine, and of the
     // fastest release. A sine at 110 Hz bends by (2 pi f / fs)^2 of its peak a
     // sample; a click is whatever bends it more.
     let x = play("  osc sine(110) as src\n  src > adsr(0, 0.1, 1.0, 0) as amp\n  amp > out", &[45], secs(0.2));
     let smooth = dsp::max_bend(&x[secs(0.1)..]);
-    r.info("adsr", "attack 0 on a 110 Hz sine: sharpest bend against the steady wave", db(dsp::max_bend(&x[..secs(0.02)]) / smooth), "dB", "0 = no click; a 1 ms fade is ~20");
-    let mut inst = Instrument::new(crate::graph("  osc sine(110) as src\n  src > adsr(0, 0.1, 1.0, 0) as amp\n  amp > out").unwrap());
+    r.info(
+        "adsr",
+        "attack 0 on a 110 Hz sine: sharpest bend against the steady wave",
+        db(dsp::max_bend(&x[..secs(0.02)]) / smooth),
+        "dB",
+        "0 = no click; a 1 ms fade is ~20",
+    );
+    let mut inst = Instrument::new(
+        crate::graph("  osc sine(110) as src\n  src > adsr(0, 0.1, 1.0, 0) as amp\n  amp > out").unwrap(),
+    );
     inst.note_on(45, 1.0);
     run(&mut inst, secs(0.1) + 37);
     inst.note_off(45);
     let tail = run(&mut inst, secs(0.05));
-    r.info("adsr", "release 0 on a 110 Hz sine: sharpest bend against the steady wave", db(dsp::max_bend(&tail) / smooth), "dB", "0 = no click");
-    r.info("adsr", "release 0: sound left after 5 ms", db(dsp::peak(&tail[secs(0.005)..])), "dBFS", "a 1 ms time constant: -43");
+    r.info(
+        "adsr",
+        "release 0 on a 110 Hz sine: sharpest bend against the steady wave",
+        db(dsp::max_bend(&tail) / smooth),
+        "dB",
+        "0 = no click",
+    );
+    r.info(
+        "adsr",
+        "release 0: sound left after 5 ms",
+        db(dsp::peak(&tail[secs(0.005)..])),
+        "dBFS",
+        "a 1 ms time constant: -43",
+    );
 }
 
 pub fn modulation(r: &mut Report) {
@@ -319,17 +405,38 @@ pub fn modulation(r: &mut Report) {
     r.within("wander", "mean over a minute, of its depth", dsp::mean(&w), "x", 0.1, 0.25);
     // A sine of this rate and depth moves 2 pi f / fs a sample at most.
     let sine_step = std::f64::consts::TAU * 2.0 / FS;
-    r.under("wander", "fastest move, against a sine of its rate and depth", dsp::max_step(&w) / sine_step, "x", 3.0, 8.0);
+    r.under(
+        "wander",
+        "fastest move, against a sine of its rate and depth",
+        dsp::max_step(&w) / sine_step,
+        "x",
+        3.0,
+        8.0,
+    );
     // Corners: the bend against a sine's.
     let sine_bend = sine_step * sine_step;
-    r.under("wander", "sharpest corner, against a sine of its rate and depth", dsp::max_bend(&w) / sine_bend, "x", 30.0, 300.0);
+    r.under(
+        "wander",
+        "sharpest corner, against a sine of its rate and depth",
+        dsp::max_bend(&w) / sine_bend,
+        "x",
+        30.0,
+        300.0,
+    );
 
     // dust: impulses a second, and how the gaps spread (1 is a Geiger counter).
     let spec = NodeSpec::Dust { density: 20.0, jitter: 1.0, spread_db: 0.0, level_db: 0.0, seed: 3 };
     let mut node = spec.instantiate();
     let d: Vec<f32> = (0..secs(60.0)).map(|_| node.process(&none, 0)).collect();
     let hits: Vec<usize> = d.iter().enumerate().filter(|(_, &v)| v != 0.0).map(|(i, _)| i).collect();
-    r.within("dust", "impulses a second against the density written", (hits.len() as f64 / 60.0 / 20.0 - 1.0) * 100.0, "%", 5.0, 15.0);
+    r.within(
+        "dust",
+        "impulses a second against the density written",
+        (hits.len() as f64 / 60.0 / 20.0 - 1.0) * 100.0,
+        "%",
+        5.0,
+        15.0,
+    );
     let gaps: Vec<f64> = hits.windows(2).map(|w| (w[1] - w[0]) as f64).collect();
     let gm = gaps.iter().sum::<f64>() / gaps.len().max(1) as f64;
     let gv = gaps.iter().map(|g| (g - gm) * (g - gm)).sum::<f64>() / gaps.len().max(1) as f64;

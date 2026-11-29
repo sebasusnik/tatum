@@ -144,7 +144,11 @@ fn number(v: f64) -> String {
     if v.is_nan() {
         "n/a".into()
     } else if v.is_infinite() {
-        if v > 0.0 { "inf".into() } else { "-inf".into() }
+        if v > 0.0 {
+            "inf".into()
+        } else {
+            "-inf".into()
+        }
     } else if v == 0.0 || v.abs() >= 100.0 {
         format!("{v:.0}")
     } else if v.abs() >= 10.0 {
@@ -198,10 +202,12 @@ fn main() {
     let (mut json_path, mut before, mut only) = (None, None, None);
     let mut i = 0;
     while i < args.len() {
-        let take = |i: usize| args.get(i + 1).cloned().unwrap_or_else(|| {
-            eprintln!("{} needs a value", args[i]);
-            std::process::exit(2)
-        });
+        let take = |i: usize| {
+            args.get(i + 1).cloned().unwrap_or_else(|| {
+                eprintln!("{} needs a value", args[i]);
+                std::process::exit(2)
+            })
+        };
         match args[i].as_str() {
             "--json" => json_path = Some(take(i)),
             "--before" => before = Some(take(i)),

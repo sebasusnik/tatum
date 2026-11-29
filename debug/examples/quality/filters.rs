@@ -74,7 +74,8 @@ fn denormals(mut f: impl FnMut(f32) -> f32) -> f64 {
 }
 
 pub fn run(r: &mut Report) {
-    let cutoffs: Vec<f64> = [100.0, 1000.0, 4000.0, 8000.0, 12000.0, 16000.0].into_iter().filter(|&c| c < 0.4 * FS).collect();
+    let cutoffs: Vec<f64> =
+        [100.0, 1000.0, 4000.0, 8000.0, 12000.0, 16000.0].into_iter().filter(|&c| c < 0.4 * FS).collect();
 
     // ── The biquads ──
     for (name, kind) in [("lowpass", FilterType::LowPass), ("highpass", FilterType::HighPass)] {
@@ -83,7 +84,14 @@ pub fn run(r: &mut Report) {
             f.set_params(kind, fc as f32, 0.01);
             let ir = impulse(|x| f.process(x), 1.0);
             let q = q_of(0.01);
-            r.within(name, &format!("{fc:.0} Hz, flat: furthest from the analog curve"), deviation(&ir, &|hz| analog(kind, hz / fc, q)), "dB", 1.0, 3.0);
+            r.within(
+                name,
+                &format!("{fc:.0} Hz, flat: furthest from the analog curve"),
+                deviation(&ir, &|hz| analog(kind, hz / fc, q)),
+                "dB",
+                1.0,
+                3.0,
+            );
         }
     }
     {
@@ -93,7 +101,13 @@ pub fn run(r: &mut Report) {
         let (hz, peak) = top(&|hz| db(response(&ir, hz)), 500.0, 2000.0);
         r.info("lowpass", "resonance 1: height of the peak", peak, "dB", "Q 20 = 26; no self-oscillation");
         r.within("lowpass", "resonance 1: where the peak is, against 1 kHz", cents(hz / 1000.0), "cents", 5.0, 20.0);
-        r.info("lowpass", "resonance 1 at 1 kHz: ring after an impulse, to -60 dB", dsp::t60(&ir.iter().map(|&v| v as f64).collect::<Vec<_>>()).unwrap_or(f64::NAN) * 1000.0, "ms", "a ping; self-osc is endless");
+        r.info(
+            "lowpass",
+            "resonance 1 at 1 kHz: ring after an impulse, to -60 dB",
+            dsp::t60(&ir.iter().map(|&v| v as f64).collect::<Vec<_>>()).unwrap_or(f64::NAN) * 1000.0,
+            "ms",
+            "a ping; self-osc is endless",
+        );
     }
     // The bandpass: its width at each cutoff against its width at 100 Hz,
     // where the digital filter and the analog one are the same.
@@ -107,7 +121,14 @@ pub fn run(r: &mut Report) {
     let (w0, _) = bp_width(100.0);
     for &fc in cutoffs.iter().filter(|&&c| c >= 4000.0) {
         let (w, hz) = bp_width(fc);
-        r.within("bandpass", &format!("{fc:.0} Hz, Q 6: width against the analog band"), (w / w0 - 1.0) * 100.0, "%", 5.0, 15.0);
+        r.within(
+            "bandpass",
+            &format!("{fc:.0} Hz, Q 6: width against the analog band"),
+            (w / w0 - 1.0) * 100.0,
+            "%",
+            5.0,
+            15.0,
+        );
         r.within("bandpass", &format!("{fc:.0} Hz, Q 6: where the peak is"), cents(hz / fc), "cents", 5.0, 20.0);
     }
 
@@ -120,13 +141,27 @@ pub fn run(r: &mut Report) {
     };
     let w0 = bell_width(200.0);
     for &fc in cutoffs.iter().filter(|&&c| c >= 4000.0) {
-        r.within("bell", &format!("{fc:.0} Hz, +6 dB, q 1.5: width against the analog bell"), (bell_width(fc) / w0 - 1.0) * 100.0, "%", 5.0, 15.0);
+        r.within(
+            "bell",
+            &format!("{fc:.0} Hz, +6 dB, q 1.5: width against the analog bell"),
+            (bell_width(fc) / w0 - 1.0) * 100.0,
+            "%",
+            5.0,
+            15.0,
+        );
     }
     {
         let fc = 10000f64.min(0.3 * FS);
         let mut f = ParamEq::new(Band::HighShelf, fc as f32, 6.0, 0.707, SAMPLE_RATE);
         let ir = impulse(|x| f.process(x), 1.0);
-        r.within("highshelf", &format!("{fc:.0} Hz, +6 dB: gain at the corner, against half the lift"), db(response(&ir, fc)) - 3.0, "dB", 0.3, 1.0);
+        r.within(
+            "highshelf",
+            &format!("{fc:.0} Hz, +6 dB: gain at the corner, against half the lift"),
+            db(response(&ir, fc)) - 3.0,
+            "dB",
+            0.3,
+            1.0,
+        );
     }
 
     // ── The state-variable filter ──
@@ -135,7 +170,14 @@ pub fn run(r: &mut Report) {
         f.set_params(fc as f32, 0.01);
         let ir = impulse(|x| f.process(x).low, 1.0);
         let q = q_of(0.01);
-        r.within("svf", &format!("{fc:.0} Hz, flat lowpass: furthest from the analog curve"), deviation(&ir, &|hz| analog(FilterType::LowPass, hz / fc, q)), "dB", 1.0, 3.0);
+        r.within(
+            "svf",
+            &format!("{fc:.0} Hz, flat lowpass: furthest from the analog curve"),
+            deviation(&ir, &|hz| analog(FilterType::LowPass, hz / fc, q)),
+            "dB",
+            1.0,
+            3.0,
+        );
     }
     {
         let mut f = SvfFilter::new(SAMPLE_RATE);
@@ -164,8 +206,22 @@ pub fn run(r: &mut Report) {
             r.info("ladder", &format!("{fc:.0} Hz, no resonance: where it is 3 dB down"), hz, "Hz", "");
         }
         match crossing(&curve, fc / 8.0, (fc * 6.0).min(0.99 * NYQ), flat - 12.04) {
-            Some(hz) => r.within("ladder", &format!("{fc:.0} Hz, no resonance: where it is 12 dB down (4 poles)"), cents(hz / fc), "cents", 30.0, 100.0),
-            None => r.within("ladder", &format!("{fc:.0} Hz, no resonance: where it is 12 dB down (4 poles)"), f64::NAN, "cents", 30.0, 100.0),
+            Some(hz) => r.within(
+                "ladder",
+                &format!("{fc:.0} Hz, no resonance: where it is 12 dB down (4 poles)"),
+                cents(hz / fc),
+                "cents",
+                30.0,
+                100.0,
+            ),
+            None => r.within(
+                "ladder",
+                &format!("{fc:.0} Hz, no resonance: where it is 12 dB down (4 poles)"),
+                f64::NAN,
+                "cents",
+                30.0,
+                100.0,
+            ),
         }
     }
     // The resonance: where its peak is against the cutoff written, how high.
@@ -175,9 +231,22 @@ pub fn run(r: &mut Report) {
         let ir = impulse(|x| f.process(x), 1e-3);
         let curve = |hz: f64| db(response(&ir, hz));
         let (hz, peak) = top(&curve, fc / 4.0, (fc * 4.0).min(0.98 * NYQ));
-        r.within("ladder", &format!("{fc:.0} Hz, resonance 0.9: where the peak is"), cents(hz / fc), "cents", 30.0, 100.0);
+        r.within(
+            "ladder",
+            &format!("{fc:.0} Hz, resonance 0.9: where the peak is"),
+            cents(hz / fc),
+            "cents",
+            30.0,
+            100.0,
+        );
         if fc == 1000.0 {
-            r.info("ladder", "1000 Hz, resonance 0.9: height of the peak over the passband", peak - curve(50.0), "dB", "");
+            r.info(
+                "ladder",
+                "1000 Hz, resonance 0.9: height of the peak over the passband",
+                peak - curve(50.0),
+                "dB",
+                "",
+            );
         }
     }
     {
@@ -185,7 +254,14 @@ pub fn run(r: &mut Report) {
         f.set_params(1000.0, 1.0);
         let ir = impulse(|x| f.process(x), 1e-3);
         let ring = dsp::t60(&ir.iter().map(|&v| v as f64).collect::<Vec<_>>());
-        r.over("ladder", "1000 Hz, resonance 1: ring after a small impulse, to -60 dB", ring.map_or(f64::INFINITY, |t| t * 1000.0), "ms", 1000.0, 300.0);
+        r.over(
+            "ladder",
+            "1000 Hz, resonance 1: ring after a small impulse, to -60 dB",
+            ring.map_or(f64::INFINITY, |t| t * 1000.0),
+            "ms",
+            1000.0,
+            300.0,
+        );
     }
     // Self-oscillation: where it sings against the cutoff written, how loud,
     // how pure. Kicked with an impulse, then left alone.
@@ -198,7 +274,14 @@ pub fn run(r: &mut Report) {
         let level = dsp::peak(tail);
         if level > 1e-3 {
             let p = partials(tail, fc, 0.3);
-            r.within("ladder", &format!("{fc:.0} Hz, resonance 1: pitch it sings at"), cents(p.f0 / fc), "cents", 10.0, 50.0);
+            r.within(
+                "ladder",
+                &format!("{fc:.0} Hz, resonance 1: pitch it sings at"),
+                cents(p.f0 / fc),
+                "cents",
+                10.0,
+                50.0,
+            );
             if fc == 1000.0 {
                 r.info("ladder", "1000 Hz, resonance 1: level it sings at", db(level), "dBFS", "");
                 r.info("ladder", "1000 Hz, resonance 1: its harmonics", p.thd_db, "dBc", "a sine: under -30");
@@ -225,7 +308,13 @@ pub fn run(r: &mut Report) {
         let p = partials(&x, 110.0, 0.0);
         r.info("ladder", &format!("110 Hz sine at {amp}: harmonics"), p.thd_db, "dBc", "its drive");
         if amp == 0.1 {
-            r.info("ladder", "110 Hz sine at 0.1: second harmonic (asymmetry)", db(p.spectrum.at(220.0) / p.fund), "dBc", "odd only: none");
+            r.info(
+                "ladder",
+                "110 Hz sine at 0.1: second harmonic (asymmetry)",
+                db(p.spectrum.at(220.0) / p.fund),
+                "dBc",
+                "odd only: none",
+            );
         }
     }
     // Its aliasing: a high sine in, everything that is no harmonic of it out.
@@ -237,7 +326,14 @@ pub fn run(r: &mut Report) {
             let mut f = LadderFilter::new(SAMPLE_RATE);
             f.set_params(open, 0.0);
             let x: Vec<f32> = dsp::sine(hz, amp, secs(0.2) + (1 << 16)).into_iter().map(|v| f.process(v)).collect();
-            r.under("ladder", &format!("{hz:.0} Hz sine at {amp}: aliasing"), partials(&x, hz, 0.0).stray_dbc, "dBc", -80.0, -60.0);
+            r.under(
+                "ladder",
+                &format!("{hz:.0} Hz sine at {amp}: aliasing"),
+                partials(&x, hz, 0.0).stray_dbc,
+                "dBc",
+                -80.0,
+                -60.0,
+            );
         }
     }
 
@@ -274,7 +370,14 @@ pub fn run(r: &mut Report) {
     let body = "  osc sine(110) as src\n  lfo(6, 0.75) as wob\n  src > gain(0.1) > svf(900, 0.3) as filt\n  wob > filt.cutoff\n  filt > adsr(0.001, 0.1, 1.0, 0.1) as amp\n  amp > out";
     let x = play(body, &[TONE], secs(0.5) + (1 << 16));
     let s = dsp::Spectrum::of(&x);
-    r.under("svf", "swept through its cutoff port: strongest line above 3 kHz", db(s.max_in(3000.0f64.min(0.25 * NYQ), 0.98 * NYQ).0 / s.at(tone)), "dBc", -90.0, -70.0);
+    r.under(
+        "svf",
+        "swept through its cutoff port: strongest line above 3 kHz",
+        db(s.max_in(3000.0f64.min(0.25 * NYQ), 0.98 * NYQ).0 / s.at(tone)),
+        "dBc",
+        -90.0,
+        -70.0,
+    );
 
     // ── Denormals ──
     let mut f = BiquadFilter::new(SAMPLE_RATE);
