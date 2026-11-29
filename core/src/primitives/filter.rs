@@ -1,4 +1,5 @@
 use crate::math;
+use crate::primitives::halfband::Times4;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum FilterType {
@@ -143,6 +144,26 @@ impl BiquadFilter {
 
 // ─── Ladder Filter (Moog-style 4-pole) ───
 
+/// Four one-pole stages in a row with the last fed back, inverted, into the
+/// first, each stage through a `tanh`: the transistor ladder.
+///
+/// It runs at four times the sample rate, and that is real: the input is
+/// brought up through two halfbands and the output down through two, so what
+/// the `tanh`s make past half the sample rate is filtered off instead of
+/// folding (it used to step the stages four times on one held input and
+/// keep the last value, with no filter either way).
+///
+/// It is tuned: `cutoff` is where its four poles are, 12 dB down with no
+/// resonance, and where it resonates and sings. The stages are stepped
+/// forward (`y += g (x - y)`) and the feedback comes round one step late, so
+/// neither is quite the analog stage it stands for; `g` is solved for the
+/// loop as it really is, each stage and the late step together turning the
+/// phase by exactly half a turn at the cutoff (see `retune`). The filter
+/// this replaces took `g` from a formula for one stage alone and multiplied
+/// it by 1.873, which put the poles and the resonance at about 1.87 times
+/// the cutoff written, more towards the top (a peak 1045 cents sharp at
+/// 100 Hz, 1450 at 8 kHz), and its loop never reached the gain it rings
+/// forever at.
 pub struct LadderFilter {
     stage: [f32; 4],
     delay: [f32; 4],
@@ -153,6 +174,7 @@ pub struct LadderFilter {
     tune: f32,
     res_scale: f32,
     gain_comp: f32,
+    over: Times4,
     /// The resonance feedback path leaves a DC offset behind: measured at 1.5%
     /// of peak on a bass at the default resonance, against 0.3% with resonance
     /// off. It is inaudible on its own and eats headroom once tracks sum, so a
@@ -160,6 +182,11 @@ pub struct LadderFilter {
     dc_x1: f32,
     dc_y1: f32,
 }
+
+/// The loop gain at `resonance` 1, against the gain the loop holds a note
+/// at for ever: a little over, so it starts by itself from any sound and
+/// grows until the `tanh`s hold it.
+const LADDER_TOP: f32 = 1.06;
 
 impl LadderFilter {
     pub fn new(sample_rate: f32) -> Self {
@@ -175,36 +202,52 @@ impl LadderFilter {
             tune: 0.0,
             res_scale: 0.0,
             gain_comp: 1.0,
+            over: Times4::new(),
         };
-        f.recalc();
+        f.retune();
         f
     }
 
     pub fn set_params(&mut self, cutoff: f32, resonance: f32) {
         self.cutoff = math::clamp(cutoff, 20.0, self.sample_rate * 0.49);
         self.resonance = math::clamp(resonance, 0.0, 1.0);
-        self.recalc();
+        self.retune();
     }
 
-    /// Update only the cutoff frequency (skips resonance recalc).
+    /// Update only the cutoff frequency.
     /// Use this for per-sample cutoff modulation after calling set_params once.
     pub fn set_cutoff(&mut self, cutoff: f32) {
         self.cutoff = math::clamp(cutoff, 20.0, self.sample_rate * 0.49);
-        let fc = self.cutoff / self.sample_rate_4x;
-        self.tune = (1.0 - math::exp(-math::TWO_PI * fc)) * 1.8730;
+        self.retune();
     }
 
-    fn recalc(&mut self) {
-        // Use 4x oversampled rate for tuning with Huovilainen correction
-        let fc = self.cutoff / self.sample_rate_4x;
-        self.tune = (1.0 - math::exp(-math::TWO_PI * fc)) * 1.8730;
-        // Resonance scaling: 0-1 maps to 0-4 for self-oscillation
-        self.res_scale = self.resonance * 4.0;
+    /// The stage coefficient and the feedback for this cutoff and resonance.
+    ///
+    /// One stage is `G(z) = g / (1 - r z^-1)`, `r = 1 - g`, and the loop is
+    /// four of them and one step of delay. It resonates where the loop turns
+    /// the phase by half a turn: with `w` the cutoff as an angle a step, each
+    /// stage has to turn it by `t = (pi - w) / 4`, which it does when
+    /// `r = sin t / sin (w + t)`. Written as a difference of sines,
+    /// `g = 2 cos (t + w/2) sin (w/2) / sin (w + t)`, so a low cutoff does
+    /// not come out of `1 - r` with `r` a hair under one. At that frequency
+    /// a stage passes `|G|^2 = g^2 / (g^2 + 4 r sin^2 (w/2))`, and the loop
+    /// holds a note when the feedback is `1 / |G|^4`: 4 at a low cutoff, as
+    /// the analog ladder's, and more towards the top.
+    fn retune(&mut self) {
+        let w = math::TWO_PI * self.cutoff / self.sample_rate_4x;
+        let t = (math::PI - w) * 0.25;
+        let half = math::sin(w * 0.5);
+        let g = 2.0 * math::cos(t + w * 0.5) * half / math::sin(w + t);
+        self.tune = g;
+        let lost = 1.0 + 4.0 * (1.0 - g) * half * half / (g * g);
+        // Resonance scaling: 0-1 maps from nothing to just over self-oscillation.
+        self.res_scale = self.resonance * LADDER_TOP * lost * lost;
         // Gain compensation: restore volume lost at high resonance
-        self.gain_comp = 1.0 + self.res_scale * 0.25;
+        self.gain_comp = 1.0 + self.resonance * LADDER_TOP;
     }
 
     /// Inner processing step (one oversampled tick).
+    #[inline]
     fn process_inner(&mut self, input: f32) -> f32 {
         let res_input = input - self.res_scale * self.delay[3];
         // Soft clip the feedback
@@ -224,23 +267,31 @@ impl LadderFilter {
         self.stage[3]
     }
 
-    /// Process with 4x oversampling: run four inner steps, return the last result.
+    /// One sample: up to four times the rate, four steps of the ladder, and
+    /// back down.
     pub fn process(&mut self, input: f32) -> f32 {
-        self.process_inner(input);
-        self.process_inner(input);
-        self.process_inner(input);
-        let out = self.process_inner(input) * self.gain_comp;
+        let mut four = self.over.up(input);
+        for v in four.iter_mut() {
+            *v = self.process_inner(*v);
+        }
+        let out = self.over.down(four) * self.gain_comp;
         // One-pole DC blocker at about 5 Hz.
         const R: f32 = crate::per_sample(0.99929);
         let y = out - self.dc_x1 + R * self.dc_y1;
         self.dc_x1 = out;
         self.dc_y1 = math::flush(y);
+        // Gone quiet with nothing coming in: everything it holds is let go,
+        // long before the halfbands' states shrink into denormals.
+        if input == 0.0 && math::abs(y) < 1e-20 && math::abs(out) < 1e-20 {
+            self.reset();
+        }
         y
     }
 
     pub fn reset(&mut self) {
         self.stage = [0.0; 4];
         self.delay = [0.0; 4];
+        self.over.reset();
         self.dc_x1 = 0.0;
         self.dc_y1 = 0.0;
     }

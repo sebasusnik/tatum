@@ -162,3 +162,122 @@ fn the_drift_walks_slowly_and_as_far_as_it_did() {
     assert!(far > 1.0 && far < 2.2, "the drift reaches {far:.2} cents");
     assert!(rms > 0.5 && rms < 1.0, "the drift is {rms:.2} cents rms");
 }
+
+// ── The ladder ──
+
+use tatum_core::primitives::filter::LadderFilter;
+
+/// What comes out of `f` for an impulse of `height`, `n` samples of it.
+fn impulse(mut f: impl FnMut(f32) -> f32, height: f32, n: usize) -> Vec<f32> {
+    (0..n).map(|i| f(if i == 0 { height } else { 0.0 })).collect()
+}
+
+/// The response at `hz` of the filter whose impulse response is `ir`, in dB.
+fn response(ir: &[f32], hz: f64) -> f64 {
+    let w = std::f64::consts::TAU * hz / FS;
+    let (mut re, mut im) = (0.0f64, 0.0f64);
+    for (i, &v) in ir.iter().enumerate() {
+        re += v as f64 * (w * i as f64).cos();
+        im -= v as f64 * (w * i as f64).sin();
+    }
+    db((re * re + im * im).sqrt())
+}
+
+/// The frequency of the strongest line of `x`, in Hz, between `lo` and `hi`:
+/// the top of a parabola through the three bins round it.
+fn pitch(x: &[f32], lo: f64, hi: f64) -> (f64, f64) {
+    let mag = spectrum(x);
+    let k = (bin(lo)..bin(hi)).max_by(|a, b| mag[*a].total_cmp(&mag[*b])).unwrap();
+    let (a, b, c) = (mag[k - 1].ln(), mag[k].ln(), mag[k + 1].ln());
+    let shift = 0.5 * (a - c) / (a - 2.0 * b + c);
+    ((k as f64 + shift) * FS / N as f64, mag[k])
+}
+
+fn cents(ratio: f64) -> f64 {
+    1200.0 * ratio.log2()
+}
+
+/// The ladder resonated at about 1.87 times the cutoff written (1045 cents
+/// sharp at 100 Hz, 1450 at 8 kHz) and never sang, though the reference said
+/// it does near resonance 1. At the top of its resonance it now holds a note
+/// by itself, at the cutoff, as a clean sine.
+#[test]
+fn the_ladder_sings_at_its_cutoff() {
+    for cutoff in [55.0, 110.0, 440.0, 1000.0, 4000.0, 8000.0] {
+        if cutoff > 0.4 * FS {
+            continue;
+        }
+        let mut f = LadderFilter::new(SAMPLE_RATE);
+        f.set_params(cutoff as f32, 1.0);
+        // Struck once, then left alone for three seconds.
+        let x = impulse(|v| f.process(v), 0.01, (FS * 3.0) as usize + N);
+        let tail = &x[x.len() - N..];
+        let (hz, level) = pitch(tail, cutoff * 0.5, (cutoff * 2.0).min(0.49 * FS));
+        assert!(level > 0.03, "cutoff {cutoff}: three seconds on it has died away to {:.1} dBFS", db(level));
+        assert!(level < 1.0, "cutoff {cutoff}: it sings at {:.1} dBFS", db(level));
+        let off = cents(hz / cutoff);
+        assert!(off.abs() < 3.0, "cutoff {cutoff}: it sings {off:+.1} cents from it, at {hz:.1} Hz");
+        // A sine: whatever else is in it is 40 dB under the note.
+        let mag = spectrum(tail);
+        let other = (2..)
+            .map(|h| h as f64 * hz)
+            .take_while(|h| *h < 0.45 * FS)
+            .map(|h| mag[bin(h) - 2..bin(h) + 3].iter().fold(0.0f64, |m, v| m.max(*v)))
+            .fold(0.0f64, f64::max);
+        assert!(db(other / level) < -40.0, "cutoff {cutoff}: its harmonics are {:.1} dBc", db(other / level));
+    }
+}
+
+/// With no resonance its four poles are at the cutoff: 12 dB down there.
+/// And with resonance under the top it rings where an analog ladder does, a
+/// little under the cutoff ((k/4)^(1/4) of it: 21 cents at 0.9).
+#[test]
+fn the_ladder_is_where_its_cutoff_says() {
+    // Up to a twentieth of the sample rate. Higher, the stages being stepped
+    // and not solved shows with no resonance: the 12 dB point falls under
+    // the cutoff (115 cents at 4 kHz, 216 at 8 kHz, at 44.1 kHz), while the
+    // resonance stays on it.
+    for cutoff in [110.0f64, 440.0, 1000.0, 2000.0].map(scaled) {
+        let mut f = LadderFilter::new(SAMPLE_RATE);
+        f.set_params(cutoff as f32, 0.0);
+        let ir = impulse(|v| f.process(v), 1e-3, N);
+        // Against the passband, read low in it (over the 5 Hz DC blocker),
+        // with what four poles at the cutoff have already taken there.
+        let low = (cutoff / 20.0).max(scaled(40.0));
+        let passband = response(&ir, low) + 40.0 * (1.0 + (low / cutoff) * (low / cutoff)).log10();
+        let down = response(&ir, cutoff) - passband;
+        assert!((down + 12.04).abs() < 1.0, "cutoff {cutoff}: {down:.2} dB at the cutoff, not -12");
+
+        let mut f = LadderFilter::new(SAMPLE_RATE);
+        f.set_params(cutoff as f32, 0.9);
+        let ir = impulse(|v| f.process(v), 1e-3, N);
+        // The top of the response, to a cent.
+        let (mut best, mut at) = (f64::MIN, 0.0);
+        let mut c = -200.0;
+        while c <= 200.0 {
+            let hz = cutoff * 2f64.powf(c / 1200.0);
+            let v = response(&ir, hz);
+            if v > best {
+                (best, at) = (v, c);
+            }
+            c += 1.0;
+        }
+        assert!((-30.0..=0.0).contains(&at), "cutoff {cutoff}: at resonance 0.9 the peak is {at:+.0} cents from it");
+    }
+}
+
+/// Its four times the rate is real: what a loud sine makes in it past half
+/// the sample rate does not come back down. It used to (-42 dBc from a sine
+/// at 5 kHz and half scale, -20 dBc at twice full scale).
+#[test]
+fn the_ladder_does_not_fold_what_it_distorts() {
+    let hz = scaled(5003.0);
+    for (level, limit) in [(0.5, -90.0), (2.0, -80.0)] {
+        let mut f = LadderFilter::new(SAMPLE_RATE);
+        f.set_params((0.4 * FS) as f32, 0.0);
+        let w = std::f64::consts::TAU * hz / FS;
+        let x: Vec<f32> = (0..N + 8192).map(|i| f.process((level * (w * i as f64).sin()) as f32)).skip(8192).collect();
+        let found = stray(&spectrum(&x), hz, 0.45 * FS);
+        assert!(found < limit, "a {hz:.0} Hz sine at {level}: {found:.1} dBc that is no harmonic of it");
+    }
+}

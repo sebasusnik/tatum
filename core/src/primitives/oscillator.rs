@@ -110,8 +110,8 @@ impl Oscillator {
             drift_to: 0.0,
             drift_len: 0,
             drift_pos: 0,
-            down_wide: Halfband::new(WIDE),
-            down_steep: Halfband::new(STEEP),
+            down_wide: Halfband::new(),
+            down_steep: Halfband::new(),
         }
     }
 
@@ -219,9 +219,9 @@ impl Oscillator {
             *v = self.wave(p, dt);
             p += dt;
         }
-        let a = self.down_wide.down(four[0], four[1]);
-        let b = self.down_wide.down(four[2], four[3]);
-        self.down_steep.down(a, b)
+        let a = self.down_wide.down(&WIDE, four[0], four[1]);
+        let b = self.down_wide.down(&WIDE, four[2], four[3]);
+        self.down_steep.down(&STEEP, a, b)
     }
 
     fn advance_phase(&mut self) {

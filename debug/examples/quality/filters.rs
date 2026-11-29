@@ -201,7 +201,11 @@ pub fn run(r: &mut Report) {
         let ir = impulse(|x| f.process(x), 1e-3);
         let curve = |hz: f64| db(response(&ir, hz));
         // Four poles at the cutoff are 12 dB down there.
-        let flat = curve((fc / 20.0).max(40.0));
+        // The passband, read low in it: a twentieth of the cutoff, or 40 Hz
+        // where that is under the DC blocker, with what four poles at the
+        // cutoff have already taken there added back.
+        let low = (fc / 20.0).max(40.0);
+        let flat = curve(low) + 40.0 * (1.0 + (low / fc) * (low / fc)).log10();
         if let Some(hz) = crossing(&curve, fc / 8.0, (fc * 6.0).min(0.99 * NYQ), flat - 3.01) {
             r.info("ladder", &format!("{fc:.0} Hz, no resonance: where it is 3 dB down"), hz, "Hz", "");
         }

@@ -356,7 +356,7 @@ master { in > eq(low=1.5, mid=1.0, high=1.2) > compressor(-10, ratio=4, attack=2
 | `saturate(drive)` / `drive(drive)` | drive gain, 1.0 = mild | tanh soft clip |
 | `gain(amount)` | linear multiplier | |
 | `lowpass(cutoff_hz, resonance)` / `highpass` / `bandpass` | Hz, 0..1 (Q 0.5..20: 0.05 is gentle, 0.3 is already a +15 dB peak) | options: envelope `ea= ed= es= er= edepth=` (seconds, level, Hz); LFO `lfo_bars=` or `lfo_hz=` with `lfo_depth=` in Hz, e.g. `lowpass(800, 0.6, lfo_bars=2, lfo_depth=600)` |
-| `ladder(cutoff_hz, resonance)` | Hz, 0..1 | Moog-style 4-pole, same envelope and LFO options |
+| `ladder(cutoff_hz, resonance)` | Hz, 0..1 | Moog-style 4-pole, same envelope and LFO options. The cutoff is where it resonates (and 12 dB down with no resonance); at resonance 1 it sings there by itself |
 | `svf(cutoff_hz, resonance, morph=)` | Hz, 0..1, 0..1 | Oberheim SEM-style 12 dB state-variable: `morph` 0 lowpass, 0.5 notch, 1 highpass; the word `bandpass` makes it the bandpass. Same envelope and LFO options |
 | `autopan(depth, bars=)` | 0..1, bars | slow stereo movement, `autopan(0.6, bars=4)`; `hz=` for a free rate |
 | `phaser(mix, bars=, stages=, feedback=, depth=)` | 0..1, bars, 2..12, 0..0.9, 0..1 | swept allpass phaser, the liquid pad effect: `phaser(0.5, bars=4)` |
@@ -979,6 +979,17 @@ it every state carried a copy of the whole rig — 4100 lines for a twenty-step
 set, of which 11 changed between one step and the next, and editing the rig
 orphaned all twenty. The same set written as `use` plus overrides is 416 lines
 and renders identically.
+
+### The ladder's cutoff
+
+`ladder(cutoff, resonance)` and the `bass` module's filter are one filter, and its `cutoff`
+is where its four poles are: where it resonates, where it sings by itself at resonance 1
+(within a cent, at any sample rate), and 12 dB down when there is no resonance (it is 3 dB
+down at 0.43 of the cutoff, as four poles in a row are). Songs written before this was so
+were heard through a filter whose poles sat at about 1.87 times the number written, and
+whose resonance stopped short of singing. To hear such a song as it was, multiply its
+ladder and `bass` cutoffs by 1.87 (1.9 to 2.1 for cutoffs written over 2 kHz) and its
+resonances by 0.93 (0.8 around 1 kHz written at the top of the range, 0.7 at 4 kHz).
 
 ## Recipes
 

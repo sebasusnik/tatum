@@ -15,39 +15,47 @@
 //! edge to half the rate (Nelder-Mead from 60 random starts); the test below
 //! holds them to what they were designed for.
 
-/// One halfband with `N` allpass sections a chain.
+/// One halfband with `N` allpass sections a chain: its state, a number a
+/// section. The coefficients are handed in with each call ([`WIDE`],
+/// [`STEEP`]), so that a node which holds several of these holds only what
+/// moves.
 #[derive(Clone, Copy)]
 pub struct Halfband<const N: usize> {
-    even: [f32; N],
-    odd: [f32; N],
-    // Each section's last input and output, the even chain then the odd.
-    x: [[f32; N]; 2],
-    y: [[f32; N]; 2],
+    // Each section's state, the even chain then the odd.
+    s: [[f32; N]; 2],
     /// The odd sample of the pair before: the odd chain runs a sample late.
     held: f32,
 }
 
+/// The coefficients of a halfband: the even chain's, then the odd chain's.
+pub type Coefficients<const N: usize> = ([f32; N], [f32; N]);
+
 /// The first stage down from four times the rate, where what has to go is far
 /// from what has to stay: -56 dB from 0.36 of its rate (63.5 kHz at 4 x 44.1).
-pub const WIDE: ([f32; 1], [f32; 1]) = ([0.148_827_95], [0.601_651_8]);
+pub const WIDE: Coefficients<1> = ([0.148_827_95], [0.601_651_8]);
 
 /// The last stage, down to the rate itself: -70 dB from 0.28 of its rate
 /// (24.7 kHz at 2 x 44.1, so nothing folds under 19.4 kHz), flat to 20 kHz.
-pub const STEEP: ([f32; 3], [f32; 3]) =
-    ([0.076_118_1, 0.480_368_7, 0.822_988_7], [0.263_383_13, 0.671_180_7, 0.944_298_4]);
+pub const STEEP: Coefficients<3> = ([0.076_118_1, 0.480_368_7, 0.822_988_7], [0.263_383_13, 0.671_180_7, 0.944_298_4]);
+
+impl<const N: usize> Default for Halfband<N> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 impl<const N: usize> Halfband<N> {
-    pub const fn new(coefficients: ([f32; N], [f32; N])) -> Self {
-        Self { even: coefficients.0, odd: coefficients.1, x: [[0.0; N]; 2], y: [[0.0; N]; 2], held: 0.0 }
+    pub const fn new() -> Self {
+        Self { s: [[0.0; N]; 2], held: 0.0 }
     }
 
+    /// One chain: `N` allpasses `(a + z^-1) / (1 + a z^-1)` in a row, each
+    /// in the form that keeps one number.
     #[inline(always)]
-    fn chain(&mut self, which: usize, mut v: f32) -> f32 {
-        let a = if which == 0 { &self.even } else { &self.odd };
+    fn chain(s: &mut [f32; N], a: &[f32; N], mut v: f32) -> f32 {
         for i in 0..N {
-            let y = a[i] * (v - self.y[which][i]) + self.x[which][i];
-            self.x[which][i] = v;
-            self.y[which][i] = y;
+            let y = a[i] * v + s[i];
+            s[i] = v - a[i] * y;
             v = y;
         }
         v
@@ -55,21 +63,20 @@ impl<const N: usize> Halfband<N> {
 
     /// Two samples at twice the rate in, one out.
     #[inline(always)]
-    pub fn down(&mut self, first: f32, second: f32) -> f32 {
+    pub fn down(&mut self, c: &Coefficients<N>, first: f32, second: f32) -> f32 {
         let odd = self.held;
         self.held = second;
-        0.5 * (self.chain(0, first) + self.chain(1, odd))
+        0.5 * (Self::chain(&mut self.s[0], &c.0, first) + Self::chain(&mut self.s[1], &c.1, odd))
     }
 
     /// One sample in, two at twice the rate out.
     #[inline(always)]
-    pub fn up(&mut self, v: f32) -> (f32, f32) {
-        (self.chain(0, v), self.chain(1, v))
+    pub fn up(&mut self, c: &Coefficients<N>, v: f32) -> (f32, f32) {
+        (Self::chain(&mut self.s[0], &c.0, v), Self::chain(&mut self.s[1], &c.1, v))
     }
 
     pub fn reset(&mut self) {
-        self.x = [[0.0; N]; 2];
-        self.y = [[0.0; N]; 2];
+        self.s = [[0.0; N]; 2];
         self.held = 0.0;
     }
 }
@@ -93,26 +100,26 @@ impl Default for Times4 {
 impl Times4 {
     pub const fn new() -> Self {
         Self {
-            up_steep: Halfband::new(STEEP),
-            up_wide: Halfband::new(WIDE),
-            down_wide: Halfband::new(WIDE),
-            down_steep: Halfband::new(STEEP),
+            up_steep: Halfband::new(),
+            up_wide: Halfband::new(),
+            down_wide: Halfband::new(),
+            down_steep: Halfband::new(),
         }
     }
 
     #[inline(always)]
     pub fn up(&mut self, v: f32) -> [f32; 4] {
-        let (a, b) = self.up_steep.up(v);
-        let (a0, a1) = self.up_wide.up(a);
-        let (b0, b1) = self.up_wide.up(b);
+        let (a, b) = self.up_steep.up(&STEEP, v);
+        let (a0, a1) = self.up_wide.up(&WIDE, a);
+        let (b0, b1) = self.up_wide.up(&WIDE, b);
         [a0, a1, b0, b1]
     }
 
     #[inline(always)]
     pub fn down(&mut self, v: [f32; 4]) -> f32 {
-        let a = self.down_wide.down(v[0], v[1]);
-        let b = self.down_wide.down(v[2], v[3]);
-        self.down_steep.down(a, b)
+        let a = self.down_wide.down(&WIDE, v[0], v[1]);
+        let b = self.down_wide.down(&WIDE, v[2], v[3]);
+        self.down_steep.down(&STEEP, a, b)
     }
 
     pub fn reset(&mut self) {
@@ -131,12 +138,12 @@ mod tests {
 
     /// How much of a sine at `f` (a fraction of the rate the pairs come at)
     /// is left after the halfband: its amplitude out, in dB.
-    fn through<const N: usize>(c: ([f32; N], [f32; N]), f: f64) -> f64 {
-        let mut h = Halfband::new(c);
+    fn through<const N: usize>(c: Coefficients<N>, f: f64) -> f64 {
+        let mut h = Halfband::new();
         let n = 8192;
         let w = core::f64::consts::TAU * f;
         let out: Vec<f64> = (0..n)
-            .map(|i| h.down(libm_sin(w * (2 * i) as f64) as f32, libm_sin(w * (2 * i + 1) as f64) as f32) as f64)
+            .map(|i| h.down(&c, libm_sin(w * (2 * i) as f64) as f32, libm_sin(w * (2 * i + 1) as f64) as f32) as f64)
             .collect();
         // By its power: a sine does not land on its own peak every cycle.
         let power = out[n / 2..].iter().map(|v| v * v).sum::<f64>() / (n / 2) as f64;

@@ -318,7 +318,7 @@ pub const NODES: &[NodeDefSpec] = &[
     NodeDefSpec { name: "bandpass", aliases: &[], category: Category::Filter, positional: FILTER_POS, named: FILTER_ENV,
         waveform: false, rhythm: false, in_chains: true, doc: "Biquad bandpass." },
     NodeDefSpec { name: "ladder", aliases: &[], category: Category::Filter, positional: FILTER_POS, named: FILTER_ENV,
-        waveform: false, rhythm: false, in_chains: true, doc: "Moog-style 4-pole ladder lowpass with drive." },
+        waveform: false, rhythm: false, in_chains: true, doc: "Moog-style 4-pole ladder lowpass with drive. `cutoff` is where its four poles are: 12 dB down there with no resonance (3 dB down at 0.43 of it), and where it resonates; at resonance 1 it sings at the cutoff by itself. It runs at four times the sample rate." },
     NodeDefSpec { name: "svf", aliases: &[], category: Category::Filter, positional: FILTER_POS, named: SVF_NAMED,
         waveform: true, rhythm: false, in_chains: true,
         doc: "Oberheim SEM-style 12 dB state-variable filter: `morph=` turns it from lowpass (0) through a notch (0.5) to highpass (1), and the word `bandpass` makes it the bandpass instead. Its cutoff can move at audio rate and stay finite, which is what the `cutoff` port needs from an oscillator; it is not level-safe there: a fast modulator through a `gain` of several octaves onto noise or other broadband sound can raise the output many times over (17 times the static filter's peak, measured with noise and a square two octaves up at `gain(10)`, resonance 1), so keep the depth to an octave or two or turn the voice down: `svf(400, 0.4, morph=0.2)`." },
