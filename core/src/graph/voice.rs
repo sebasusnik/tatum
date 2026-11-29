@@ -362,13 +362,17 @@ impl Instrument {
         self.hits = self.hits.wrapping_add(1);
         // Each oscillator somewhere along its drift, another place for each
         // note: made anew with the note, it would begin the walk again from
-        // the note itself, the same curve every time.
+        // the note itself, the same curve every time. The place goes by the
+        // moment of the song and the note, not by how many notes came
+        // before: a track that sat out a scene comes back to the drift a
+        // track that never left has.
+        let moment = crate::rng::stir(self.clock, note as u32);
         for i in 0..self.template.osc_count as usize {
             let n = self.template.osc_nodes[i] as usize;
             if let (Some(NodeKind::Osc(osc)), NodeSpec::Osc { drift_seed, .. }) =
                 (self.voices[idx].nodes[n].as_deref_mut(), &self.template.specs[n])
             {
-                osc.osc.start_drift(crate::rng::stir(*drift_seed, hit), 1.0);
+                osc.osc.start_drift(crate::rng::stir(*drift_seed, moment), 1.0);
             }
         }
 

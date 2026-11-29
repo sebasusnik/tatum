@@ -111,9 +111,12 @@ fn a_slide_from_a_chord_leaves_nothing_ringing() {
             assert!(p < 1e-3 * loud, "bar {bar} step {step} rings at {p} with the chord at {loud}");
         }
     }
-    // And every loop is the first again: nothing piles up.
+    // And every loop is the first again: nothing piles up. (To a few
+    // percent, not to the sample: each note finds its oscillator somewhere
+    // else on its drift, a cent or two apart, so three sines do not add up
+    // to quite the same peak twice. A voice left ringing adds a third.)
     let again = peak_of_step(&out, 32);
-    assert!((again / loud - 1.0).abs() < 0.01, "the third chord peaks at {again}, the first at {loud}");
+    assert!((again / loud - 1.0).abs() < 0.04, "the third chord peaks at {again}, the first at {loud}");
 }
 
 /// The note that slides is the last one written in the chord, and it is the

@@ -150,7 +150,11 @@ fn the_new_note_is_not_late_and_the_stolen_one_is_gone_in_five_ms() {
     let without = run(&mut without, at + len);
     let mut stolen = held(&[33]);
     let stolen = run(&mut stolen, at + len);
-    let mut ninth = held(&[60]);
+    // Alone, and struck at the same moment: where an oscillator is on its
+    // drift goes by when the note comes.
+    let mut ninth = held(&[]);
+    run(&mut ninth, at);
+    ninth.note_on(60, 1.0);
     let ninth = run(&mut ninth, len);
 
     let fade = secs(0.005);
