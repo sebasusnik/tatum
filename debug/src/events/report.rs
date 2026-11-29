@@ -492,8 +492,8 @@ fn decided(a: &Summary, b: &Summary, gate: f32, ratio: bool) -> Option<(f32, f32
         let down = (alo > 0.0 && bhi > 0.0 && bhi.is_finite()).then(|| bhi / alo).filter(|r| *r <= 1.0 / gate);
         up.or(down).map(|r| (r, r.ln().abs() / gate.ln()))
     } else {
-        let up = (blo - ahi).is_finite().then(|| blo - ahi).filter(|d| *d >= gate);
-        let down = (bhi - alo).is_finite().then(|| bhi - alo).filter(|d| *d <= -gate);
+        let up = (blo - ahi).is_finite().then_some(blo - ahi).filter(|d| *d >= gate);
+        let down = (bhi - alo).is_finite().then_some(bhi - alo).filter(|d| *d <= -gate);
         up.or(down).map(|d| (d, d.abs() / gate))
     }
 }

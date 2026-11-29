@@ -808,7 +808,7 @@ pub(crate) fn read(c: &Ctx, ridge: &Ridge, over_floor_db: f32, onsets: &[(usize,
                 if stages.as_ref().is_some_and(|st| {
                     let d = samples(2.0).min(i - pk_i).max(1);
                     let (a, b) = (level[i - d].max(1e-12), level[(i + d).min(level.len() - 1)].max(1e-12));
-                    20.0 * (a / b).log10() / (to_ms(i + d - (i - d)) as f32) < 0.5 * st.r1 as f32
+                    20.0 * (a / b).log10() / to_ms(i + d - (i - d)) < 0.5 * st.r1 as f32
                 }) =>
             {
                 Fig::No("two stages: it gets there on the slow second stage, where a tenth of a dB is milliseconds")

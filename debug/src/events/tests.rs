@@ -1952,3 +1952,40 @@ fn an_fm_bell_gives_its_whole_decay_and_no_attack_from_its_sidebands() {
         }
     }
 }
+
+#[test]
+fn a_difference_under_one_events_error_is_not_starred_with_any_number_of_events() {
+    // Six events a side whose 2nd harmonics are 5.5 dB apart: more than the
+    // least worth a line (5), less than one reading can be off by (6).
+    let (a, b) = (run(plucks(1000.0, 25.0, 0.1, 6, 1.0, nothing)), run(plucks(1000.0, 25.0, 0.0531, 6, 1.0, nothing)));
+    let row = |a: &Report, b: &Report| report::rows(a, b).into_iter().find(|r| r.key == "h2_db").unwrap();
+    let r = row(&a, &b);
+    assert!(r.difference.is_some_and(|d| (d + 5.5).abs() < 0.3), "{:?}", r.difference);
+    assert!(!r.flagged);
+    // 8 dB apart is.
+    assert!(row(&a, &run(plucks(1000.0, 25.0, 0.0398, 6, 1.0, nothing))).flagged);
+}
+
+#[test]
+fn a_held_saws_partials_are_at_their_levels_and_a_vibratos_side_lines_are_not_partials() {
+    // Harmonic k of a saw is 20 log k under the first, wherever it falls
+    // between two bins.
+    for f0 in [110.0f32, 113.7, 220.0] {
+        let r = held(held_saw(f0, 4.0, 15_000.0, 0.3, None));
+        let s = r.sustained.as_ref().unwrap();
+        for k in 2..=8 {
+            let p = s.partials.iter().find(|p| (p.hz / (k as f32 * f0) - 1.0).abs() < 0.01);
+            let p = p.unwrap_or_else(|| panic!("{f0} Hz: no harmonic {k}: {:?}", s.partials));
+            assert!((p.db + 20.0 * (k as f32).log10()).abs() < 0.5, "{f0} Hz, harmonic {k}: {} dB", p.db);
+        }
+    }
+    // With a 5.5 Hz vibrato every partial listed is a harmonic, and the
+    // vibrato is not a beat.
+    let r = held(held_saw(220.0, 4.0, 15_000.0, 0.3, Some((5.5, 25.0))));
+    let s = r.sustained.as_ref().unwrap();
+    for p in &s.partials {
+        let k = (p.hz / 220.0).round();
+        assert!((p.hz / (k * 220.0) - 1.0).abs() < 0.01, "{} Hz is no harmonic: {:?}", p.hz, s.partials);
+    }
+    assert!(s.beats.is_empty(), "{:?}", s.beats);
+}

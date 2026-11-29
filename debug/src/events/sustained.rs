@@ -233,6 +233,9 @@ pub fn measure(left: &[f32], right: &[f32]) -> Option<Sustained> {
         let total: f32 = weighed.iter().map(|w| w.1).sum::<f32>().max(1e-30);
         (weighed.iter().map(|w| w.1 * w.0.ln()).sum::<f32>() / total).exp()
     });
+    // Levels are against the loudest partial as read between its bins too,
+    // not against the loudest bin.
+    let loudest = peaks.first().map_or(strongest, |p| p.1).max(1e-20);
     peaks.truncate(12);
     peaks.sort_by(|a, b| a.0.total_cmp(&b.0));
 
@@ -276,7 +279,7 @@ pub fn measure(left: &[f32], right: &[f32]) -> Option<Sustained> {
             }
             let (am_db, am_hz) = swing(&level, 200.0);
             let (fm_cents, fm_hz) = swing(&cents, 200.0);
-            Partial { hz, db: db(p / strongest), am_db, am_hz, fm_cents, fm_hz }
+            Partial { hz, db: db(p / loudest), am_db, am_hz, fm_cents, fm_hz }
         })
         .collect();
     // A vibrato puts lines a rate or two either side of its partial: they
@@ -295,13 +298,19 @@ pub fn measure(left: &[f32], right: &[f32]) -> Option<Sustained> {
         k += 1;
         keep[k - 1]
     });
+    // A partial whose pitch swings moves across the band it is read in,
+    // and its level swings with it at the vibrato's rate or a multiple; its
+    // side lines stand that far apart too. Neither is a beat.
+    let vibratos: Vec<f32> = partials.iter().filter(|p| p.fm_cents >= 8.0).filter_map(|p| p.fm_hz).collect();
+    let of_a_vibrato =
+        |r: f32| vibratos.iter().any(|v| (1..=3).any(|k| (r - k as f32 * v).abs() < (0.15 * v).max(0.3)));
     for p in &partials {
-        if let Some(r) = p.am_hz.filter(|_| p.am_db >= 3.0) {
+        if let Some(r) = p.am_hz.filter(|r| p.am_db >= 3.0 && !of_a_vibrato(*r)) {
             beats.push(r);
         }
     }
     for w in partials.windows(2) {
-        if w[1].hz - w[0].hz < 20.0 {
+        if w[1].hz - w[0].hz < 20.0 && !of_a_vibrato(w[1].hz - w[0].hz) {
             beats.push(w[1].hz - w[0].hz);
         }
     }

@@ -294,9 +294,10 @@ clean
 ```
 
 `--against` measures a second file the same way. A is the reference: a row is starred
-when B's median is outside the middle half of A's own events and off by enough to matter
-(with fewer than 4 events on either side: off by more than the measure's own error on one
-event), and the starred rows come back as sentences, the furthest off first. A figure not
+when B's median is outside the middle half of A's own events and off by more than the
+measure's own error on one event and the least worth a line (with fewer than 4 events on
+either side there is no middle half: the error alone), and the starred rows come back as
+sentences, the furthest off first. A figure not
 measurable on either side is never starred; a bound is starred only when it decides the
 difference by itself (`< -30 dB` in A against `-19 dB` in B: B is at least 11 dB more),
 never two bounds on the same side. Rows compare like with like: a first stage with a
@@ -357,7 +358,7 @@ two minutes are read at once.
 | centroid, its move | the bed could move it by under a quarter of a semitone (under a semitone for the move). A damped sine of low Q that starts at a zero crossing has its centroid under its pitch (3.5% at Q 9) | not measurable. Noise or a reverb that outlasts the partial moves the centroid up as the event falls, and is named as a cause |
 | repeats | up to 1.6 s after each event; a repeat is a quieter copy shaped like the event that rises out of a dip, and the next quieter again; of two intervals one twice the other, the shorter | `ambiguous with the note grid` when one pitch on a grid repeats at a multiple of half its spacing, or when other notes start one interval on as loud as the events; `a pattern` when as loud as the event: neither is advised on |
 | held: note | the partials of the steadiest stretch (the 40 strongest), each series named from a partial of its own that explains a twentieth of their power or more: one series is a note (within 0.1 Hz at 110 Hz), series within a quarter tone of each other one note in detuned voices or a vibrato (its middle), anything else several notes (a triad of sines or of saws is three; never a note under its root) | `no one note:` with the series; `none` when no partial stands clear |
-| held: partials, swings, beats | level by the top of the parabola through the peak (a Hann window's scalloping taken out); level and pitch swing from the partial brought to 0 Hz over three seconds; a vibrato's side lines are not partials nor beats | a stretch whose level swings over 15 dB (struck, gated, falling) is said not to hold, and nothing of it is compared |
+| held: partials, swings, beats | level against the loudest partial, each by the top of the parabola through its peak (a Hann window's scalloping taken out: a saw's harmonics 2 to 8 within 0.5 dB); level and pitch swing from the partial brought to 0 Hz over three seconds; a vibrato's side lines 3 dB or more under their partial are not listed, and neither they nor the level swing a vibrato gives its own partials are beats | a stretch whose level swings over 15 dB (struck, gated, falling) is said not to hold, and nothing of it is compared |
 | held, against another file | both hold; swings and the noise between partials only on the same note, and the noise not when one has 8 cents more vibrato than the other (a vibrato spreads partials over what is between them); third octaves (against each file's own level, 6 dB or more) only on the same note, the same partials, or noise against noise | `their spectra are not compared band by band: A is ..., B is ...`; a band under -100 dB of its file is `<`, and the line says `at least` |
 | aliasing | a file at the engine's rate whose events stand 30 dB over their bed, a steady note alone long enough to put six bins between its folds and its harmonics, standing 10 dB over the bins around it; a held sound only when it is one note; found when six fold positions stand 10 dB over their neighbours with each harmonic's window leakage taken off. Held naive saws from 1 to 5 kHz read within 3 dB of what folds; a chord of band-limited saws reads none | `aliasing not examined:` and why (a chord: its folds cannot be told from its other notes' partials; lines where folds would land louder than the note); `nothing folded back over x dB at the n fold positions examined` only when some were |
 | DC | an offset through most of the file: the median of the Hann-windowed mean of every fifth of a second, quiet ones too, standing three of its own standard errors off zero. A held note from 41 Hz up and pink noise read none; an offset over what the noise could hide is read within 1.5 dB | an offset under half the file is not DC (a jump is a step); under noise with a low end of its own: `DC: none over x dB under the signal`, the level under which an offset cannot be told from that low end |
@@ -366,9 +367,7 @@ two minutes are read at once.
 
 Known and not fixed: a strike that comes before the ring of the one before at its pitch
 has fallen 6 dB is not a new event (rolls faster than their ring merge, and the merged
-event's attack is the roll's); with 4 or more events a side a row is starred from the
-smallest difference worth a line (`least`), which for some measures is under the error
-one event can have, and A's spread does not cover an error every event of B shares; a
+event's attack is the roll's); a
 median leaves out the minority of its events that are bounds (its `n` counts the
 values); the whole file is decoded before it is trimmed.
 
