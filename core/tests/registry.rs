@@ -224,3 +224,46 @@ fn every_node_of_the_table_can_be_written_inside_an_instrument() {
     }
     assert!(failed.is_empty(), "nodes of the table that an instrument cannot hold:\n{}", failed.join("\n"));
 }
+
+/// A sweep written in bars inside an instrument follows the tempo. Nothing
+/// told a voice's nodes the tempo, so `phaser(0.5, bars=4)` in a graph swept
+/// at the 0.3 Hz it has with no `bars=` at all, at every tempo, and a
+/// filter's `lfo_bars=` at 0.25 Hz. At 120 BPM half a bar is one second: the
+/// node written in bars has to play what the one written `hz=1` plays.
+#[test]
+fn a_sweep_written_in_bars_inside_an_instrument_follows_the_tempo() {
+    let play = |tempo: u32, node: &str| {
+        let src = format!(
+            "tempo {tempo}\ninstrument v {{\n  osc saw as src\n  src > {node} as fx\n  fx > adsr(0.01, 0.1, 0.8, 0.1) as amp\n  amp > out\n}}\n\
+             pattern p {{ C3 ..*7 C4 ..*7 }}\ntrack t {{ play p using v out > master }}\n"
+        );
+        let mut engine = SongEngine::from_source(&src).unwrap_or_else(|e| panic!("{e}\n{src}"));
+        engine.start();
+        engine.render_steps(16).0
+    };
+    for (bars, hz, plain) in [
+        ("phaser(0.5, bars=0.5)", "phaser(0.5, hz=1)", "phaser(0.5)"),
+        ("vowel(a, o, bars=0.5)", "vowel(a, o, hz=1)", "vowel(a, o)"),
+        (
+            "lowpass(800, lfo_bars=0.5, lfo_depth=400)",
+            "lowpass(800, lfo_hz=1, lfo_depth=400)",
+            "lowpass(800, lfo_depth=400)",
+        ),
+        ("svf(800, 0.5, lfo_bars=0.5, lfo_depth=400)", "svf(800, 0.5, lfo_hz=1, lfo_depth=400)", "svf(800, 0.5)"),
+        (
+            "ladder(800, 0.3, lfo_bars=0.5, lfo_depth=400)",
+            "ladder(800, 0.3, lfo_hz=1, lfo_depth=400)",
+            "ladder(800, 0.3)",
+        ),
+    ] {
+        let (a, b) = (play(120, bars), play(120, hz));
+        assert!(a.iter().any(|v| *v != 0.0), "{bars}: silent");
+        assert!(a == b, "{bars} at 120 BPM does not play what {hz} plays");
+        assert!(a != play(120, plain), "{bars}: the test's sweep is not heard at all");
+        // And at another tempo it is another rate: a quarter of a bar at 60
+        // BPM is the same second.
+        let quarter = bars.replace("bars=0.5", "bars=0.25");
+        let (c, d) = (play(60, &quarter), play(60, hz));
+        assert!(c == d, "{quarter} at 60 BPM does not play what {hz} plays");
+    }
+}

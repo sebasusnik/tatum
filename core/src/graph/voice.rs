@@ -248,6 +248,9 @@ pub struct Instrument {
     /// engine sets it to the song's own count, so it runs on while the
     /// track is not rendered; alone, an instrument counts what it plays.
     clock: u32,
+    /// The song's tempo, for the nodes whose sweep is written in bars; 0
+    /// until somebody says, and they keep the rate they were built with.
+    bpm: f32,
 }
 
 impl Instrument {
@@ -273,6 +276,29 @@ impl Instrument {
             staged_resonance: None,
             hits: 0,
             clock: 0,
+            bpm: 0.0,
+        }
+    }
+
+    /// The song's tempo: a sweep written in bars (`phaser(bars=4)`, a
+    /// filter's `lfo_bars=`) takes its rate from it, in the voices that are
+    /// sounding now and in every note from here on. Nothing asked for it
+    /// before, and such a node swept at the rate it has with no `bars=` at
+    /// all, whatever the tempo.
+    pub fn set_bpm(&mut self, bpm: f32) {
+        self.bpm = bpm;
+        let mask = self.template.tempo_mask;
+        if mask == 0 {
+            return;
+        }
+        for voice in self.voices.iter_mut() {
+            for i in 0..self.template.node_count as usize {
+                if mask & (1 << i) != 0 {
+                    if let Some(node) = voice.nodes[i].as_deref_mut() {
+                        node.set_bpm(bpm);
+                    }
+                }
+            }
         }
     }
 
@@ -335,6 +361,18 @@ impl Instrument {
             if spec.sways() {
                 if let Some(node) = self.voices[idx].nodes[i].as_deref_mut() {
                     node.renew_hit(spec, hit);
+                }
+            }
+        }
+
+        // A node that sweeps in bars was made anew with the note: the tempo again.
+        let tempo = self.template.tempo_mask;
+        if tempo != 0 && self.bpm > 0.0 {
+            for i in 0..self.template.node_count as usize {
+                if tempo & (1 << i) != 0 {
+                    if let Some(node) = self.voices[idx].nodes[i].as_deref_mut() {
+                        node.set_bpm(self.bpm);
+                    }
                 }
             }
         }

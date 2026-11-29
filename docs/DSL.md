@@ -1047,7 +1047,8 @@ Any effect of the table can be written in a graph as well as in a chain: `src >
 phaser(0.5, bars=4) as ph`, `vowel(a, o, bars=2)`, `capture`, beside the filters,
 `saturate`, `chorus` and the rest. Inside an instrument it is one per voice, it starts
 again with each note, and it has one channel, as a voice has: the stereo ones play their
-left side. So `autopan` and `panenv`, which only move a sound between left and right,
+left side. A sweep written in bars (`bars=`, a filter's `lfo_bars=`) follows the song's
+tempo there as in a chain, starting from the top with each note. So `autopan` and `panenv`, which only move a sound between left and right,
 pass it through untouched there, and `autowah` holds its filter where it starts instead
 of following the level; those three belong after the track's `out`, where an effect is
 one for the whole track, in stereo.
@@ -1402,7 +1403,9 @@ a port is still waited for until it has rung out.
 An instrument has 8 voices (`MAX_VOICES`), and a note that finds none free takes one:
 of the voices already releasing the quietest, and with none releasing the oldest. The
 voice it takes is not cut: it fades out over 4 ms while the new note starts at once in a
-spare voice, so the ninth note is on time and nothing clicks. A tail longer than eight
+spare voice, so the ninth note is on time and nothing clicks. There are as many spare
+voices as voices, so a whole chord struck on a full instrument fades the voices it takes;
+only more than eight steals inside one 4 ms fade cut one, the quietest. A tail longer than eight
 notes apart still ends early: `hat(decay=...)` over 960 ms on sixteenths at 125 BPM,
 `tom(release=5000ms)` or `snare(wires=3000ms)` on quarter notes, a pad with a 2 s release
 under a run of sixteenths; it ends in a fade instead of a step. (A drum node is never
