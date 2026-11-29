@@ -988,8 +988,12 @@ is where its four poles are: where it resonates, where it sings by itself at res
 down at 0.43 of the cutoff, as four poles in a row are). Songs written before this was so
 were heard through a filter whose poles sat at about 1.87 times the number written, and
 whose resonance stopped short of singing. To hear such a song as it was, multiply its
-ladder and `bass` cutoffs by 1.87 (1.9 to 2.1 for cutoffs written over 2 kHz) and its
-resonances by 0.93 (0.8 around 1 kHz written at the top of the range, 0.7 at 4 kHz).
+ladder and `bass` cutoffs by 1.87 (1.9 to 2.1 for cutoffs written over 2 kHz), its
+envelope depths (`cutoff_env`, `edepth=`) by 1.87 too, and its resonances by 0.93 (0.8
+around 1 kHz written at the top of the range, 0.7 at 4 kHz). A `bass` cutoff written 0..1,
+as an `auto` lane writes it, goes up by 0.09 instead (the curve is 20 Hz times 1000 to
+that power). `examples/techno_robot.synth` rewritten so plays within 0.2 dB of how it
+played before, in any 50 ms of its first 16 bars.
 
 ## Recipes
 
