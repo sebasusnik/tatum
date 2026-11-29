@@ -747,6 +747,13 @@ pub(super) fn node_def_to_spec(
             let room_size = float_param_at(&node.params, 0).unwrap_or(0.5);
             Ok(NodeSpec::Reverb { room_size })
         }
+        "hall" => Ok(NodeSpec::Hall {
+            size: float_param_at(&node.params, 0).unwrap_or(0.5),
+            damp: named_param(&node.params, "damp").unwrap_or(0.6),
+            low: named_param(&node.params, "low").unwrap_or(crate::effects::hall::DEFAULT_LOW),
+            depth: named_param(&node.params, "mod").unwrap_or(crate::effects::hall::DEFAULT_MOD),
+            predelay: named_param(&node.params, "predelay").unwrap_or(0.0),
+        }),
         "phaser" => {
             let mix = float_param_at(&node.params, 0).unwrap_or(0.5);
             let bars = named_param(&node.params, "bars").unwrap_or(0.0);

@@ -14,6 +14,7 @@ use crate::effects::clipper::Clipper;
 use crate::effects::eq::{Band, ParamEq, TiltEq, ThreeBandEq};
 use crate::effects::transient::Transient;
 use crate::effects::delay::Delay;
+use crate::effects::hall::Hall;
 use crate::effects::reverb::DattorroReverb;
 use crate::effects::capture::Capture;
 use crate::rng::Rng;
@@ -421,6 +422,16 @@ pub enum NodeSpec {
     Reverb {
         room_size: f32,
     },
+    /// The hall (as the send's `reverb type=hall`), wet only.
+    Hall {
+        size: f32,
+        damp: f32,
+        low: f32,
+        /// `mod`: how far the tank's lines breathe.
+        depth: f32,
+        /// Milliseconds.
+        predelay: f32,
+    },
     /// Record a window of the chain's output and loop it back. The window is
     /// already in samples: the compiler resolves `bars` against the song's
     /// slowest tempo so the buffer can be allocated when the chain is built.
@@ -741,6 +752,15 @@ impl NodeSpec {
                 r.set_mix(1.0); // wet-only for sends
                 NodeKind::Reverb(r)
             }
+            NodeSpec::Hall { size, damp, low, depth, predelay } => {
+                let mut h = Box::new(Hall::new());
+                h.set_room_size(size);
+                h.set_damping(damp);
+                h.set_low(low);
+                h.set_mod(depth);
+                h.set_pre_delay(predelay);
+                NodeKind::Hall(h)
+            }
             NodeSpec::Output => NodeKind::Output,
         }
     }
@@ -817,6 +837,7 @@ impl NodeSpec {
                 | NodeSpec::Phaser { .. }
                 | NodeSpec::Delay { .. }
                 | NodeSpec::Reverb { .. }
+                | NodeSpec::Hall { .. }
         )
     }
 
@@ -2138,6 +2159,7 @@ pub enum NodeKind {
     Transient(Transient),
     Delay(Delay),
     Reverb(Box<DattorroReverb>),
+    Hall(Box<Hall>),
     Capture(Capture),
 
     // ── Output ──
@@ -2237,6 +2259,10 @@ impl NodeKind {
             NodeKind::Transient(t) => t.process(inputs[0]),
             NodeKind::Delay(d) => d.process(inputs[0]),
             NodeKind::Reverb(r) => r.process(inputs[0]),
+            NodeKind::Hall(h) => {
+                let (l, r) = h.process(inputs[0], inputs[0]);
+                (l + r) * 0.5
+            }
 
             NodeKind::Output => inputs[0],
         }
@@ -2323,6 +2349,7 @@ impl NodeKind {
             // one state. A bus reverb came out as wind and rain.
             NodeKind::Delay(d) => d.process_stereo(l, r),
             NodeKind::Reverb(rv) => rv.process_stereo_in(l, r),
+            NodeKind::Hall(h) => h.process(l, r),
             NodeKind::Vowel(v) => v.process_stereo(l, r),
             // approx_constant: the pan law is tuned at this precision; SQRT_2 is a
             // different f32 and would shift every auto-panned gain.
@@ -2666,6 +2693,14 @@ impl NodeKind {
                 d.set_mix(1.0);
             }
             (NodeKind::Capture(c), NodeSpec::Capture { .. }) => c.reset(),
+            (NodeKind::Hall(h), NodeSpec::Hall { size, damp, low, depth, predelay }) => {
+                h.reset();
+                h.set_room_size(*size);
+                h.set_damping(*damp);
+                h.set_low(*low);
+                h.set_mod(*depth);
+                h.set_pre_delay(*predelay);
+            }
             (NodeKind::Chorus(c), NodeSpec::Chorus { mix }) => {
                 c.reset();
                 c.set_mix(*mix);
@@ -2726,6 +2761,7 @@ impl NodeKind {
             NodeKind::Transient(t) => t.reset(),
             NodeKind::Delay(d) => d.reset(),
             NodeKind::Reverb(r) => r.reset(),
+            NodeKind::Hall(h) => h.reset(),
         }
     }
 }
@@ -2760,6 +2796,7 @@ mod renew_tests {
         renews_like_new(NodeSpec::Delay { sync_div: 0.25, feedback: 0.6, wow: 0.7, flutter: 0.5 });
         renews_like_new(NodeSpec::Capture { samples: 4_000, start_samples: 0, speed: 0.5, reverse: true, mix: 1.0 });
         renews_like_new(NodeSpec::Chorus { mix: 0.5 });
+        renews_like_new(NodeSpec::Hall { size: 0.7, damp: 0.4, low: 0.3, depth: 0.8, predelay: 12.0 });
         renews_like_new(NodeSpec::Saturator { drive: 2.0 });
         renews_like_new(NodeSpec::ParamEq { band: Band::Bell, freq: 300.0, gain_db: -6.0, q: 2.0 });
         renews_like_new(NodeSpec::Clip { drive: 4.0, ceiling: 0.7 });

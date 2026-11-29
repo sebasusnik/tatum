@@ -29,10 +29,37 @@ delay sync=dotted_eighth feedback=0.45 filter=0.5   # sync: free | quarter | dot
                                                     # wow=30% flutter=10%: bucket-brigade wobble, 0..1 each
 reverb size=0.7 damp=0.4 predelay=20 sidechain=0.5  # predelay in ms; size 1.0 is a ~15 s hall;
                                                     # sidechain= ducks the return against the kick (delay too)
+                                                    # type=hall: the other reverb, with low=20% mod=30% (below)
 ```
 
 A value outside those spans is an error at its line (a scene's `tempo` too),
 not something the engine quietly plays as the nearest thing.
+
+The send has two reverbs, chosen by `type`. A `reverb` line without it plays `classic`,
+the one every song was written for, and renders as it always did:
+
+```
+reverb size=0.65 damp=0.5                                  # type=classic, said or not
+reverb type=hall size=0.65 damp=0.5 predelay=15 low=20% mod=30%
+```
+
+| | `classic` | `hall` |
+|---|---|---|
+| what it is | eight combs and four allpasses a side | a diffuser (4096 echoes inside 70 ms) into eight delay lines fed back through each other |
+| first sound after the note | 75 ms, loudest at 110-160 ms: a slap after the hit | 1 ms, level from 5 ms on: a tail on the hit |
+| the tail | rings on a few fixed notes (one stands 24 dB over its neighbours) | no notes of its own (12-14 dB, where noise shows 10-13), and it moves |
+| left and right | unrelated, but out of phase in the lows (-0.2 to -0.5 at 125 Hz) | unrelated at every frequency (within 0.25) |
+| `size` | decay time: 0.6 s at 0, 0.9 at 0.3, 1.3 at 0.5, 2.1 at 0.7, 4.4 at 0.88, 14.5 at 1 | the same times |
+| `damp` | a fixed loss a pass: long tails are always dark | the highs last a share of the middle's time: 0.9 at 0, a quarter at 0.6, a tenth at 1 |
+| `low` | no | how much sooner the lows (under 200 Hz) die than the middle: 0 as long, 100% a quarter of the time. Default 0 |
+| `mod` | fixed | how far the tank breathes: 0 stands still, 30% is the default; a pass through a breathing line bends pitch by up to 2 cents at 30% and 8 at 100%, so high settings waver like a chorus |
+
+Both return at the same level for the same `size` (within 1 dB), so `type=hall` on a
+finished song changes the reverb and not the mix; `reverb_freeze`, `reverb_mix`, the
+`reverb_return` chain and `sidechain=` work on either. What does change with it is where
+the reverb sits: `classic` leaves 75 ms of air after each hit that `hall` does not, and
+`hall` with `predelay=75` puts it back. `low` and `mod` on a line that is not a hall's
+are an error, as is a `type` that is neither word.
 
 `wow` and `flutter` give the delay an analog bucket-brigade character, as on a
 Memory Man: the delay time moves, so every repeat comes back slightly out of
@@ -382,6 +409,7 @@ master { in > eq(low=1.5, mid=1.0, high=1.2) > compressor(-10, ratio=4, attack=2
 | `tilt(amount)` | -1..1, negative = darker | one-knob tilt EQ |
 | `delay(1/8, feedback, wow=, flutter=)` | note division, 0..1, 0..1, 0..1 | tempo-synced delay inside a chain; `wow` and `flutter` as below |
 | `reverb(size)` | 0..1 | plate reverb inside a chain |
+| `hall(size, damp=, low=, mod=, predelay=)` | 0..1, shares, ms | the send's `type=hall` reverb as a node, wet only: `hall(0.6, damp=40%, predelay=20ms)`. Starts on the sound, dense from 30 ms, wide; `size` is the decay time (1.3 s at 0.5, 4.4 at 0.88) |
 
 Exact ranges and defaults for every node are in [PARAMS.md](PARAMS.md) under "effects and
 nodes" (`tatum params fx`). Filter cutoffs are in Hz, not 0..1.
@@ -399,8 +427,8 @@ Two ways to get ambience, usable together:
 - **Global sends**: every track has `delay_send` / `reverb_send` into the shared delay and
   reverb configured by the top-level `delay ...` / `reverb ...` lines; scenes can scale the
   wet level with `delay_mix = ` / `reverb_mix = ` or automate `auto reverb_mix`.
-- **Buses**: a `bus` with its own chain (`reverb { in > reverb(0.55) > out }`) that tracks
-  route into with `out > reverb`. Use a bus when different tracks need different
+- **Buses**: a `bus` with its own chain (`reverb { in > reverb(0.55) > out }`, or
+  `room { in > hall(0.5) > out }` for the hall) that tracks route into with `out > reverb`. Use a bus when different tracks need different
   ambience, or to compress a group (`drums` above).
 
 ## Scenes and arrangement

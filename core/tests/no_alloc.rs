@@ -702,3 +702,46 @@ fn stereo_voices_never_allocate() {
     assert_eq!(n, 0, "stereo voices allocated {} times over 4000 blocks", n);
     assert!(wide, "left and right were the same, so the test proved nothing");
 }
+
+const HALL: &str = r#"
+tempo 140
+reverb type=hall size=0.7 damp=40 low=20% mod=50% predelay=12
+bus room
+room { in > hall(0.5, damp=30%, mod=80%) > out }
+instrument stab {
+  osc saw(110) > adsr(0.005, 0.1, 0.3, 0.1) > hall(0.2) > out
+}
+instrument tick { noise > adsr(0.001, 0.03, 0, 0.01) > out }
+pattern p { C3 - E3 - G3 - C4 - C3 E3 G3 - - - - - }
+pattern q { C3 - - - C3 - - - C3 - - - C3 - C3 - }
+track a { play p using stab level 0.4 reverb_send 0.6 out > master }
+track b { play q using tick level 0.4 out > room }
+scene one { track a { play p using stab } track b { play q using tick } }
+scene two { reverb_freeze = 1 track b { play q using tick } }
+arrange { one x2 two x1 one x1 }
+"#;
+
+/// The hall as the send's reverb, as a node on a bus and as a node inside a
+/// voice (made new on every note, in the memory it already has): nothing is
+/// allocated while it plays, freezes and thaws.
+#[test]
+fn the_hall_never_allocates() {
+    let mut engine = SongEngine::from_source(HALL).expect("compiles");
+    engine.start();
+    let mut l = [0.0f32; BLOCK_SIZE];
+    let mut r = [0.0f32; BLOCK_SIZE];
+    for _ in 0..64 {
+        engine.process_block_stereo(&mut l, &mut r);
+    }
+    reset();
+    counting(true);
+    let mut heard = false;
+    for _ in 0..6000 {
+        engine.process_block_stereo(&mut l, &mut r);
+        heard |= l.iter().any(|v| *v != 0.0);
+    }
+    counting(false);
+    let n = allocs();
+    assert_eq!(n, 0, "the hall allocated {} times over 6000 blocks", n);
+    assert!(heard, "rendered silence, so the test proved nothing");
+}
