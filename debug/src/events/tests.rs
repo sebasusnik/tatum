@@ -1860,8 +1860,8 @@ fn a_reverb_dying_away_under_the_events_adds_no_events() {
             assert!((t - (0.7 + 0.6 * k as f32)).abs() < 0.003 && (hz / 1000.0 - 1.0).abs() < 0.005, "{found:?}");
         }
     }
-    // A real event on the tail of another, 12 dB over the tail's level in
-    // the bins around it, is still found.
+    // A real event on the tail of another, 15 dB over the whole of the
+    // tail at that moment, is still found.
     let mut x = plucks(1000.0, 25.0, 0.0, 4, 1.2, reverb(0.1, 0.4, 1.1));
     for k in 0..4 {
         ping(&mut x, 0.9 + 1.2 * k as f32, 3000.0, 25.0, 0.1, 1.0, 0.0);
