@@ -191,7 +191,14 @@ pub fn modules(r: &mut Report) {
     let stray = |src: &str| {
         let (l, _) = song(src, 4);
         let s = dsp::Spectrum::of(&l);
-        let (_, f0) = s.max_in(200.0, 0.2 * NYQ);
+        let (top, mut f0) = s.max_in(200.0, 0.2 * NYQ);
+        // The strongest line may be an oscillator an octave up, or the
+        // second harmonic where two oscillators meet in step: the note is
+        // then the line an octave under it, if there is one.
+        let (under, at) = s.max_in(0.485 * f0, 0.515 * f0);
+        if under > 0.1 * top {
+            f0 = at;
+        }
         (partials(&l, f0, 0.015), f0)
     };
     let note = if NYQ > 16000.0 { "A5" } else { "A4" };
