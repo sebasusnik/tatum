@@ -525,8 +525,6 @@ mod tests {
     fn rounded() -> Vec<(&'static str, Box<dyn FnMut(f32) -> f32>)> {
         use tatum_core::effects::saturator::Saturator;
         use tatum_core::primitives::filter::LadderFilter;
-        // (With the shapers at four times the rate these need `mut`.)
-        #[allow(unused_mut)]
         let (mut soft, mut hard) = (Saturator::new(0.1), Saturator::new(2.0));
         let mut ladder = LadderFilter::new(tatum_core::SAMPLE_RATE);
         ladder.set_params(20000.0, 0.0);

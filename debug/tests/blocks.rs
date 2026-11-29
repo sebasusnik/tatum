@@ -642,7 +642,10 @@ fn a_wet_jittering_at_nothing_does_not_notch_the_top() {
                 if jitter && turn >= 40 {
                     assert!(e.set_node_wet(0, 0, if turn % 2 == 0 { 0.01 } else { 0.0 }));
                 }
-                e.process_block_stereo(&mut l, &mut r);
+                // The engine takes a block of 128 at most.
+                for (l, r) in l.chunks_mut(100).zip(r.chunks_mut(100)) {
+                    e.process_block_stereo(l, r);
+                }
                 x.extend_from_slice(&l);
             }
             x
