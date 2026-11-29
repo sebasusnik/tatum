@@ -12,6 +12,16 @@ const WET_STEP: f32 = 1.0 / (0.010 * crate::SAMPLE_RATE);
 /// and its late copy: all the way in 5 ms. See `FxChain::late`.
 const LATE_STEP: f32 = 1.0 / (0.005 * crate::SAMPLE_RATE);
 
+/// How long a shaper's wet has to rest at nothing before its dry side
+/// starts back to the sound itself: a quarter of a second, in samples. Each
+/// crossing is a blend of the sound with a copy a few samples late, a notch
+/// in the top for as long as it lasts (22 dB down at 6.4 kHz at its middle),
+/// and a wet that only touches nothing, a knob jittering between its two
+/// lowest values or an `auto` that grazes zero, crossed again every time: a
+/// 6.4 kHz sine 3 dB down on average with the wet turned on and off every
+/// 5 ms. Until the rest is over the node runs on with no wet, in step.
+const LATE_REST: u32 = (0.25 * crate::SAMPLE_RATE) as u32;
+
 /// FX chain processing helper: a chain of NodeKind applied in series.
 pub(super) struct FxChain {
     pub(super) nodes: Vec<NodeKind>,
@@ -38,6 +48,9 @@ pub(super) struct FxChain {
     /// that left the track through a comb, 39 dB down at 6.4 kHz at 1%.)
     /// 0 for every other kind of node, always.
     late: Vec<f32>,
+    /// For the same nodes: how many samples the wet has been at nothing with
+    /// the dry side still the late copy. See `LATE_REST`.
+    rested: Vec<u32>,
 }
 
 impl FxChain {
@@ -50,7 +63,8 @@ impl FxChain {
         // A node that starts with some wet starts in step: there is no sound
         // yet for its dry side to cross over.
         let late = nodes.iter().zip(&wet).map(|(n, w)| if n.is_late() && *w > 0.0 { 1.0 } else { 0.0 }).collect();
-        Self { nodes, target: wet.clone(), wet, bypassed, late }
+        let rested = alloc::vec![0; nodes.len()];
+        Self { nodes, target: wet.clone(), wet, bypassed, late, rested }
     }
 
     /// Set one node's dry/wet by position. Returns false if there is no such
@@ -84,7 +98,7 @@ impl FxChain {
             // full chain on every voice is unaffordable. Arriving there, it
             // is cleared, so it does not resume with a stale burst.
             // A late node on its way into bypass runs on with no wet until
-            // its dry side is back on the sound itself.
+            // it has rested and its dry side is back on the sound itself.
             if wet <= 0.0 && self.late[i] <= 0.0 {
                 if target <= 0.0 && !self.bypassed[i] {
                     node.reset();
@@ -99,10 +113,20 @@ impl FxChain {
                 // again it is the late copy from the first sample.
                 if node.is_late() {
                     self.late[i] = 1.0;
+                    self.rested[i] = 0;
                 }
             } else {
                 if let Some((ll, lr)) = node.late_dry() {
-                    let by = if wet > 0.0 { self.late[i] + LATE_STEP } else { self.late[i] - LATE_STEP };
+                    let by = if wet > 0.0 {
+                        self.rested[i] = 0;
+                        self.late[i] + LATE_STEP
+                    } else if self.late[i] >= 1.0 && self.rested[i] < LATE_REST {
+                        // Resting: no wet, and not on its way back yet.
+                        self.rested[i] += 1;
+                        1.0
+                    } else {
+                        self.late[i] - LATE_STEP
+                    };
                     let by = by.clamp(0.0, 1.0);
                     self.late[i] = by;
                     // A smooth step, so the crossing has no corner at its ends.
