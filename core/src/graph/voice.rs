@@ -683,7 +683,8 @@ impl Instrument {
 
         let locked_resonance = self.staged_resonance;
 
-        // Apply staged p-lock values to filter nodes on the newly initialized voice
+        // Apply staged p-lock values to filter nodes on the newly initialized
+        // voice: both channels' filters, for a voice that runs stereo.
         let has_plocks =
             self.staged_cutoff.is_some() || self.staged_env_depth.is_some() || self.staged_resonance.is_some();
 
@@ -702,6 +703,7 @@ impl Instrument {
                             if let Some(res) = self.staged_resonance {
                                 let cutoff = self.staged_cutoff.unwrap_or(m.base_cutoff);
                                 m.filter.set_params(cutoff, res);
+                                m.filter_r.set_params(cutoff, res);
                             }
                         }
                         NodeKind::Biquad(m) => {
@@ -714,6 +716,7 @@ impl Instrument {
                             if let Some(res) = self.staged_resonance {
                                 let cutoff = self.staged_cutoff.unwrap_or(m.base_cutoff);
                                 m.filter.set_resonance(cutoff, res);
+                                m.filter_r.set_resonance(cutoff, res);
                             }
                         }
                         NodeKind::Svf(m) => {
@@ -726,6 +729,7 @@ impl Instrument {
                             if let Some(res) = self.staged_resonance {
                                 let cutoff = self.staged_cutoff.unwrap_or(m.base_cutoff);
                                 m.filter.set_params(cutoff, res);
+                                m.filter_r.set_params(cutoff, res);
                             }
                         }
                         _ => {}

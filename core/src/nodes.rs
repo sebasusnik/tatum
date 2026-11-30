@@ -202,7 +202,7 @@ const SOURCE_PAN: Arg = arg!(
     -1.0,
     1.0,
     0.0,
-    "where this source sits, -1 left to 1 right, 0 the middle; any other makes the instrument stereo, and what it flows into then runs both channels. The middle of the instrument is the same wherever its sources sit"
+    "where this source sits, -1 left to 1 right, 0 the middle; any other makes the instrument stereo, and what it flows into then runs both channels. The middle of what the source puts out is the same wherever it sits, and a port it is wired into reads that middle; after a node that is not linear (a `ladder`, a `saturator`) the louder side is driven harder, up to 6 dB, and the middle is then no longer the unpanned sound"
 );
 const OSC_POS: &[Arg] = &[arg!("freq", 1.0, 20000.0, 440.0, "base frequency in Hz; notes retune it")];
 const PULSE_WIDTH: Arg =
@@ -352,7 +352,7 @@ pub const NODES: &[NodeDefSpec] = &[
     NodeDefSpec { name: "pan", aliases: &[], category: Category::Util,
         positional: &[arg!("position", -1.0, 1.0, 0.0, "-1 left to 1 right, 0 the middle")], named: &[],
         waveform: false, rhythm: false, in_chains: false,
-        doc: "Puts what flows through it somewhere between the speakers, inside an instrument: it makes the instrument stereo, a voice at a time. `amp > pan(-0.3) as place`, `place > out`. Its `pan` port adds to the position, so `rand(0.8) > place.pan` puts every note somewhere of its own and an `lfo` or a `wander` moves it. What is placed is `x*(1-p)` on the left and `x*(1+p)` on the right: its middle is the same wherever it is, so nothing is lost in mono; all the way to a side it is 3 dB up in that speaker against a track's `pan`. Under 120 Hz an instrument keeps everything in the middle. Whatever comes after it in the graph (a filter, an envelope) runs both channels. Write it with its parentheses." },
+        doc: "Puts what flows through it somewhere between the speakers, inside an instrument: it makes the instrument stereo, a voice at a time. `amp > pan(-0.3) as place`, `place > out`. Its `pan` port adds to the position, so `rand(0.8) > place.pan` puts every note somewhere of its own and an `lfo` or a `wander` moves it. What is placed is `x*(1-p)` on the left and `x*(1+p)` on the right: its middle is the same wherever it is, so nothing is lost in mono; all the way to a side it is 6 dB up in that speaker, 3 more than a track's equal-power `pan`, and the other speaker has what the 120 Hz floor leaves of it (7 dB under at 220 Hz, 26 dB at 1760 Hz). Under 120 Hz an instrument keeps everything in the middle. Whatever comes after it in the graph (a filter, an envelope) runs both channels. Write it with its parentheses." },
     NodeDefSpec { name: "gain", aliases: &[], category: Category::Util,
         positional: &[arg!("amount", 0.0, 10.0, 1.0, "linear multiplier")], named: &[],
         waveform: false, rhythm: false, in_chains: true, doc: "Linear gain. Inside an instrument its `amount` port lets a control signal move it." },
@@ -735,7 +735,7 @@ pub const INSTRUMENT_SETTINGS: &[InstrumentSetting] = &[
         name: "spread",
         range: "0%..100% (or 0..1)",
         default: "0",
-        doc: "How far across the field the notes held together sit: `spread 60%`. The first is in the middle, the next ones left and right, each pair further out (at 100%: 0, 40% left, 40% right, 70%, 70%, all the way, all the way), so one note is centred and a chord is as wide as it has notes; a note keeps its place until it ends. It makes the instrument stereo: a `chorus`, `autopan`, `panenv`, `phaser`, `delay` or `reverb` inside it then runs both channels too. The mono sum is the instrument without `spread`, bit for bit, and under 120 Hz everything stays in the middle. 0 or unset: mono, and the render is what it was.",
+        doc: "How far across the field the notes held together sit: `spread 60%`. The first is in the middle, the next ones left and right, each pair further out (at 100%: 0, 40% left, 40% right, 70%, 70%, all the way, all the way), so one note is centred and a chord is as wide as it has notes; a note keeps its place until it ends. It places the voices and changes nothing else: a `chorus`, `autopan`, `panenv`, `phaser`, `delay` or `reverb` inside the instrument stays the mono node it is (only a `pan` node or a `pan=` makes those run both channels), so the mono sum is the instrument without `spread` whatever it holds, to rounding (155 dB under the signal), and under 120 Hz everything stays in the middle. 0 or unset: mono, and the render is what it was.",
     },
     InstrumentSetting {
         name: "analog",

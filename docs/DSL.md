@@ -1120,10 +1120,10 @@ pass it through untouched there, and `autowah` holds its filter where it starts 
 of following the level; those three belong after the track's `out`, where an effect is
 one for the whole track, in stereo.
 
-That is an instrument as it is unless told otherwise. One with a `spread`, a `pan` node
-or a `pan=` on a source is a stereo instrument (the recipe *Width born in the voice*):
-there `autopan` and `panenv` move each voice by itself, and `chorus`, `phaser`, `delay`
-and `reverb` keep their two sides.
+That is an instrument as it is unless told otherwise, one with only a `spread` too. One
+with a `pan` node or a `pan=` on a source runs its nodes after that on two channels
+(the recipe *Width born in the voice*): there `autopan` and `panenv` move each voice by
+itself, and `chorus`, `phaser`, `delay` and `reverb` keep their two sides.
 
 **A dark Oberheim bass: cross-mod, sync, PWM and the SEM filter.** Inside an
 `instrument` a connection can land on a node's *port* instead of its input:
@@ -1453,16 +1453,32 @@ module fm bell { spread 70% }
   oscillators left and right of the one in tune is the classic wide pad.
 - `spread` in a `keys` or `fm` module does to its eight voices what it does to an
   instrument's. `keys` in `voice_mode unison` already pans its voices and ignores it.
+  Edited while the song plays, it is for the notes to come: a note that sounds keeps
+  the place it was struck at until it ends, so the side does not step. (An
+  instrument is rebuilt by such an edit, as by any other.)
 
 *The mono sum is untouched.* A sound `x` at position `p` is `x*(1-p)` on the left and
 `x*(1+p)` on the right: placing it only adds a side signal and never takes from the
-middle. Left plus right of an instrument with `spread` is the instrument without it
-(measured: 0.0000 dB of level, the difference 155 dB under the signal, which is
-rounding), and the two channels of one sound never have opposite signs, so nothing
-combs on a phone speaker or a club's mono sub. What this law costs: a sound all the
-way to one side is 6 dB up in that speaker and silent in the other, where a track's
-`pan` (equal power) would be 3 dB up; a wide instrument can peak a little higher on
-one side, never in the middle.
+middle. `spread` places the voices and changes nothing else: left plus right of an
+instrument with `spread` is the instrument without it (measured: 0.0000 dB of level,
+the difference 155 dB under the signal, which is rounding), whatever the instrument
+holds -- a `chorus`, `autopan`, `panenv`, `phaser`, `delay` or `reverb` inside it stays
+the mono node it is under `spread` alone. The two channels of one sound never have
+opposite signs, so nothing combs on a phone speaker or a club's mono sub. What this
+law costs: a sound all the way to one side is 6 dB up in that speaker, 3 more than a
+track's `pan` (equal power) would make it, and in the other speaker it is not silent
+but what the 120 Hz floor below leaves of it (7 dB under at 220 Hz, 14 dB at 440 Hz,
+26 dB at 1760 Hz); a wide instrument can peak a little higher on one side, never in
+the middle.
+
+What does change the mono sum is a `pan` node or a `pan=`, in two cases. The effects
+that are stereo by nature (`chorus`, `autopan`, `panenv`, `phaser`) run both their
+channels after one, and the middle of that is theirs, not the mono node's (a
+`chorus(0.5)` is 1.4 dB down in mono, a `panenv(1)` 5.8 dB). And a node that is not
+linear (a `ladder`, a `saturator`) after a panned sound is driven up to 6 dB harder on
+the louder side. Through linear nodes the middle of a panned sound is the unpanned
+sound. A port reads the middle of what is wired into it, `(L + R) / 2`, so a source
+with `pan=` modulates as much wherever it sits.
 
 *The bass stays in the middle.* The side signal of an instrument leaves through a
 highpass at 120 Hz (12 dB an octave): a spread chord's low notes, a panned drone or a

@@ -224,6 +224,9 @@ pub struct KeysModule {
     /// `spread`, 0 to 1 ([`crate::stereo`]), and the highpass the side
     /// signal leaves through.
     spread: f32,
+    /// Whether there is a side to put out: `spread` is over 0, or was and
+    /// a note placed with it still sounds.
+    wide: bool,
     side_floor: crate::stereo::SideFloor,
 }
 
@@ -264,6 +267,7 @@ impl KeysModule {
             analog_count: 0,
             analog_hits: 0,
             spread: 0.0,
+            wide: false,
             side_floor: crate::stereo::SideFloor::new(),
         }
     }
@@ -273,6 +277,15 @@ impl KeysModule {
     /// in the order they were struck.
     fn place(&mut self, idx: usize) {
         self.voices[idx].pos = crate::stereo::PLACES[idx] * self.spread;
+    }
+
+    /// `spread` taken back to 0 while notes placed with it sounded: once
+    /// the last of them has ended there is no side any more.
+    fn narrow(&mut self) {
+        if self.wide && self.spread <= 0.0 && !self.voices.iter().any(|v| v.active && v.pos != 0.0) {
+            self.wide = false;
+            self.side_floor.reset();
+        }
     }
 
     /// `analog`: give each of the eight voices what its card has of its own
@@ -496,9 +509,11 @@ impl KeysModule {
             }
             KeysParam::Analog => self.set_analog(math::clamp(value, 0.0, 1.0)),
             KeysParam::Spread => {
+                // For the notes to come: one that sounds keeps its place
+                // until it ends (`place`), so the side does not step.
                 self.spread = math::clamp(value, 0.0, 1.0);
-                for (i, v) in self.voices.iter_mut().enumerate() {
-                    v.pos = crate::stereo::PLACES[i] * self.spread;
+                if self.spread > 0.0 {
+                    self.wide = true;
                 }
             }
             KeysParam::VoiceMode => {
@@ -617,6 +632,7 @@ impl KeysModule {
     /// Process a stereo block with internal per-voice panning.
     pub fn process_block_stereo(&mut self, output_l: &mut [f32], output_r: &mut [f32]) {
         let is_unison = self.voice_mode == VoiceMode::Unison;
+        self.narrow();
 
         for i in 0..output_l.len() {
             if self.analog > 0.0 {
@@ -705,7 +721,7 @@ impl KeysModule {
                 // a comb filter on one channel instead of the width the docs
                 // promise it is.
                 let mono = (sum_l + sum_r) * voice_scaler * self.level * amp_mod;
-                let (cl, cr) = if self.spread > 0.0 {
+                let (cl, cr) = if self.wide {
                     // Each voice at its place: the chord's middle as it is,
                     // and a side beside it that has nothing under 120 Hz.
                     let side = self.side_floor.process(sum_side * voice_scaler * self.level * amp_mod);
@@ -827,5 +843,6 @@ impl Module for KeysModule {
         self.analog_count = 0;
         self.analog_hits = 0;
         self.side_floor.reset();
+        self.wide = self.spread > 0.0;
     }
 }
