@@ -432,19 +432,28 @@ master { in > highpass(25hz) > mono(120hz) > glue(50%) > highshelf(10khz, 1.5db)
   *before* the engine levels the song, so a threshold in dB there (the `compressor`'s) means
   something different in every file: the examples' mixes arrive anywhere from -22 to
   -13 LUFS. `glue` has no threshold. It keeps a reference, the loudest fifth of a
-  second the song has had lately (it falls back over some twenty seconds), and works on what
+  second the song has had lately (it falls back slowly, 4.3 dB in twenty seconds: a
+  reference 8 dB over the song takes about a minute to come down), and works on what
   stands over that, so it does the same to a mix at any level and a break under a drop is
   left alone. It reads the level and not the peak, through a highpass at `hp=` (120 Hz) so
   the kick's body and the bass do not duck the mix (a 50 Hz note 12 dB over a pad takes
   0.3 dB more off the pad; through `compressor` it takes 4.8); the knee is soft (6 dB), the
   ratio 2, the attack 30 ms so the front of a hit passes, and the release follows the
-  programme unless `release=` is written. `amount` is how much: at `50%` it takes about
+  programme unless `release=` is written (a written one is at least 10 ms, and a written
+  `hp=` at least 20 Hz: smaller values play as those; 0 is the programme release and no
+  highpass). `amount` is how much: at `50%` it takes about
   1 dB on average and 3 dB off what stands out most on the examples it was measured on,
   never more than `8 dB * amount`. It adds no makeup: the engine levels the song after it.
   `glue(50%, wet=0.5)` is parallel compression. What it does not do: it does not make the
   song louder or lower its peaks (with a 30 ms attack the peak over the loudness goes *up*
   a few tenths of a dB), and the first hit of a drop after a quiet opening is held about a
   dB more than the ones after it while the reference catches up (never over the range).
+  From a cold start -- the song's first sound, a `glue` whose `wet` comes up from 0, a
+  chain made new -- the reference is the mean of the first fifth of a second of sound, up
+  or down, and only from there the loudest-lately rule: a song that opens on a kick is
+  taken in its third bar as it is a minute in (2.77 against 2.78 dB at the most at 50%,
+  1.09 against 1.11 on average; the first bar 2.70 and 0.75), and the first hit itself
+  loses about a dB.
 - **`mono(freq)`**: everything under `freq` to the middle. A chorus on a pad or the send
   reverb can leave the two speakers apart in the lows (the liquid kit: side 15 dB under mid
   below 120 Hz, 8 dB at 125 Hz), which a club's subs and a mono phone do not play back. The
@@ -458,9 +467,12 @@ master { in > highpass(25hz) > mono(120hz) > glue(50%) > highshelf(10khz, 1.5db)
 - **Colour** is `saturate(0.3)` or `clip()`. Both work on the level written, before the
   engine's gain, so how hard they work depends on how loud the mix is.
 
-A live edit of the master chain makes a new chain; its `glue` and `mono` go on from what the
-old ones held, so turning `glue(40%)` into `glue(60%)` moves the level over the attack and
-does not step it.
+A live edit of the master chain or of a bus's chain makes a new chain; its `glue` and
+`mono` go on from what the old ones held (the first `glue` from the first, the second
+from the second, wherever they now stand), so turning `glue(40%)` into `glue(60%)` moves
+the level over the attack and does not step it, and neither does writing a
+`highpass(25hz)` in front of it. A `glue` in a track's own chain does not carry over:
+an edited track is a new track, and its glue starts from a cold start.
 
 The global send returns can carry their own insert chain, applied after the effect and
 before the master. This is where movement on the tail itself goes:

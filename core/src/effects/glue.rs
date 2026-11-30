@@ -33,8 +33,9 @@ const FLOOR: f32 = 1.0e-9;
 const LEVEL_S: f32 = 0.005;
 /// Seconds of song the reference is the loudest of.
 const BODY_S: f32 = 0.2;
-/// Seconds the reference takes to fall 8.7 dB once the song is quieter. Long:
-/// a break is under the threshold, as with a threshold set for the drop.
+/// Seconds the reference takes to fall 4.3 dB towards a quieter song (one
+/// time constant of a mean square: 8 dB of gap take about a minute). Long: a
+/// break is under the threshold, as with a threshold set for the drop.
 const FALL_S: f32 = 20.0;
 /// The release when none is written: this after a single hit ...
 const QUICK_RELEASE_S: f32 = 0.12;
@@ -112,13 +113,14 @@ impl Glue {
         self.k_attack = rate(math::clamp(ms, 0.1, 300.0) * 0.001);
     }
 
-    /// Milliseconds, or 0 for the release that follows the programme.
+    /// Milliseconds, or 0 for the release that follows the programme. A
+    /// written one is at least 10 ms.
     pub fn set_release(&mut self, ms: f32) {
         self.auto = ms <= 0.0;
         self.k_release = rate(if self.auto { QUICK_RELEASE_S } else { math::clamp(ms, 10.0, 3000.0) * 0.001 });
     }
 
-    /// Hz of the detector's highpass; 0 for none.
+    /// Hz of the detector's highpass, 20 at the least; 0 for none.
     pub fn set_hp(&mut self, hz: f32) {
         self.filtered = hz > 0.0;
         if self.filtered {
@@ -147,19 +149,25 @@ impl Glue {
         // Flushed: in silence it would fall for ever through the subnormals.
         self.level = math::flush(self.level + (power - self.level) * rate_const::LEVEL);
         if power > FLOOR {
-            // Until there is a fifth of a second of sound to average, the
-            // average of what there is: the first hit of a song is its own
-            // reference and passes as it is.
             if self.age < rate_const::BODY_LEN {
+                // Until there is a fifth of a second of sound to average, the
+                // average of what there is, and the reference is that
+                // average, up or down: the first hit of a song is its own
+                // reference and passes, and at a fifth of a second the
+                // reference is the mean of that fifth. (Holding the loudest
+                // the average had been, as below, latched the first
+                // milliseconds of a hit, 8 dB over where the reference
+                // settles, and the song had a fifth of its glue for a minute.)
                 self.age += 1;
                 self.body += (power - self.body) / self.age as f32;
-            } else {
-                self.body += (power - self.body) * rate_const::BODY;
-            }
-            if self.body > self.reference {
                 self.reference = self.body;
             } else {
-                self.reference += (self.body - self.reference) * rate_const::FALL;
+                self.body += (power - self.body) * rate_const::BODY;
+                if self.body > self.reference {
+                    self.reference = self.body;
+                } else {
+                    self.reference += (self.body - self.reference) * rate_const::FALL;
+                }
             }
         }
         let want = if self.reference > FLOOR && self.level > FLOOR {

@@ -140,11 +140,20 @@ impl FxChain {
         (vl, vr)
     }
 
-    /// After a live edit that changed this chain: the nodes that stand where
-    /// a node of the same kind stood in `old` go on from what it held.
+    /// After a live edit that changed this chain: its first `glue` goes on
+    /// from what the first `glue` of `old` held, the second from the second,
+    /// and the same for `mono`, wherever in the chain they stand now: a node
+    /// written in front of the glue does not start it again.
     pub(super) fn keep(&mut self, old: &FxChain) {
-        for (node, was) in self.nodes.iter_mut().zip(old.nodes.iter()) {
-            node.keep(was);
+        for i in 0..self.nodes.len() {
+            if !self.nodes[i].keeps() {
+                continue;
+            }
+            let kind = core::mem::discriminant(&self.nodes[i]);
+            let nth = self.nodes[..i].iter().filter(|n| core::mem::discriminant(*n) == kind).count();
+            if let Some(was) = old.nodes.iter().filter(|n| core::mem::discriminant(*n) == kind).nth(nth) {
+                self.nodes[i].keep(was);
+            }
         }
     }
 

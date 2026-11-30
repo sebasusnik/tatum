@@ -201,11 +201,17 @@ impl SongEngine {
             }
         }
         for (i, m) in map.buses.iter().enumerate() {
+            if i >= self.buses.len() {
+                continue;
+            }
             if let Some(j) = *m {
-                if i < self.buses.len() && j < old.buses.len() {
+                if j < old.buses.len() {
                     core::mem::swap(&mut self.buses[i].fx_chain, &mut old.buses[j].fx_chain);
                     self.buses[i].fx_chain.set_bpm(self.tempo);
                 }
+            } else if let Some(j) = (0..old.buses.len()).find(|&j| old.bus_name(j) == self.bus_name(i)) {
+                // An edited bus, as the master below: by its name.
+                self.buses[i].fx_chain.keep(&old.buses[j].fx_chain);
             }
         }
         if map.sends {

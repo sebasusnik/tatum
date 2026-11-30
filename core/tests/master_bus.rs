@@ -195,14 +195,16 @@ fn a_bass_note_does_not_duck_the_mix() {
     assert!(without > 2.0 * with && without > 0.7, "with hp=0 it takes {without} dB more, {with} with it");
 }
 
-/// The first sound of a song is its own reference, and a break under the
-/// drop is under the threshold: neither is turned down.
+/// The first sound of a song is its own reference and is held little (a dB
+/// at 50%), and a break under the drop is under the threshold and is not
+/// turned down.
 #[test]
 fn the_first_hit_and_a_break_are_left_alone() {
     let n = secs(16.0);
     let mut x = hits(n, 0.1);
-    // A second of silence first.
-    for v in x[..secs(1.0)].iter_mut() {
+    // Silence up to the second hit, at 1.25 s: the song's first sound is a hit.
+    let hit = secs(0.25) + 2 * secs(0.5);
+    for v in x[..hit].iter_mut() {
         *v = 0.0;
     }
     // From 6 s to 12 s the bed alone, 12 dB down.
@@ -210,13 +212,76 @@ fn the_first_hit_and_a_break_are_left_alone() {
     let (a, b) = (secs(6.0), secs(12.0));
     x[a..b].copy_from_slice(&quiet[a..b]);
     let g = gains(&mut Glue::new(0.5), &x);
-    let first = -least(&g[secs(1.0)..secs(1.2)]);
-    assert!(first < 1.0, "{first} dB taken off the song's first sound");
+    assert!(rms(&x[hit..hit + secs(0.04)]) > 3.0 * rms(&x[hit + secs(0.1)..hit + secs(0.2)]), "no hit in the window");
+    let first = -least(&g[hit..hit + secs(0.2)]);
+    // 1.0 dB of the 4 it could take: the hits after it, 12 dB over a bed
+    // the reference has by then taken in, lose more than twice that.
+    let later = -least(&g[secs(4.0)..a]);
+    assert!(
+        first < 1.2 && 2.0 * first < later,
+        "{first} dB taken off the song's first sound, {later} dB off a later hit"
+    );
     let in_break = -mean(&g[a + secs(1.0)..b]);
     assert!(in_break < 0.2, "{in_break} dB taken in a break 12 dB under the drop");
     // And the drop coming back is treated as it was before the break.
     let (before, after) = (-least(&g[secs(4.0)..a]), -least(&g[b..b + secs(1.0)]));
     assert!((after - before).abs() < 1.0, "hits take {before} dB before the break and {after} dB after it");
+}
+
+/// A kick: a sine falling from 200 to 50 Hz, 120 ms of decay, with a click.
+fn kick(level: f32) -> Vec<f32> {
+    let mut phase = 0.0f32;
+    let mut noise = Noise(5);
+    (0..secs(0.4))
+        .map(|i| {
+            let t = i as f32 / SAMPLE_RATE;
+            phase += std::f32::consts::TAU * (50.0 + 150.0 * (-t / 0.03).exp()) / SAMPLE_RATE;
+            level * (phase.sin() * (-t / 0.12).exp() + 0.5 * noise.next() * (-t / 0.004).exp())
+        })
+        .collect()
+}
+
+/// A song that starts on a hit: the same bar of kicks over the bed from the
+/// first sample on. The reference is where it settles within two bars, so
+/// bar 3 is taken as the same bar a minute in is. (It used to hold the
+/// loudest the first milliseconds of the first kick had averaged, 8 dB over
+/// that, and bar 3 had a fifth of the glue.)
+#[test]
+fn a_song_that_starts_on_a_hit_has_its_glue_from_the_third_bar() {
+    let beat = (SAMPLE_RATE * 60.0 / 126.0) as usize;
+    let bar = 4 * beat;
+    let bars = 34;
+    for (amount, hp) in [(0.5, 120.0), (1.0, 120.0), (0.5, 0.0)] {
+        let mut x = bed(bars * bar, 0.05);
+        let k = kick(0.5);
+        for b in 0..bars * 4 {
+            for (i, v) in k.iter().enumerate() {
+                x[b * beat + i] += v;
+            }
+        }
+        let mut glue = Glue::new(amount);
+        glue.set_hp(hp);
+        let g = gains(&mut glue, &x);
+        let taken = |b: usize| (-least(&g[b * bar..(b + 1) * bar]), -mean(&g[b * bar..(b + 1) * bar]));
+        // Bar 3 is the third bar; the bar that starts at 60 s is the 32nd.
+        let ((most3, mean3), (most, mean_)) = (taken(2), taken(32));
+        eprintln!("glue({amount}, hp={hp}): bar 1 {:?}, bar 2 {:?}, bar 3 {most3:.2}/{mean3:.2}, at 60 s {most:.2}/{mean_:.2}", taken(0), taken(1));
+        assert!(most > 1.0, "glue({amount}): {most} dB at the most a minute in, nothing to compare");
+        assert!(
+            (most3 - most).abs() < 0.5,
+            "glue({amount}, hp={hp}): {most3} dB at the most in bar 3, {most} dB at 60 s"
+        );
+        assert!(
+            (mean3 - mean_).abs() < 0.5,
+            "glue({amount}, hp={hp}): {mean3} dB on average in bar 3, {mean_} dB at 60 s"
+        );
+        // And the first hit itself is not crushed for being first.
+        let first = -least(&g[..beat]);
+        assert!(
+            first < most + 0.5,
+            "glue({amount}, hp={hp}): {first} dB off the first hit, {most} dB off one a minute in"
+        );
+    }
 }
 
 /// A written release holds as long as it says; none follows the programme.
@@ -507,6 +572,48 @@ fn a_live_edit_of_the_glue_does_not_step_the_level() {
     let later = from + secs(0.5);
     let settled = db(rms(&edited[later..later + w]) / rms(&still[later..later + w]));
     assert!(settled > 0.2 && settled < 1.2, "glue(90%) against glue(100%), settled: {settled} dB");
+}
+
+/// The glue is found again wherever the edit left it: a node written in
+/// front of it on the master, and a glue on a bus whose amount is turned,
+/// go on from the old one's state. (A track's own chain does not: an edited
+/// track is a new track.) Started again it
+/// would give back the 4 dB it was taking in one sample.
+#[test]
+fn a_live_edit_keeps_the_glue_wherever_it_stands() {
+    let pad = "tempo 126\ninstrument pad {\n  osc saw(110) as a\n  a > lowpass(1500) as f\n  f > adsr(0.005, 0.01, 1.0, 0.005) as amp\n  amp > out\n}\npattern hold { C3 ..*15 }\n";
+    let on_master = |chain: &str| {
+        format!("{pad}track pad {{ play hold using pad level 0.3 out > master }}\nmaster {{ {chain} }}\n")
+    };
+    let on_bus = |chain: &str| {
+        format!("{pad}bus group\ngroup {{ {chain} }}\ntrack pad {{ play hold using pad level 0.3 out > group }}\n")
+    };
+    for (what, first, edit, most) in [
+        (
+            "a highpass written before the master's glue",
+            on_master("in > glue(100%) > out"),
+            on_master("in > highpass(25hz) > glue(100%) > out"),
+            1.0,
+        ),
+        (
+            "a mono and a glue that change places",
+            on_master("in > mono(120hz) > glue(100%) > out"),
+            on_master("in > glue(100%) > mono(120hz) > out"),
+            0.3,
+        ),
+        ("a bus's glue turned", on_bus("in > glue(100%) > out"), on_bus("in > glue(90%) > out"), 1.0),
+    ] {
+        let at = 3 * BAR + BAR / 2;
+        let (still, _) = render_live(&first, &first, at, 6);
+        let (edited, swaps) = render_live(&first, &edit, at, 6);
+        assert_eq!(swaps.len(), 1, "{what}: {swaps:?}");
+        let w = secs(0.005);
+        let from = swaps[0] + BLOCK_SIZE;
+        let before = db(rms(&still[from - 2 * BLOCK_SIZE - w..from - 2 * BLOCK_SIZE]) / rms(&still[..w]).max(1e-9));
+        let jump = db(rms(&edited[from..from + w]) / rms(&still[from..from + w]));
+        eprintln!("{what}: {jump} dB ({before})");
+        assert!(jump.abs() < most, "{what}: the chord is {jump} dB from where it was, 5 ms after the edit landed");
+    }
 }
 
 /// After a sound, in silence, what it holds reaches zero and stays there:

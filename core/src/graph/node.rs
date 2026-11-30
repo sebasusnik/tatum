@@ -2536,7 +2536,12 @@ impl NodeKind {
         }
     }
 
-    /// Take over what `old`, the node at this place of the chain before a
+    /// Whether this is a node [`Self::keep`] carries across a live edit.
+    pub fn keeps(&self) -> bool {
+        matches!(self, NodeKind::Glue(_) | NodeKind::BassMono(_))
+    }
+
+    /// Take over what `old`, the node of this kind in the chain before a
     /// live edit, holds of the song so far. Only for the nodes that would
     /// otherwise step the level as they start again: `glue`, `mono`.
     pub fn keep(&mut self, old: &NodeKind) {
