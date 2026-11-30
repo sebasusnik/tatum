@@ -202,7 +202,7 @@ const SOURCE_PAN: Arg = arg!(
     -1.0,
     1.0,
     0.0,
-    "where this source sits, -1 left to 1 right, 0 the middle; any other makes the instrument stereo, and what it flows into then runs both channels. The middle of the instrument is the same wherever its sources sit"
+    "where this source sits, -1 left to 1 right, 0 the middle; any other makes the instrument stereo, and what it flows into then runs both channels. The middle of what the source puts out is the same wherever it sits, and a port it is wired into reads that middle; after a node that is not linear (a `ladder`, a `saturator`) the louder side is driven harder, up to 6 dB, and the middle is then no longer the unpanned sound"
 );
 const OSC_POS: &[Arg] = &[arg!("freq", 1.0, 20000.0, 440.0, "base frequency in Hz; notes retune it")];
 const PULSE_WIDTH: Arg =
@@ -352,7 +352,7 @@ pub const NODES: &[NodeDefSpec] = &[
     NodeDefSpec { name: "pan", aliases: &[], category: Category::Util,
         positional: &[arg!("position", -1.0, 1.0, 0.0, "-1 left to 1 right, 0 the middle")], named: &[],
         waveform: false, rhythm: false, in_chains: false,
-        doc: "Puts what flows through it somewhere between the speakers, inside an instrument: it makes the instrument stereo, a voice at a time. `amp > pan(-0.3) as place`, `place > out`. Its `pan` port adds to the position, so `rand(0.8) > place.pan` puts every note somewhere of its own and an `lfo` or a `wander` moves it. What is placed is `x*(1-p)` on the left and `x*(1+p)` on the right: its middle is the same wherever it is, so nothing is lost in mono; all the way to a side it is 3 dB up in that speaker against a track's `pan`. Under 120 Hz an instrument keeps everything in the middle. Whatever comes after it in the graph (a filter, an envelope) runs both channels. Write it with its parentheses." },
+        doc: "Puts what flows through it somewhere between the speakers, inside an instrument: it makes the instrument stereo, a voice at a time. `amp > pan(-0.3) as place`, `place > out`. Its `pan` port adds to the position, so `rand(0.8) > place.pan` puts every note somewhere of its own and an `lfo` or a `wander` moves it. What is placed is `x*(1-p)` on the left and `x*(1+p)` on the right: its middle is the same wherever it is, so nothing is lost in mono; all the way to a side it is 6 dB up in that speaker, 3 more than a track's equal-power `pan`, and the other speaker has what the 120 Hz floor leaves of it (7 dB under at 220 Hz, 26 dB at 1760 Hz). Under 120 Hz an instrument keeps everything in the middle. Whatever comes after it in the graph (a filter, an envelope) runs both channels. Write it with its parentheses." },
     NodeDefSpec { name: "gain", aliases: &[], category: Category::Util,
         positional: &[arg!("amount", 0.0, 10.0, 1.0, "linear multiplier")], named: &[],
         waveform: false, rhythm: false, in_chains: true, doc: "Linear gain. Inside an instrument its `amount` port lets a control signal move it." },
@@ -465,7 +465,7 @@ pub const NODES: &[NodeDefSpec] = &[
                  arg!("low", 0.0, 1.0, 0.0, "share by which the lows (under 200 Hz) die sooner than the middle: as long at 0, a quarter of its time at 1"),
                  arg!("mod", 0.0, 1.0, 0.3, "share of the slow breathing of the tank's lines (0.8 ms at 1) that keeps the tail from standing on a note; 0 stands still"),
                  arg!("predelay", 0.0, 100.0, 0.0, "ms of silence before the reverb starts")],
-        waveform: false, rhythm: false, in_chains: true, doc: "Hall reverb, wet only; use it on a bus: `hall(0.6, damp=40%, predelay=20ms)`. Starts on the sound (1 ms), a dense, moving tail with nothing in common between left and right. The same reverb as the send's `reverb type=hall`." },
+        waveform: false, rhythm: false, in_chains: true, doc: "Hall reverb, wet only; use it on a bus or a track's chain: `hall(0.6, damp=40%, predelay=20ms)`. Inside an instrument it is one reverb for every voice (3.4 MB per instrument) and its tail is cut when the note's envelope ends. Starts on the sound (1 ms), a dense, moving tail with nothing in common between left and right. The same reverb as the send's `reverb type=hall`." },
 ];
 
 /// A modulation input on a node inside an `instrument` graph: `src > a.fm`.
@@ -801,15 +801,15 @@ pub const SEND_REVERB: &[InstrumentSetting] = &[
 pub const INSTRUMENT_SETTINGS: &[InstrumentSetting] = &[
     InstrumentSetting {
         name: "gain",
-        range: "0..10",
+        range: "any number",
         default: "1",
-        doc: "Linear gain on every voice: `gain 0.5`. How loud the instrument is before the track's `level`.",
+        doc: "Linear gain on every voice: `gain 0.5`. How loud the instrument is before the track's `level`. The designer's knob goes from 0 to 10.",
     },
     InstrumentSetting {
         name: "spread",
         range: "0%..100% (or 0..1)",
         default: "0",
-        doc: "How far across the field the notes held together sit: `spread 60%`. The first is in the middle, the next ones left and right, each pair further out (at 100%: 0, 40% left, 40% right, 70%, 70%, all the way, all the way), so one note is centred and a chord is as wide as it has notes; a note keeps its place until it ends. It makes the instrument stereo: a `chorus`, `autopan`, `panenv`, `phaser`, `delay` or `reverb` inside it then runs both channels too. The mono sum is the instrument without `spread`, bit for bit, and under 120 Hz everything stays in the middle. 0 or unset: mono, and the render is what it was.",
+        doc: "How far across the field the notes held together sit: `spread 60%`. The first is in the middle, the next ones left and right, each pair further out (at 100%: 0, 40% left, 40% right, 70%, 70%, all the way, all the way), so one note is centred and a chord is as wide as it has notes; a note keeps its place until it ends. It places the voices and changes nothing else: a `chorus`, `autopan`, `panenv`, `phaser`, `delay` or `reverb` inside the instrument stays the mono node it is (only a `pan` node or a `pan=` makes those run both channels), so the mono sum is the instrument without `spread` whatever it holds, to rounding (155 dB under the signal), and under 120 Hz everything stays in the middle. 0 or unset: mono, and the render is what it was.",
     },
     InstrumentSetting {
         name: "analog",
@@ -834,7 +834,7 @@ pub fn json() -> String {
         )
     };
     let mut out = String::from("[\n");
-    for (i, n) in NODES.iter().enumerate() {
+    for n in NODES.iter() {
         let pos: Vec<String> = n.positional.iter().map(arg_json).collect();
         let named: Vec<String> = n.named.iter().map(arg_json).collect();
         let aliases: Vec<String> = n.aliases.iter().map(|a| format!("\"{}\"", a)).collect();
@@ -846,7 +846,17 @@ pub fn json() -> String {
             "  {{\"name\": \"{}\", \"aliases\": [{}], \"category\": \"{}\", \"in_chains\": {}, \"waveform\": {}, \"rhythm\": {}, \"positional\": [{}], \"named\": [{}], \"ports\": [{}], \"doc\": \"{}\"}}{}\n",
             n.name, aliases.join(", "), n.category.as_str(), n.in_chains, n.waveform, n.rhythm,
             pos.join(", "), named.join(", "), ports.join(", "), n.doc.replace('"', "\\\""),
-            if i + 1 < NODES.len() { "," } else { "" }
+            ","
+        ));
+    }
+    // The lines that set a whole instrument, as rows of their own kind: a
+    // reader of this list learns they exist, and one that only knows nodes
+    // finds the fields it reads on every row.
+    for (i, s) in INSTRUMENT_SETTINGS.iter().enumerate() {
+        out.push_str(&format!(
+            "  {{\"name\": \"{}\", \"aliases\": [], \"category\": \"instrument setting\", \"in_chains\": false, \"waveform\": false, \"rhythm\": false, \"positional\": [], \"named\": [], \"ports\": [], \"range\": \"{}\", \"default\": \"{}\", \"doc\": \"{}\"}}{}\n",
+            s.name, s.range, s.default, s.doc.replace('"', "\\\""),
+            if i + 1 < INSTRUMENT_SETTINGS.len() { "," } else { "" }
         ));
     }
     out.push_str("]\n");
@@ -873,6 +883,27 @@ mod tests {
         assert!(validate("delay", &[Param::RhythmDiv(1, 8), Param::Float(0.4)]).is_empty());
         let e = validate("reverb", &[Param::RhythmDiv(1, 8)]);
         assert!(e[0].contains("rhythm division"), "{:?}", e);
+    }
+
+    /// The JSON list carries the lines that set a whole instrument, after
+    /// the nodes, and is still one well-formed list.
+    #[test]
+    fn the_json_has_the_instrument_settings() {
+        let j = json();
+        for s in INSTRUMENT_SETTINGS {
+            let row = format!("{{\"name\": \"{}\", \"aliases\": [], \"category\": \"instrument setting\"", s.name);
+            assert!(j.contains(&row), "`{}` is not in the JSON", s.name);
+        }
+        assert!(j.contains("\"name\": \"analog\""));
+        // One row a line between the brackets, a comma after each but the last.
+        let rows: Vec<&str> = j.lines().filter(|l| l.starts_with("  {")).collect();
+        assert_eq!(rows.len(), NODES.len() + INSTRUMENT_SETTINGS.len());
+        assert_eq!(j.lines().count(), rows.len() + 2);
+        for (i, r) in rows.iter().enumerate() {
+            assert_eq!(r.ends_with("},"), i + 1 < rows.len(), "row {i}: {r}");
+            assert_eq!(r.matches('{').count(), r.matches('}').count());
+            assert_eq!(r.matches('[').count(), r.matches(']').count());
+        }
     }
 
     /// An argument that counts takes whole numbers only, and everything that

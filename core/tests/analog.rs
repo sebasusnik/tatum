@@ -599,6 +599,109 @@ fn bass_moves_and_zero_is_the_module_as_it_was() {
     assert!(play(&mut on(1.0), 31) == loose, "bass in blocks of 31 plays other samples");
 }
 
+/// A2 through `filter` after a saw, with a resonance lock (or none) staged
+/// on the note: its level over 0.8 s.
+fn locked(analog: &str, filter: &str, lock: Option<f32>) -> f32 {
+    let t = graph(&format!(
+        "{analog}\nosc saw(110) as a\na > {filter} as f\nf > adsr(0.001, 0.2, 1.0, 0.05) as amp\namp > out"
+    ));
+    let mut inst = Instrument::new(t);
+    inst.stage_plock(None, None, lock);
+    inst.note_on(45, 1.0);
+    db(rms(&run_by(&mut inst, secs(0.8), BLOCK_SIZE)))
+}
+
+/// A step's `res=` lock is the same lock with `analog` as without: it
+/// reaches the filters that have an envelope of their own and no other, and
+/// it is the value written, not pulled down to 0.95.
+#[test]
+fn a_resonance_lock_is_the_same_lock_with_analog_as_without() {
+    // What 1% of `analog` may do to a level by itself: 0.03 dB measured. (A lock of 1 pulled down to 0.95 is 0.10 to 0.19 dB.)
+    const NEAR: f32 = 0.08;
+    for kind in ["ladder", "svf", "lowpass"] {
+        // No envelope on the filter: a lock does not reach it.
+        let still = format!("{kind}(900hz, 0.3)");
+        let plain = locked("", &still, None);
+        assert_eq!(locked("", &still, Some(0.95)), plain, "{kind}: a lock reached a filter with no envelope");
+        let loose = locked("analog 1%", &still, None);
+        let loose_locked = locked("analog 1%", &still, Some(0.95));
+        eprintln!("{kind}, no envelope: plain {plain:.2} dB, analog 1% {loose:.2}, analog 1% + lock {loose_locked:.2}");
+        assert!((loose - plain).abs() < NEAR, "{kind}: analog 1% alone moves the level {:.2} dB", loose - plain);
+        assert!(
+            (loose_locked - loose).abs() < 0.01,
+            "{kind}: with analog the lock reaches a filter with no envelope ({:.2} dB)",
+            loose_locked - loose
+        );
+
+        // An envelope on it: the lock reaches it, at the value written.
+        let swept = format!("{kind}(900hz, 0.3, edepth=1500, ed=0.3)");
+        for lock in [0.6, 0.95, 1.0] {
+            let (without, with) = (locked("", &swept, Some(lock)), locked("analog 1%", &swept, Some(lock)));
+            eprintln!("{kind}, envelope, lock {lock}: without {without:.2} dB, analog 1% {with:.2}");
+            assert!((with - without).abs() < NEAR, "{kind}, lock {lock}: {:.2} dB apart", with - without);
+        }
+    }
+    // Two filters, one with an envelope: the lock lands on that one only.
+    let two = "ladder(900hz, 0.3, edepth=1500, ed=0.3) as first\nfirst > svf(3000hz, 0.2)";
+    let (without, with) = (locked("", two, Some(0.9)), locked("analog 1%", two, Some(0.9)));
+    assert!((with - without).abs() < NEAR, "two filters: {:.2} dB apart", with - without);
+}
+
+/// `analog` sent again with the value it has (what an automation or a knob
+/// does every block) is nothing: the walks carry on.
+#[test]
+fn sending_analog_again_changes_nothing() {
+    let n = secs(2.0);
+    let keys_run = |resend: bool| {
+        let mut m = keys(0.6);
+        for note in [57, 60, 64] {
+            m.note_on(note, 0.8);
+        }
+        let mut out = Vec::new();
+        let mut buf = [0.0f32; BLOCK_SIZE];
+        while out.len() < n {
+            if resend {
+                m.set_param(KeysParam::Analog, 0.6);
+            }
+            m.process_block(&mut buf);
+            out.extend_from_slice(&buf);
+        }
+        out
+    };
+    assert!(keys_run(true) == keys_run(false), "keys: analog re-sent every block is another sound");
+    let bass_run = |resend: bool| {
+        let mut m = BassModule::new();
+        m.set_param(BassParam::Analog, 0.6);
+        m.note_on(33, 0.9);
+        let mut out = Vec::new();
+        let mut buf = [0.0f32; BLOCK_SIZE];
+        while out.len() < n {
+            if resend {
+                m.set_param(BassParam::Analog, 0.6);
+            }
+            m.process_block(&mut buf);
+            out.extend_from_slice(&buf);
+        }
+        out
+    };
+    assert!(bass_run(true) == bass_run(false), "bass: analog re-sent every block is another sound");
+}
+
+/// A `bass` with `analog` replays the same samples after a reset: the cutoff
+/// starts where its walk starts, not where the last run left it.
+#[test]
+fn a_bass_with_analog_replays_the_same_after_a_reset() {
+    let mut m = BassModule::new();
+    m.set_param(BassParam::Analog, 0.4);
+    let play = |m: &mut BassModule| {
+        m.note_on(33, 0.9);
+        render(m, secs(0.5), BLOCK_SIZE)
+    };
+    let first = play(&mut m);
+    Module::reset(&mut m);
+    assert!(play(&mut m) == first, "the second run is not the first");
+}
+
 /// Every instrument and module of `source` with `analog 0` written into it.
 fn with_analog_zero(source: &str) -> String {
     let mut out = String::new();

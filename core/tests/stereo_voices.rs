@@ -317,23 +317,137 @@ fn detuned_partners_sit_left_and_right_and_the_middle_is_the_mono_sound() {
     );
 }
 
+/// What the effects that are stereo by nature are tried in: a held saw
+/// through one of them.
+const INSIDE: [&str; 7] =
+    ["chorus(0.5)", "autopan(1, hz=2)", "panenv()", "panenv(1)", "phaser()", "delay(1/8, 0.4)", "reverb(0.5)"];
+
+fn through(first: &str, effect: &str) -> GraphTemplate {
+    graph(&format!("{first}\nosc saw(110) as a\na > adsr(0.01, 0.2, 0.9, 0.3) as amp\namp > {effect} as fx\nfx > out"))
+}
+
+/// `spread` places the voices and does nothing else: an effect inside the
+/// instrument that would run both channels in a stereo one stays the mono
+/// node it is, so the mono sum is the instrument without `spread` whatever
+/// the instrument holds, at 1% as at 100%.
 #[test]
-fn a_stereo_effect_inside_a_stereo_instrument_keeps_both_channels() {
-    // One note, in the middle: all the width there is comes from the chorus.
-    let body = "spread 1%\nosc saw(110) as a\na > adsr(0.01, 0.2, 0.9, 0.3) as amp\namp > chorus(0.5) as c\nc > out";
+fn spread_alone_leaves_every_node_as_it_was_and_the_mono_sum_with_it() {
+    for effect in INSIDE {
+        let was = mono(&mut struck(&through("", effect), &CHORD[..3]), secs(2.0), BLOCK_SIZE);
+        for spread in [1, 30, 100] {
+            let t = through(&format!("spread {spread}%"), effect);
+            let (l, r) = stereo(&mut struck(&t, &CHORD[..3]), secs(2.0), BLOCK_SIZE);
+            let sum = mid(&l, &r);
+            let off: Vec<f32> = sum.iter().zip(&was).map(|(a, b)| a - b).collect();
+            let far = db(rms(&off)) - db(rms(&was));
+            assert!(
+                far < -120.0,
+                "{effect}, spread {spread}%: the mono sum is {far:.1} dB from the instrument without it"
+            );
+            // Worst 50 ms too: nothing dips for a moment either.
+            for (a, b) in sum.chunks(secs(0.05)).zip(was.chunks(secs(0.05))) {
+                assert!((db(rms(a)) - db(rms(b))).abs() < 0.001, "{effect}, spread {spread}%: a moment's level moved");
+            }
+            assert!(rms(&side(&l, &r)) > 0.0, "{effect}, spread {spread}%: three notes and no side");
+            assert!(t.stereo && t.stereo_mask == 0 && !t.runs_stereo(), "{effect}: spread made a node stereo");
+        }
+    }
+}
+
+/// With a `pan` node (or a `pan=`) the instrument's effects run both
+/// channels, and `spread` on top of that still only places the voices: the
+/// mono sum with it is the mono sum without it.
+#[test]
+fn spread_on_an_instrument_a_pan_made_stereo_keeps_its_mono_sum() {
+    for effect in INSIDE {
+        let panned = |first: &str| {
+            graph(&format!(
+                "{first}\nosc saw(110) as a\na > adsr(0.01, 0.2, 0.9, 0.3) as amp\namp > pan(0.3) as p\np > {effect} as fx\nfx > out"
+            ))
+        };
+        let (wl, wr) = stereo(&mut struck(&panned(""), &CHORD[..3]), secs(2.0), BLOCK_SIZE);
+        let was = mid(&wl, &wr);
+        let t = panned("spread 60%");
+        assert!(t.runs_stereo());
+        let (l, r) = stereo(&mut struck(&t, &CHORD[..3]), secs(2.0), BLOCK_SIZE);
+        let off: Vec<f32> = mid(&l, &r).iter().zip(&was).map(|(a, b)| a - b).collect();
+        let far = db(rms(&off)) - db(rms(&was));
+        assert!(far < -120.0, "{effect} after a pan, spread 60%: the mono sum is {far:.1} dB from the one without it");
+    }
+}
+
+#[test]
+fn a_stereo_effect_inside_an_instrument_a_pan_made_stereo_keeps_both_channels() {
+    // One note, put in the middle by a `pan`: all the width there is comes
+    // from the chorus.
+    let body =
+        "osc saw(110) as a\na > adsr(0.01, 0.2, 0.9, 0.3) as amp\namp > pan(0) as p\np > chorus(0.5) as c\nc > out";
     let t = graph(body);
-    assert!(t.runs_stereo() && t.stereo_mask.count_ones() == 2, "the chorus and the output: {:b}", t.stereo_mask);
+    assert!(
+        t.runs_stereo() && t.stereo_mask.count_ones() == 3,
+        "the pan, the chorus and the output: {:b}",
+        t.stereo_mask
+    );
     let (l, r) = stereo(&mut struck(&t, &[57]), secs(2.0), BLOCK_SIZE);
     let w = db(rms(&side(&l, &r))) - db(rms(&mid(&l, &r)));
     assert!(w > -30.0, "a chorus in a stereo instrument is {w:.1} dB of side: mono");
     // An autopan moves it, where in a mono instrument it passes the sound.
     let body =
-        "spread 1%\nosc sine(110) as a\na > adsr(0.01, 0.2, 1.0, 0.3) as amp\namp > autopan(1, hz=2) as ap\nap > out";
+        "osc sine(110) as a\na > adsr(0.01, 0.2, 1.0, 0.3) as amp\namp > pan(0) as p\np > autopan(1, hz=2) as ap\nap > out";
     let (l, r) = stereo(&mut struck(&graph(body), &[69]), secs(1.0), BLOCK_SIZE);
     let n = secs(0.125);
     let lean: Vec<f32> = l.chunks(n).zip(r.chunks(n)).map(|(a, b)| db(rms(b)) - db(rms(a))).collect();
     let (lo, hi) = (lean.iter().cloned().fold(100.0, f32::min), lean.iter().cloned().fold(-100.0, f32::max));
     assert!(hi > 6.0 && lo < -6.0, "the autopan does not move it: {lean:.1?}");
+}
+
+/// A step's `res=` lock is set on both channels' filters of a voice that
+/// runs stereo: the same sound in both speakers stays the same sound.
+#[test]
+fn a_resonance_lock_reaches_both_channels_of_a_stereo_filter() {
+    for kind in ["lowpass", "ladder", "svf"] {
+        let t = graph(&format!(
+            "osc saw(110) as a\na > pan(0) as p\np > {kind}(800hz, 0.1, edepth=2000, ed=0.3) as f\nf > adsr(0.01, 0.2, 0.9, 0.3) as amp\namp > out"
+        ));
+        assert!(t.runs_stereo());
+        let play = |lock: Option<f32>| {
+            let mut inst = Instrument::new(t.clone());
+            inst.stage_plock(None, None, lock);
+            inst.note_on(57, 0.9);
+            stereo(&mut inst, secs(1.0), BLOCK_SIZE)
+        };
+        let (l, r) = play(None);
+        assert!(l == r, "{kind}: the two channels differ with no lock at all");
+        let (ll, lr) = play(Some(0.9));
+        assert!(ll != l, "{kind}: the lock did nothing");
+        let off: Vec<f32> = ll.iter().zip(&lr).map(|(a, b)| a - b).collect();
+        assert!(ll == lr, "{kind}: left and right are {:.1} dB apart under a lock", db(rms(&off)) - db(rms(&ll)));
+    }
+}
+
+/// A source with `pan=` wired into a port modulates as much wherever it
+/// sits: a port reads the middle of what flows into it, not its left.
+#[test]
+fn a_panned_source_into_a_port_modulates_the_same_wherever_it_sits() {
+    let body = |pan: &str| {
+        format!("osc sine(220{pan}) as m\nosc sine(110) as c\nm > gain(0.5) as amount\namount > c.fm\nm > c.fm\nc > adsr(0.01, 0.2, 1.0, 0.3) as amp\namp > out")
+    };
+    let bright = |x: &[f32]| db(rms(&x.windows(2).map(|w| w[1] - w[0]).collect::<Vec<f32>>()));
+    let was = mono(&mut struck(&graph(&body("")), &[57]), secs(1.0), BLOCK_SIZE);
+    for pan in ["-1", "-0.5", "0.5", "1"] {
+        let t = graph(&body(&format!(", pan={pan}")));
+        assert!(t.stereo);
+        let (l, r) = stereo(&mut struck(&t, &[57]), secs(1.0), BLOCK_SIZE);
+        let sum = mid(&l, &r);
+        let off: Vec<f32> = sum.iter().zip(&was).map(|(a, b)| a - b).collect();
+        let far = db(rms(&off)) - db(rms(&was));
+        eprintln!(
+            "pan={pan}: brightness {:.1} dB against {:.1}, {far:.1} dB from the unpanned",
+            bright(&sum),
+            bright(&was)
+        );
+        assert!(far < -90.0, "pan={pan}: the carrier is {far:.1} dB from the one an unpanned modulator makes");
+    }
 }
 
 #[test]
@@ -357,23 +471,119 @@ fn the_same_every_time_and_whatever_the_block_length() {
     }
 }
 
+/// The largest step between two samples of each of a block's sides.
+fn steps(l: &[f32], r: &[f32]) -> (f32, f32) {
+    let step = |x: &[f32]| x.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f32::max);
+    (step(&mid(l, r)), step(&side(l, r)))
+}
+
 #[test]
 fn a_stolen_voice_fades_on_both_sides() {
-    let t = graph(&format!("spread 100%\n{}", SAW.replace("0.3) as amp", "2.0) as amp")));
-    let mut inst = Instrument::new(t);
-    for n in 0..8u8 {
-        inst.note_on(45 + 3 * n, 0.9);
+    // Sines, so that the largest step a voice makes by itself is small, and
+    // a voice cut dead is a step many times that. Eight held and never
+    // released: the next note steals the first struck. With a `pan` every
+    // voice has a side of its own making, the stolen one too.
+    let wide = "osc sine(110) as a\na > adsr(0.01, 0.2, 1.0, 2.0) as amp\namp > pan(1) as p\np > out";
+    // And by `spread`, where the first struck is in the middle and has no
+    // side at all: it is let go and ends, another note takes its place, and
+    // the oldest is then the second, 40% to the left.
+    let spread = "spread 100%\nosc sine(110) as a\na > adsr(0.01, 0.2, 1.0, 0.02) as amp\namp > out";
+    for (name, body, early) in [("spread", spread, 1usize), ("pan", wide, 0)] {
+        let play = |steal: bool| {
+            let mut inst = Instrument::new(graph(body));
+            for n in 0..8u8 {
+                inst.note_on(52 + n, 0.9);
+            }
+            stereo(&mut inst, secs(0.3), BLOCK_SIZE);
+            for n in 0..early as u8 {
+                inst.note_off(52 + n);
+            }
+            stereo(&mut inst, secs(0.3), BLOCK_SIZE);
+            for n in 0..early as u8 {
+                inst.note_on(100 + n, 0.0);
+            }
+            if steal {
+                inst.note_on(96, 0.0);
+            }
+            stereo(&mut inst, secs(0.05), BLOCK_SIZE)
+        };
+        let (calm_l, calm_r) = play(false);
+        let (l, r) = play(true);
+        assert!(l != calm_l, "{name}: nothing was stolen");
+        let ((calm_mid, calm_side), (mid, side)) = (steps(&calm_l, &calm_r), steps(&l, &r));
+        eprintln!("{name}: largest step, mid {calm_mid:.5} -> {mid:.5}, side {calm_side:.5} -> {side:.5}");
+        assert!(calm_side > 0.0, "{name}: no side to judge");
+        assert!(mid < 1.5 * calm_mid, "{name}: the steal steps the middle, {mid:.5} against {calm_mid:.5}");
+        assert!(side < 1.5 * calm_side, "{name}: the steal steps the side, {side:.5} against {calm_side:.5}");
     }
-    stereo(&mut inst, secs(0.5), BLOCK_SIZE);
-    inst.note_on(80, 0.9);
-    let (l, r) = stereo(&mut inst, secs(0.05), BLOCK_SIZE);
-    let step = |x: &[f32]| x.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f32::max);
-    // A saw's own edge is the largest step there is; a voice cut dead on one
-    // side would be a step of its whole level on top.
-    let (mut calm_l, mut calm_r) = stereo(&mut inst, secs(0.2), BLOCK_SIZE);
-    calm_l.drain(..secs(0.1));
-    calm_r.drain(..secs(0.1));
-    assert!(step(&l) < 2.0 * step(&calm_l) && step(&r) < 2.0 * step(&calm_r), "the steal steps a channel");
+}
+
+/// `spread` moved under a held chord of a `keys` or an `fm`: the notes that
+/// sound keep their places (a note keeps its place until it ends), so the
+/// side does not step; the next notes take the new ones.
+#[test]
+fn spread_moved_under_a_held_chord_does_not_step_the_side() {
+    fn run<M: Module>(m: &mut M, set: impl Fn(&mut M, f32), render: impl Fn(&mut M, &mut [f32], &mut [f32])) {
+        let block = |m: &mut M, n: usize| {
+            let (mut l, mut r) = (Vec::new(), Vec::new());
+            let (mut bl, mut br) = ([0.0f32; BLOCK_SIZE], [0.0f32; BLOCK_SIZE]);
+            for _ in 0..n {
+                render(m, &mut bl, &mut br);
+                l.extend_from_slice(&bl);
+                r.extend_from_slice(&br);
+            }
+            (l, r)
+        };
+        set(m, 0.2);
+        for &n in &CHORD {
+            m.note_on(n, 0.8);
+        }
+        let (l, r) = block(m, 200);
+        let before = side(&l, &r);
+        set(m, 0.8);
+        let (l2, r2) = block(m, 200);
+        let after = side(&l2, &r2);
+        let usual = before[before.len() / 2..].windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f32::max);
+        let jump = (after[0] - before[before.len() - 1]).abs();
+        assert!(usual > 0.0);
+        assert!(jump <= 1.5 * usual, "the side jumps {jump:.5} when spread moves, against {usual:.5} a sample");
+        // The held chord is as wide as it was...
+        let (w0, w1) = (db(rms(&before[before.len() / 2..])), db(rms(&after[after.len() / 2..])));
+        // (2 dB: the sound itself falls a decibel in the time. The new
+        // spread on the held notes would be 12 dB.)
+        assert!((w1 - w0).abs() < 2.0, "the held chord's side moved {:.1} dB", w1 - w0);
+        // Taken away altogether, the same: the chord keeps its side until it ends.
+        set(m, 0.0);
+        let (l4, r4) = block(m, 200);
+        let off = side(&l4, &r4);
+        let jump = (off[0] - after[after.len() - 1]).abs();
+        assert!(jump <= 1.5 * usual, "the side jumps {jump:.5} when spread goes to 0, against {usual:.5} a sample");
+        let w3 = db(rms(&off[off.len() / 2..]));
+        assert!(
+            (w3 - w0).abs() < 2.0,
+            "the held chord's side moved {:.1} dB with spread 0 ({w0:.1}, {w1:.1}, {w3:.1})",
+            w3 - w0
+        );
+        set(m, 0.8);
+        // ...and a chord struck now is wider: 0.8 against 0.2 is 12 dB.
+        for &n in &CHORD {
+            m.note_off(n);
+        }
+        block(m, 1500);
+        for &n in &CHORD {
+            m.note_on(n, 0.8);
+        }
+        let (l3, r3) = block(m, 200);
+        let new = side(&l3, &r3);
+        let w2 = db(rms(&new[new.len() / 2..]));
+        assert!(w2 - w0 > 9.0, "the next chord's side is {:.1} dB over the first's", w2 - w0);
+    }
+    let mut keys = KeysModule::new();
+    keys.set_param(KeysParam::ChorusMix, 0.0);
+    keys.set_param(KeysParam::Release, 0.0);
+    run(&mut keys, |m, s| m.set_param(KeysParam::Spread, s), |m, l, r| m.process_block_stereo(l, r));
+    let mut fm = FmModule::new();
+    run(&mut fm, |m, s| m.set_param(FmParam::Spread, s), |m, l, r| m.process_block_stereo(l, r));
 }
 
 #[test]

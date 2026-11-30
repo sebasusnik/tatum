@@ -871,9 +871,9 @@ impl NodeSpec {
     }
 
     /// A node whose two channels differ whatever goes in: a `pan`, and the
-    /// effects that are stereo by nature. In an instrument that is stereo
-    /// these run both their channels; in one that is not they are the mono
-    /// nodes they always were.
+    /// effects that are stereo by nature. In an instrument a `pan` node or a
+    /// `pan=` made stereo these run both their channels; in any other, one
+    /// with `spread` alone too, they are the mono nodes they always were.
     pub fn makes_stereo(&self) -> bool {
         matches!(
             self,

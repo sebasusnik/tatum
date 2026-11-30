@@ -164,6 +164,20 @@ impl Oscillator {
         self.update_phase_inc();
     }
 
+    /// The drift back to its own reach after [`start_drift`](Self::start_drift)
+    /// gave it more. The stretch it is on ends where it was going (under a
+    /// second away), so the pitch does not step; every end after that is
+    /// within the usual reach.
+    pub fn calm_drift(&mut self) {
+        self.drift_reach = DRIFT_REACH;
+    }
+
+    /// How many times its own reach the drift has: 1 unless `start_drift`
+    /// gave it more.
+    pub fn drift_more(&self) -> f32 {
+        self.drift_reach / DRIFT_REACH
+    }
+
     fn update_phase_inc(&mut self) {
         let drift_mult = if self.drift_enabled { 1.0 + self.drift_value * DRIFT_AMOUNT } else { 1.0 };
         self.phase_inc = (self.freq * drift_mult) / self.sample_rate;

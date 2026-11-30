@@ -248,6 +248,9 @@ pub struct FmModule {
     /// `spread`, 0 to 1 ([`crate::stereo`]): the side signal of the block
     /// being made and the highpass it leaves through.
     spread: f32,
+    /// Whether there is a side to put out: `spread` is over 0, or was and
+    /// a note placed with it still sounds.
+    wide: bool,
     side: [f32; crate::BLOCK_SIZE],
     side_floor: crate::stereo::SideFloor,
 }
@@ -289,6 +292,7 @@ impl FmModule {
             analog_count: 0,
             analog_hits: 0,
             spread: 0.0,
+            wide: false,
             side: [0.0; crate::BLOCK_SIZE],
             side_floor: crate::stereo::SideFloor::new(),
         }
@@ -321,6 +325,15 @@ impl FmModule {
                     op.env.stretch(1.0, 1.0, 1.0);
                 }
             }
+        }
+    }
+
+    /// `spread` taken back to 0 while notes placed with it sounded: once
+    /// the last of them has ended there is no side any more.
+    fn narrow(&mut self) {
+        if self.wide && self.spread <= 0.0 && !self.voices.iter().any(|v| v.active && v.pos != 0.0) {
+            self.wide = false;
+            self.side_floor.reset();
         }
     }
 
@@ -477,9 +490,11 @@ impl FmModule {
             FmParam::Level => self.level = value,
             FmParam::Analog => self.set_analog(math::clamp(value, 0.0, 1.0)),
             FmParam::Spread => {
+                // For the notes to come: one that sounds keeps its place
+                // until it ends (set as it is struck), so the side does not step.
                 self.spread = math::clamp(value, 0.0, 1.0);
-                for (i, v) in self.voices.iter_mut().enumerate() {
-                    v.pos = crate::stereo::PLACES[i] * self.spread;
+                if self.spread > 0.0 {
+                    self.wide = true;
                 }
             }
             FmParam::ChorusMix => {
@@ -704,6 +719,7 @@ impl Module for FmModule {
         if self.analog > 0.0 {
             self.loosen(idx);
         }
+        self.voices[idx].pos = crate::stereo::PLACES[idx] * self.spread;
         self.voices[idx].note_on(note, velocity);
     }
 
@@ -734,6 +750,7 @@ impl Module for FmModule {
         self.analog_count = 0;
         self.analog_hits = 0;
         self.side_floor.reset();
+        self.wide = self.spread > 0.0;
     }
 }
 
@@ -834,8 +851,9 @@ impl FmModule {
     /// width budget, and one delay line shared by both channels made it a
     /// comb filter instead of width.
     pub fn process_block_stereo(&mut self, out_l: &mut [f32], out_r: &mut [f32]) {
+        self.narrow();
         self.render_dry(out_l);
-        if self.spread > 0.0 {
+        if self.wide {
             // Each voice at its place: the middle as it is, and a side
             // beside it that has nothing under 120 Hz (nor any of the offset
             // the rectified waveforms carry).

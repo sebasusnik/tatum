@@ -174,14 +174,23 @@ impl GraphTemplate {
     /// Make the instrument stereo if `spread` or any of `pans` says so, or
     /// it holds a `pan` node, and find which of its nodes then run both
     /// channels. Otherwise nothing changes.
+    ///
+    /// `spread` by itself makes no node run both channels: it places the
+    /// voices and nothing else, so each voice is the samples it was and the
+    /// mono sum is the instrument without it whatever the instrument holds.
+    /// Only a `pan` node or a `pan=` puts the nodes after it, and the
+    /// effects that are stereo by nature, on two channels. (It used to be
+    /// any `spread` over 0: `spread 1%` on an instrument with a `chorus`
+    /// inside was another chorus, its mono sum 1.4 dB down.)
     pub fn set_stereo(&mut self, spread: f32, pans: [f32; MAX_GRAPH_NODES]) {
         let n = self.node_count as usize;
         let has_pan = self.specs[..n].iter().any(|s| matches!(s, NodeSpec::Pan { .. }));
+        let placed = has_pan || pans[..n].iter().any(|p| *p != 0.0);
         self.spread = spread;
         self.pans = pans;
-        self.stereo = spread > 0.0 || has_pan || pans[..n].iter().any(|p| *p != 0.0);
+        self.stereo = spread > 0.0 || placed;
         self.stereo_mask = 0;
-        if !self.stereo {
+        if !placed {
             return;
         }
         // In the order they run, so a node's inputs are settled before it.
@@ -226,8 +235,19 @@ impl GraphTemplate {
             let node_idx = idx as usize;
             let mut audio = [0.0f32; MAX_NODE_INPUTS];
             let mut mods = [0.0f32; port::COUNT];
-            // The ports read the left of what is wired into them.
+            // The ports read the middle of what is wired into them: a source
+            // with a `pan=` modulates as much wherever it sits. (Half the sum
+            // of two equal samples is that sample, to the bit.)
             let n = self.gather(node_idx, left, s, &mut audio, &mut mods);
+            if self.mod_masks[node_idx] != 0 {
+                mods = [0.0f32; port::COUNT];
+                for edge in self.edges[node_idx][..self.input_counts[node_idx] as usize].iter() {
+                    if edge.is_connected() && edge.port != port::AUDIO {
+                        let src = edge.src_node as usize;
+                        mods[edge.port as usize] += 0.5 * (left[src][s] + right[src][s]);
+                    }
+                }
+            }
             let Some(node) = nodes[node_idx].as_mut() else { continue };
             let node = node.as_mut();
             let mask = self.mod_masks[node_idx];
