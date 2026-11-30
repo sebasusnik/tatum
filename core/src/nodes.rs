@@ -727,9 +727,9 @@ pub struct InstrumentSetting {
 pub const INSTRUMENT_SETTINGS: &[InstrumentSetting] = &[
     InstrumentSetting {
         name: "gain",
-        range: "0..10",
+        range: "any number",
         default: "1",
-        doc: "Linear gain on every voice: `gain 0.5`. How loud the instrument is before the track's `level`.",
+        doc: "Linear gain on every voice: `gain 0.5`. How loud the instrument is before the track's `level`. The designer's knob goes from 0 to 10.",
     },
     InstrumentSetting {
         name: "spread",
@@ -760,7 +760,7 @@ pub fn json() -> String {
         )
     };
     let mut out = String::from("[\n");
-    for (i, n) in NODES.iter().enumerate() {
+    for n in NODES.iter() {
         let pos: Vec<String> = n.positional.iter().map(arg_json).collect();
         let named: Vec<String> = n.named.iter().map(arg_json).collect();
         let aliases: Vec<String> = n.aliases.iter().map(|a| format!("\"{}\"", a)).collect();
@@ -772,7 +772,17 @@ pub fn json() -> String {
             "  {{\"name\": \"{}\", \"aliases\": [{}], \"category\": \"{}\", \"in_chains\": {}, \"waveform\": {}, \"rhythm\": {}, \"positional\": [{}], \"named\": [{}], \"ports\": [{}], \"doc\": \"{}\"}}{}\n",
             n.name, aliases.join(", "), n.category.as_str(), n.in_chains, n.waveform, n.rhythm,
             pos.join(", "), named.join(", "), ports.join(", "), n.doc.replace('"', "\\\""),
-            if i + 1 < NODES.len() { "," } else { "" }
+            ","
+        ));
+    }
+    // The lines that set a whole instrument, as rows of their own kind: a
+    // reader of this list learns they exist, and one that only knows nodes
+    // finds the fields it reads on every row.
+    for (i, s) in INSTRUMENT_SETTINGS.iter().enumerate() {
+        out.push_str(&format!(
+            "  {{\"name\": \"{}\", \"aliases\": [], \"category\": \"instrument setting\", \"in_chains\": false, \"waveform\": false, \"rhythm\": false, \"positional\": [], \"named\": [], \"ports\": [], \"range\": \"{}\", \"default\": \"{}\", \"doc\": \"{}\"}}{}\n",
+            s.name, s.range, s.default, s.doc.replace('"', "\\\""),
+            if i + 1 < INSTRUMENT_SETTINGS.len() { "," } else { "" }
         ));
     }
     out.push_str("]\n");
@@ -799,6 +809,27 @@ mod tests {
         assert!(validate("delay", &[Param::RhythmDiv(1, 8), Param::Float(0.4)]).is_empty());
         let e = validate("reverb", &[Param::RhythmDiv(1, 8)]);
         assert!(e[0].contains("rhythm division"), "{:?}", e);
+    }
+
+    /// The JSON list carries the lines that set a whole instrument, after
+    /// the nodes, and is still one well-formed list.
+    #[test]
+    fn the_json_has_the_instrument_settings() {
+        let j = json();
+        for s in INSTRUMENT_SETTINGS {
+            let row = format!("{{\"name\": \"{}\", \"aliases\": [], \"category\": \"instrument setting\"", s.name);
+            assert!(j.contains(&row), "`{}` is not in the JSON", s.name);
+        }
+        assert!(j.contains("\"name\": \"analog\""));
+        // One row a line between the brackets, a comma after each but the last.
+        let rows: Vec<&str> = j.lines().filter(|l| l.starts_with("  {")).collect();
+        assert_eq!(rows.len(), NODES.len() + INSTRUMENT_SETTINGS.len());
+        assert_eq!(j.lines().count(), rows.len() + 2);
+        for (i, r) in rows.iter().enumerate() {
+            assert_eq!(r.ends_with("},"), i + 1 < rows.len(), "row {i}: {r}");
+            assert_eq!(r.matches('{').count(), r.matches('}').count());
+            assert_eq!(r.matches('[').count(), r.matches(']').count());
+        }
     }
 
     /// An argument that counts takes whole numbers only, and everything that

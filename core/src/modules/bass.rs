@@ -167,14 +167,23 @@ impl BassModule {
         }
     }
 
+    /// `analog`, set or moved. Sending the value it already has changes
+    /// nothing (an automation sends it every block), and moving it between
+    /// two values over 0 leaves the walks where they are: only their reach
+    /// changes, from the next step on.
     fn set_analog(&mut self, a: f32) {
+        if a == self.analog {
+            return;
+        }
+        let was = self.analog;
         self.analog = a;
         if a > 0.0 {
             for (k, t) in self.tune.iter_mut().enumerate() {
                 *t = analog::cents(analog::bi(ANALOG_SEED, 0x100 + k as u32) * analog::TUNE_OSC_CENTS * a);
             }
-            self.cut_walk.start(crate::rng::stir(ANALOG_SEED, 1));
-            self.loud_walk.start(crate::rng::stir(ANALOG_SEED, 3));
+            if was <= 0.0 {
+                self.start_walks();
+            }
         } else {
             self.tune = [1.0; 3];
             self.cut = 1.0;
@@ -183,7 +192,19 @@ impl BassModule {
             self.amp_step = 0.0;
             self.amp_env.stretch(1.0, 1.0, 1.0);
             self.filter_env.stretch(1.0, 1.0, 1.0);
+            // The drift's reach too: a note only widens it, nothing else
+            // would bring it back before the transport is reset.
+            for osc in self.oscs.iter_mut() {
+                osc.calm_drift();
+            }
         }
+    }
+
+    /// The walks from their start, and the cutoff where its walk starts.
+    fn start_walks(&mut self) {
+        self.cut_walk.start(crate::rng::stir(ANALOG_SEED, 1));
+        self.loud_walk.start(crate::rng::stir(ANALOG_SEED, 3));
+        self.cut = math::pow2(self.cut_walk.value() * analog::CUTOFF_WALK_OCTAVES * self.analog);
     }
 
     /// What `analog` gives a note as it starts: a little on the attacks and
@@ -456,7 +477,31 @@ impl Module for BassModule {
         self.analog_count = 0;
         self.analog_hits = 0;
         if self.analog > 0.0 {
-            self.set_analog(self.analog);
+            self.start_walks();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `analog` turned off under a bass that has played with it: the
+    /// oscillators' drift is back at its own reach, not left at the three
+    /// times a note with `analog 100%` gave it.
+    #[test]
+    fn analog_taken_away_after_playing_leaves_the_drift_as_it_was() {
+        let mut m = BassModule::new();
+        let mut buf = [0.0f32; crate::BLOCK_SIZE];
+        m.set_param(BassParam::Analog, 1.0);
+        m.note_on(33, 0.9);
+        for _ in 0..40 {
+            m.process_block(&mut buf);
+        }
+        assert!(m.oscs.iter().all(|o| o.drift_more() > 2.9), "analog 100% did not widen the drift");
+        m.set_param(BassParam::Analog, 0.0);
+        for (i, o) in m.oscs.iter().enumerate() {
+            assert_eq!(o.drift_more(), 1.0, "oscillator {i} still drifts {} times as far", o.drift_more());
         }
     }
 }

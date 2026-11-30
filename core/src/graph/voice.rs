@@ -283,9 +283,18 @@ impl Voice {
             let off = math::pow2(analog::spread(seed, 0x700 + idx as u32, card) * analog::CUTOFF_OCTAVES * a);
             let k = off * walk;
             let more = analog::bi(seed, 0x800 + idx as u32 * 8 + card) * analog::RESONANCE * a;
-            // Never over the top of what the filter was written with, where
-            // a filter that was only ringing would start to sing.
-            let res = |written: f32| math::clamp(resonance.unwrap_or(written) + more, 0.0, written.max(0.95));
+            // A step's lock reaches the filters it reaches without `analog`:
+            // those with an envelope of their own. The others keep what
+            // they were written with.
+            let lock =
+                resonance.filter(|_| template.filter_nodes[..template.filter_count as usize].contains(&(idx as _)));
+            // Never over the top of what the filter was written with or
+            // locked to, where a filter that was only ringing would start
+            // to sing.
+            let res = |written: f32| {
+                let from = lock.unwrap_or(written);
+                math::clamp(from + more, 0.0, from.max(written).max(0.95))
+            };
             match (self.nodes[idx].as_deref_mut(), spec) {
                 (Some(NodeKind::Ladder(m)), NodeSpec::Ladder { resonance, .. }) => {
                     m.base_cutoff *= k;

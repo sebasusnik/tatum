@@ -589,7 +589,7 @@ pub const BASS_PARAMS: &[ParamSpec] = &[
         ParamId::Bass(BassParam::Analog),
         Range::Unit,
         0.0,
-        "Analog looseness, 0 none: the three oscillators up to 4 cents off each other, their drift reaching up to 6 cents, the cutoff wandering up to 3% and the level 0.5 dB, each note's attack, decay (5%) and level (0.4 dB) its own -- all at 100%, in proportion below. 25% is a well-kept instrument"
+        "Analog looseness, 0 none: each of the three oscillators up to 4 cents off the note (so two of them up to 8 apart), their drift reaching up to 6 cents, the cutoff wandering up to 3% and the level 0.5 dB, each note's attack, decay (5%) and level (0.4 dB) its own -- all at 100%, in proportion below. 25% is a well-kept instrument"
     ),
 ];
 

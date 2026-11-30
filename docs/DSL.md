@@ -1323,9 +1323,9 @@ or slows down; a pad, `shoal`, that is five saws at 0, ±9 and ±20 cents with o
 oscillator and a cutoff that wanders; and a struck bell, `glass`: six sines on a church
 bell's partials, each with an `adsr` of its own, so the top dies first and the hum rings on.
 
-**Eight voices, not one voice eight times: `analog`.** Two notes struck alike on a
-synthesizer in this engine are the same samples, and a chord held is eight copies of
-one circuit that is exactly what was written. A polysynth of the seventies is eight
+**Eight voices, not one voice eight times: `analog`.** Two voices struck
+together on one note in this engine are the same samples, and a chord held is eight
+copies of one circuit that is exactly what was written. A polysynth of the seventies is eight
 voice cards built from parts a few percent off their values, that move as they warm:
 no two voices are tuned alike, open their filter at the same place or take as long over
 an attack, and none holds still. That constant small difference is much of why a held
@@ -1393,7 +1393,8 @@ shape from one to the next there is `vary=`.) Oscillators tied by an `fm` or a `
 connection are tuned as one, start together and share one drift, because a ratio a few
 cents off or a phase left to chance there is another timbre, not a detune; an
 oscillator with a `pitch_env` keeps its start too. A `bass` is one voice, so it has no
-other voice to differ from: its three oscillators sit up to 4 cents off each other and
+other voice to differ from: each of its three oscillators sits up to 4 cents off the note
+(so two of them up to 8 cents apart) and they
 start together as they always did, the cutoff and the level wander, each note has its
 own attack, decay and level. On `fm` it is small by design, an FM instrument being a
 digital one: a voice up to 5 cents off, an operator 1.5 cents off its ratio and 0.3 dB
