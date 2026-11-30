@@ -453,7 +453,7 @@ pub const NODES: &[NodeDefSpec] = &[
                  arg!("low", 0.0, 1.0, 0.0, "share by which the lows (under 200 Hz) die sooner than the middle: as long at 0, a quarter of its time at 1"),
                  arg!("mod", 0.0, 1.0, 0.3, "share of the slow breathing of the tank's lines (0.8 ms at 1) that keeps the tail from standing on a note; 0 stands still"),
                  arg!("predelay", 0.0, 100.0, 0.0, "ms of silence before the reverb starts")],
-        waveform: false, rhythm: false, in_chains: true, doc: "Hall reverb, wet only; use it on a bus: `hall(0.6, damp=40%, predelay=20ms)`. Starts on the sound (1 ms), a dense, moving tail with nothing in common between left and right. The same reverb as the send's `reverb type=hall`." },
+        waveform: false, rhythm: false, in_chains: true, doc: "Hall reverb, wet only; use it on a bus or a track's chain: `hall(0.6, damp=40%, predelay=20ms)`. Inside an instrument it is one reverb for every voice (3.4 MB per instrument) and its tail is cut when the note's envelope ends. Starts on the sound (1 ms), a dense, moving tail with nothing in common between left and right. The same reverb as the send's `reverb type=hall`." },
 ];
 
 /// A modulation input on a node inside an `instrument` graph: `src > a.fm`.

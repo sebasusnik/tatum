@@ -59,7 +59,9 @@ finished song changes the reverb and not the mix; `reverb_freeze`, `reverb_mix`,
 `reverb_return` chain and `sidechain=` work on either. What does change with it is where
 the reverb sits: `classic` leaves 75 ms of air after each hit that `hall` does not, and
 `hall` with `predelay=75` puts it back. `low` and `mod` on a line that is not a hall's
-are an error, as is a `type` that is neither word.
+are an error, as is a `type` that is neither word. On a `type=hall` line `size` and
+`damp` outside 0..1 are an error too (`damp=40` is not 40%; write `damp=0.4`); the
+classic line clamps them as it always did.
 
 `wow` and `flutter` give the delay an analog bucket-brigade character, as on a
 Memory Man: the delay time moves, so every repeat comes back slightly out of
@@ -430,6 +432,11 @@ Two ways to get ambience, usable together:
 - **Buses**: a `bus` with its own chain (`reverb { in > reverb(0.55) > out }`, or
   `room { in > hall(0.5) > out }` for the hall) that tracks route into with `out > reverb`. Use a bus when different tracks need different
   ambience, or to compress a group (`drums` above).
+- **Not inside an instrument**: a `hall()` (or a `reverb()`) in an `instrument` graph is one
+  reverb per voice -- sixteen halls made with the instrument, 3.4 MB of it whatever it
+  plays, each sounding voice running its own -- and its tail is cut when the note's
+  envelope ends, since the voice ends there. Put it after the track's `out`, on a bus or
+  on the send, where one reverb serves the whole part and the tail rings out.
 
 ## Scenes and arrangement
 

@@ -705,7 +705,7 @@ fn stereo_voices_never_allocate() {
 
 const HALL: &str = r#"
 tempo 140
-reverb type=hall size=0.7 damp=40 low=20% mod=50% predelay=12
+reverb type=hall size=0.7 damp=0.4 low=20% mod=50% predelay=12
 bus room
 room { in > hall(0.5, damp=30%, mod=80%) > out }
 instrument stab {

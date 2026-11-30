@@ -118,8 +118,11 @@ fn damp_and_low_shorten_the_highs_and_the_lows() {
 }
 
 /// Nothing grows, at any corner of the settings: loud noise in for two
-/// seconds, and from then on every half second is no louder than the one
-/// before it (a hair of slack for a tail of noise at the longest setting).
+/// seconds, and from then on every half second is quieter than the one
+/// before it (the first may hold what the pre-delay and diffuser still
+/// give), and the last is at least 10 dB under the first: the slowest
+/// setting, size 1, falls 60 dB in 14.5 s, which is 14.5 dB over the 3.5 s
+/// between them. A loop gaining a fraction of a decibel a second fails.
 #[test]
 fn no_setting_makes_it_grow() {
     for size in [0.0, 0.5, 1.0] {
@@ -136,15 +139,25 @@ fn no_setting_makes_it_grow() {
                     let what = format!("size {size} damp {damp} low {low} mod {depth}");
                     assert!(top.is_finite() && top < 40.0, "{what}: peak {top} for noise of 1");
                     let mut before = f32::MAX;
+                    let mut first = 0.0f32;
                     for k in 0..8 {
                         let chunk: Vec<f32> = (0..secs(0.5)).map(|_| h.process(0.0, 0.0).0).collect();
                         let now = rms(&chunk);
                         assert!(
-                            now.is_finite() && now <= before * 1.12,
-                            "{what}: half second {k} rose, {before} to {now}"
+                            now.is_finite() && (now < before || now == 0.0),
+                            "{what}: half second {k} did not fall, {before} to {now}"
                         );
+                        if k == 0 {
+                            first = now;
+                        }
                         before = now;
                     }
+                    assert!(first > 0.0, "{what}: no tail to judge");
+                    assert!(
+                        before <= first * 0.316,
+                        "{what}: {:.1} dB of fall in 3.5 s, the law says 14.5 at the least",
+                        20.0 * (first / before.max(1e-30)).log10()
+                    );
                 }
             }
         }
@@ -382,7 +395,8 @@ arrange { bloom x1 tail x2 }
 /// The words: `type`, and `low` and `mod` that only the hall has.
 #[test]
 fn the_reverb_line_reads_type_low_and_mod() {
-    let ast = dsl::parse("tempo 120\nreverb type=hall size=0.6 damp=40 low=25% mod=0.5 predelay=15\n").expect("parses");
+    let ast =
+        dsl::parse("tempo 120\nreverb type=hall size=0.6 damp=0.4 low=25% mod=0.5 predelay=15\n").expect("parses");
     let r = &ast.globals.send_reverb;
     assert_eq!(r.kind, Some(ReverbType::Hall));
     assert_eq!((r.size, r.low, r.modulation, r.predelay), (Some(0.6), Some(0.25), Some(0.5), Some(15.0)));
@@ -398,9 +412,17 @@ fn the_reverb_line_reads_type_low_and_mod() {
         ("reverb type=classic mod=30%", "only the hall has it"),
         ("reverb type=hall mod=130%", "outside 0..1"),
         ("reverb type=hall low=2", "outside 0..1"),
+        ("reverb type=hall damp=40", "damp 40 is outside 0..1"),
+        ("reverb damp=40 type=hall", "damp 40 is outside 0..1"),
+        ("reverb type=hall size=1.5", "size 1.5 is outside 0..1"),
     ] {
         let errs = dsl::parse(&format!("tempo 120\n{line}\n")).expect_err(line);
         assert!(errs.iter().any(|e| e.message.contains(says) && e.line == 2), "{line}: {:?}", errs);
+    }
+    // The classic reverb's line is as it was: out of range is clamped, not refused.
+    for line in ["reverb damp=40", "reverb type=classic size=1.5 damp=40"] {
+        let ast = dsl::parse(&format!("tempo 120\n{line}\n")).expect(line);
+        assert_eq!(ast.globals.send_reverb.damp, Some(40.0));
     }
 }
 

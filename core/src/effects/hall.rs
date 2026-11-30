@@ -24,8 +24,11 @@
 //!   plus half of the diffuser's channels for the first milliseconds.
 //!
 //! Nothing in it can grow: the mix is orthogonal and every line's loss is at
-//! most 1 at every frequency (each shelf is a blend of the signal and a
-//! one-pole lowpass of it with weights that add up to one). Frozen, the
+//! most 1 at every frequency. The high shelf is a blend of the signal and a
+//! one-pole lowpass of it with weights that add up to one; the low shelf is
+//! the signal less a share `c` (0 to under 1) of a one-pole lowpass of it,
+//! `x - c*LP(x)`, which is not such a blend but is also at most 1 everywhere
+//! (for a pole `1 - a`: `|num|^2 - |den|^2 <= c*a*a*(c - 2) < 0`). Frozen, the
 //! lines lose nothing and stop moving, and the tail stands.
 //!
 //! Lengths are written in samples at 44.1 kHz and scaled by `at_rate`;
@@ -167,8 +170,14 @@ impl Line {
     }
 }
 
-/// The 8 by 8 Hadamard mix, orthonormal: what goes in comes out with the
-/// same energy, spread evenly over every channel.
+/// The `f32` just under 1 / sqrt(8) (the nearest one is above it).
+const HADAMARD_SCALE: f32 = 0.353_553_38;
+
+/// The 8 by 8 Hadamard mix, orthogonal and scaled by the `f32` just under
+/// 1 / sqrt(8): what goes in comes out with the same energy to 4 parts in
+/// 10^8 and never with more, spread evenly over every channel. (The `f32`
+/// nearest to 1 / sqrt(8) is above it, and the mix then gained a hair on
+/// every pass.)
 #[inline(always)]
 fn hadamard(v: &mut [f32; N]) {
     let mut h = 1;
@@ -185,7 +194,7 @@ fn hadamard(v: &mut [f32; N]) {
         h *= 2;
     }
     for x in v.iter_mut() {
-        *x *= 0.353_553_4; // 1 / sqrt(8)
+        *x *= HADAMARD_SCALE;
     }
 }
 
@@ -547,5 +556,24 @@ impl Hall {
 impl Default for Hall {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The mix never gives back more than it was given: its scale, squared
+    /// eight times over, is at most 1 (and within a part in a million of it).
+    #[test]
+    fn the_mix_never_adds_energy() {
+        let c = HADAMARD_SCALE as f64;
+        assert!(8.0 * c * c <= 1.0, "8 c^2 = 1 + {:e}", 8.0 * c * c - 1.0);
+        assert!(8.0 * c * c > 1.0 - 1e-6);
+        let mut v = [0.0f32; N];
+        v[3] = 1.0;
+        hadamard(&mut v);
+        let out: f64 = v.iter().map(|x| (*x as f64) * (*x as f64)).sum();
+        assert!(out <= 1.0 && out > 1.0 - 1e-6, "energy out of the mix for 1 in: {out}");
     }
 }
