@@ -426,6 +426,31 @@ fn the_reverb_line_reads_type_low_and_mod() {
     }
 }
 
+/// Several `reverb` lines make one reverb: the hall's 0..1 is checked on
+/// what the song ends up with, whichever line wrote the type and which the
+/// numbers, and the error points at the number.
+#[test]
+fn the_halls_range_holds_across_reverb_lines() {
+    for (lines, says, at) in [
+        ("reverb damp=40\nreverb type=hall", "damp 40 is outside 0..1", 2),
+        ("reverb size=1.5\nreverb type=hall", "size 1.5 is outside 0..1", 2),
+        ("reverb type=hall\nreverb damp=40", "damp 40 is outside 0..1", 3),
+        ("reverb type=hall size=0.5\nreverb size=3 predelay=10", "size 3 is outside 0..1", 3),
+    ] {
+        let errs = dsl::parse(&format!("tempo 120\n{lines}\n")).expect_err(lines);
+        assert!(errs.iter().any(|e| e.message.contains(says) && e.line == at), "{lines}: {:?}", errs);
+    }
+    // What a later line writes is what plays: a number put right, or the
+    // type turned back to the classic one, leaves nothing to refuse.
+    for lines in ["reverb type=hall damp=40\nreverb damp=0.4", "reverb type=hall\nreverb damp=40\nreverb type=classic"]
+    {
+        dsl::parse(&format!("tempo 120\n{lines}\n")).expect(lines);
+    }
+    // The classic reverb over several lines still clamps.
+    let ast = dsl::parse("tempo 120\nreverb damp=40\nreverb type=classic size=1.5\n").expect("classic");
+    assert_eq!((ast.globals.send_reverb.size, ast.globals.send_reverb.damp), (Some(1.5), Some(40.0)));
+}
+
 /// The node: `hall(...)` on a bus is this reverb, wet only, and wide.
 #[test]
 fn the_hall_node_on_a_bus() {

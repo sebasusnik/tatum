@@ -203,10 +203,6 @@ impl Parser {
         // Where `low=` or `mod=` was written, to say so if the line turns
         // out not to be a hall's.
         let mut hall_only: Option<(usize, usize, String)> = None;
-        // Where `size=` and `damp=` were written: the hall takes them as
-        // 0..1 and says so, where the classic reverb's line clamps as it
-        // always did.
-        let mut hall_ranged: [Option<(usize, usize, &str, f32)>; 2] = [None, None];
         loop {
             let key = match self.peek().clone() {
                 Token::Ident(ref k) => k.clone(),
@@ -278,11 +274,11 @@ impl Parser {
                 ("reverb", "sidechain") => globals.send_reverb.sidechain = num_value,
                 ("reverb", "size") => {
                     globals.send_reverb.size = num_value;
-                    hall_ranged[0] = num_value.map(|v| (line, col, "size", v));
+                    self.reverb_ranged[0] = num_value.map(|v| (line, col, "size", v));
                 }
                 ("reverb", "damp") => {
                     globals.send_reverb.damp = num_value;
-                    hall_ranged[1] = num_value.map(|v| (line, col, "damp", v));
+                    self.reverb_ranged[1] = num_value.map(|v| (line, col, "damp", v));
                 }
                 ("reverb", "predelay") => globals.send_reverb.predelay = num_value,
                 ("reverb", "type") => match ident_value.as_deref() {
@@ -297,17 +293,6 @@ impl Parser {
             }
             if let Some(message) = bad {
                 self.errors.push(ParseError { line, col, message });
-            }
-        }
-        if globals.send_reverb.kind == Some(ReverbType::Hall) {
-            for (line, col, key, v) in hall_ranged.into_iter().flatten() {
-                if !(0.0..=1.0).contains(&v) {
-                    self.errors.push(ParseError {
-                        line,
-                        col,
-                        message: format!("reverb {key} {v} is outside 0..1 for the hall (write {key}=0.4, not 40)"),
-                    });
-                }
             }
         }
         if let Some((line, col, key)) = hall_only {

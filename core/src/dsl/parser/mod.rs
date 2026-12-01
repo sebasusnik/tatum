@@ -12,6 +12,7 @@ use alloc::format;
 
 use crate::dsl::ast::*;
 use crate::dsl::error::ParseError;
+use crate::effects::reverb::ReverbType;
 use crate::dsl::lexer::{Token, Span};
 
 mod automation;
@@ -29,11 +30,15 @@ pub struct Parser {
     errors: Vec<ParseError>,
     /// Where each lone `.` stood in the source: see `tokenize_with_dots`.
     dots: Vec<(usize, usize)>,
+    /// Where the `reverb` lines last wrote `size=` and `damp=`, and what:
+    /// the settings the song plays with, checked against the hall's 0..1
+    /// once every line is read (`type=hall` may be on another line).
+    reverb_ranged: [Option<(usize, usize, &'static str, f32)>; 2],
 }
 
 impl Parser {
     pub fn new(tokens: Vec<Span>) -> Self {
-        Self { tokens, pos: 0, errors: Vec::new(), dots: Vec::new() }
+        Self { tokens, pos: 0, errors: Vec::new(), dots: Vec::new(), reverb_ranged: [None, None] }
     }
 
     /// The same parser, told where the dots were.
@@ -511,6 +516,21 @@ impl Parser {
                     "a top-level `auto` is for a song without scenes; this one has scenes, so put the lane inside the scene it belongs to (`scene build { auto ... }`), where it runs over the scene",
                 ),
             });
+        }
+
+        // The hall takes `size` and `damp` as 0..1 and says so, where the
+        // classic reverb clamps as it always did: judged on what the song
+        // ends up with, whichever lines wrote the type and the numbers.
+        if song.globals.send_reverb.kind == Some(ReverbType::Hall) {
+            for (line, col, key, v) in self.reverb_ranged.into_iter().flatten() {
+                if !(0.0..=1.0).contains(&v) {
+                    self.errors.push(ParseError {
+                        line,
+                        col,
+                        message: format!("reverb {key} {v} is outside 0..1 for the hall (write {key}=0.4, not 40)"),
+                    });
+                }
+            }
         }
 
         if self.errors.is_empty() {
