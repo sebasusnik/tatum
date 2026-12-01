@@ -1157,8 +1157,10 @@ one for the whole track, in stereo.
 
 That is an instrument as it is unless told otherwise, one with only a `spread` too. One
 with a `pan` node or a `pan=` on a source runs its nodes after that on two channels
-(the recipe *Width born in the voice*): there `autopan` and `panenv` move each voice by
-itself, and `chorus`, `phaser`, `delay` and `reverb` keep their two sides.
+(the recipe *Width born in the voice*), and its `autopan`, `panenv`, `chorus`, `phaser`,
+`delay` and `reverb` on two channels wherever they stand in it, before the pan or on a
+branch it never reaches as well: there `autopan` and `panenv` move each voice by itself,
+and `chorus`, `phaser`, `delay` and `reverb` keep their two sides.
 
 **A dark Oberheim bass: cross-mod, sync, PWM and the SEM filter.** Inside an
 `instrument` a connection can land on a node's *port* instead of its input:
@@ -1487,7 +1489,11 @@ module fm bell { spread 70% }
 - `pan=` on `osc`, `fixosc` and `noise`: where that source sits. Two detuned
   oscillators left and right of the one in tune is the classic wide pad.
 - `spread` in a `keys` or `fm` module does to its eight voices what it does to an
-  instrument's. `keys` in `voice_mode unison` already pans its voices and ignores it.
+  instrument's, before the module's own chorus. `keys` in `voice_mode unison` already
+  pans its voices and ignores it. That chorus is then fed the two sides, so with
+  `chorus_mix` over 0 the mono sum moves a little: at `keys`' default `chorus_mix 0.3`
+  +0.05 dB at `spread 100%` (0.00 at 30%), at `chorus_mix 0.5` up to +0.25 dB on `keys`
+  and +0.47 dB on `fm`. At `chorus_mix 0` it is exact, as below.
   Edited while the song plays, it is for the notes to come: a note that sounds keeps
   the place it was struck at until it ends, so the side does not step. (An
   instrument is rebuilt by such an edit, as by any other.)
@@ -1495,7 +1501,8 @@ module fm bell { spread 70% }
 *The mono sum is untouched.* A sound `x` at position `p` is `x*(1-p)` on the left and
 `x*(1+p)` on the right: placing it only adds a side signal and never takes from the
 middle. `spread` places the voices and changes nothing else: left plus right of an
-instrument with `spread` is the instrument without it (measured: 0.0000 dB of level,
+instrument with `spread` (or of a `keys` or `fm` at `chorus_mix 0`) is the instrument
+without it (measured: 0.0000 dB of level,
 the difference 155 dB under the signal, which is rounding), whatever the instrument
 holds -- a `chorus`, `autopan`, `panenv`, `phaser`, `delay` or `reverb` inside it stays
 the mono node it is under `spread` alone. The two channels of one sound never have
@@ -1507,9 +1514,11 @@ but what the 120 Hz floor below leaves of it (7 dB under at 220 Hz, 14 dB at 440
 the middle.
 
 What does change the mono sum is a `pan` node or a `pan=`, in two cases. The effects
-that are stereo by nature (`chorus`, `autopan`, `panenv`, `phaser`) run both their
-channels after one, and the middle of that is theirs, not the mono node's (a
-`chorus(0.5)` is 1.4 dB down in mono, a `panenv(1)` 5.8 dB). And a node that is not
+that are stereo by nature (`chorus`, `autopan`, `panenv`, `phaser`, `delay`, `reverb`)
+run both their channels in an instrument that has one, anywhere in it -- before the
+`pan`, after it, or on a path the panned sound never takes (a `pan=0.001` on one
+oscillator turns a `chorus` on another one's path stereo) -- and the middle of that is
+theirs, not the mono node's. And a node that is not
 linear (a `ladder`, a `saturator`) after a panned sound is driven up to 6 dB harder on
 the louder side. Through linear nodes the middle of a panned sound is the unpanned
 sound. A port reads the middle of what is wired into it, `(L + R) / 2`, so a source
