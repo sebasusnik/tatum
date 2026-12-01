@@ -5,7 +5,8 @@
 //! the examples arrive anywhere from 13 to 22 dB under full scale. This one
 //! has no threshold to write. It keeps a reference, the loudest fifth of a
 //! second the song has had lately, and works on what stands over that: the
-//! same file mixed 12 dB quieter comes out the same, 12 dB quieter.
+//! same file mixed 12 dB quieter comes out the same, 12 dB quieter (down to
+//! a mix at about -85 dBFS, where the level nears `FLOOR`).
 //!
 //! What it is otherwise is the usual bus compressor: it reads the level
 //! (mean square over a few milliseconds) and not the peak, through a highpass
@@ -59,6 +60,9 @@ pub struct Glue {
     /// No release written: the quick one and the slow stage together.
     auto: bool,
     filtered: bool,
+    /// Where the detector's highpass sits, 0 for none: what a kept glue
+    /// compares to know whether it heard what this one hears.
+    hp_hz: f32,
     hp: [SideFloor; 2],
 
     /// Mean square over `LEVEL_S`.
@@ -83,6 +87,7 @@ impl Glue {
             k_release: rate(QUICK_RELEASE_S),
             auto: true,
             filtered: true,
+            hp_hz: DEFAULT_HP,
             hp: [SideFloor::at(DEFAULT_HP), SideFloor::at(DEFAULT_HP)],
             level: 0.0,
             body: 0.0,
@@ -123,8 +128,10 @@ impl Glue {
     /// Hz of the detector's highpass, 20 at the least; 0 for none.
     pub fn set_hp(&mut self, hz: f32) {
         self.filtered = hz > 0.0;
+        self.hp_hz = 0.0;
         if self.filtered {
             let hz = math::clamp(hz, 20.0, 1000.0);
+            self.hp_hz = hz;
             self.hp = [SideFloor::at(hz), SideFloor::at(hz)];
         }
     }
@@ -214,13 +221,27 @@ impl Glue {
     /// new node; started from nothing it would give back in one sample what
     /// the old one was taking, and need a fifth of a second to find the
     /// song's level again.
+    ///
+    /// When the detector hears something else than the old one did (its
+    /// `hp` moved), the old readings are on another scale: a reference
+    /// read with the kick's body in it, kept, would leave this one weak
+    /// for a minute, since a reference falls slowly. Then it keeps what it
+    /// is taking and measures the level from the start, as a glue does at
+    /// the start of a song, which finds it within a bar.
     pub fn keep(&mut self, old: &Glue) {
         self.hp[0].keep(&old.hp[0]);
         self.hp[1].keep(&old.hp[1]);
-        self.level = old.level;
-        self.body = old.body;
-        self.age = old.age;
-        self.reference = old.reference;
+        if self.hp_hz == old.hp_hz {
+            self.level = old.level;
+            self.body = old.body;
+            self.age = old.age;
+            self.reference = old.reference;
+        } else {
+            self.level = 0.0;
+            self.body = 0.0;
+            self.age = 0;
+            self.reference = 0.0;
+        }
         // What it was taking, whichever stage held it: the new one may have
         // a written release and no slow stage.
         self.quick = old.reduction_db();

@@ -231,9 +231,10 @@ impl SongEngine {
             core::mem::swap(&mut self.master_fx, &mut old.master_fx);
             self.master_fx.set_bpm(self.tempo);
         } else {
-            // An edited master chain is a new one. Its `glue` and `mono`
-            // carry on from the old ones' state, so a turn of `glue(40%)`
-            // to `glue(60%)` moves the level over its attack and not at once.
+            // An edited master chain is a new one. Its `glue` carries on
+            // from the old one's state, so a turn of `glue(40%)` to
+            // `glue(60%)` moves the level over its attack and not at once.
+            // (Its filters start from nothing: see `NodeKind::keep`.)
             self.master_fx.keep(&old.master_fx);
         }
         // The output stage always carries over: an edit does not re-measure

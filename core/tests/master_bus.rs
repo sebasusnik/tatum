@@ -284,6 +284,49 @@ fn a_song_that_starts_on_a_hit_has_its_glue_from_the_third_bar() {
     }
 }
 
+/// The detector's highpass edited live, `hp=0` to `hp=120`, on the kick
+/// loop: the new glue keeps what the old one was taking, but not its
+/// reference, which was read with the kick's body in it and would leave the
+/// glue weak for most of a minute (bar 1 after the edit took 2.13 dB at the
+/// most against 2.78 settled, and was still 0.1 short twenty bars on). It
+/// measures the song again from the edit, and the first bar after it is
+/// within half a dB of a glue that always had `hp=120`.
+#[test]
+fn a_glue_whose_detector_is_edited_measures_the_song_again() {
+    let beat = (SAMPLE_RATE * 60.0 / 126.0) as usize;
+    let bar = 4 * beat;
+    let (bars, at) = (24, 12);
+    let mut x = bed(bars * bar, 0.05);
+    let k = kick(0.5);
+    for b in 0..bars * 4 {
+        for (i, v) in k.iter().enumerate() {
+            x[b * beat + i] += v;
+        }
+    }
+    let mut old = Glue::new(0.5);
+    old.set_hp(0.0);
+    let mut before = gains(&mut old, &x[..at * bar]);
+    let mut edited = Glue::new(0.5);
+    edited.set_hp(120.0);
+    edited.keep(&old);
+    before.extend(gains(&mut edited, &x[at * bar..]));
+    let mut always = Glue::new(0.5);
+    always.set_hp(120.0);
+    let settled = gains(&mut always, &x);
+    let taken = |g: &[f32], b: usize| (-least(&g[b * bar..(b + 1) * bar]), -mean(&g[b * bar..(b + 1) * bar]));
+    let ((most, mean_), (most_s, mean_s)) = (taken(&before, at), taken(&settled, at));
+    eprintln!(
+        "bar 1 after the edit {most:.2}/{mean_:.2}, settled {most_s:.2}/{mean_s:.2}, bar 2 {:?}",
+        taken(&before, at + 1)
+    );
+    assert!(most_s > 1.0, "{most_s} dB at the most settled, nothing to compare");
+    assert!((most - most_s).abs() < 0.5, "bar 1 after the edit: {most} dB at the most, {most_s} settled");
+    assert!((mean_ - mean_s).abs() < 0.5, "bar 1 after the edit: {mean_} dB on average, {mean_s} settled");
+    // And nothing steps at the edit: the first 5 ms take what the old one did.
+    let edge = (-before[at * bar - 1], -before[at * bar + secs(0.005)]);
+    assert!((edge.0 - edge.1).abs() < 0.5, "{:?} dB taken either side of the edit", edge);
+}
+
 /// A written release holds as long as it says; none follows the programme.
 #[test]
 fn a_written_release_is_the_time_it_takes() {
@@ -579,29 +622,54 @@ fn a_live_edit_of_the_glue_does_not_step_the_level() {
 /// go on from the old one's state. (A track's own chain does not: an edited
 /// track is a new track.) Started again it
 /// would give back the 4 dB it was taking in one sample.
+///
+/// A `mono` is the other way round: it starts from nothing. The old engine
+/// plays on for the crossfade through its own chain, its `mono` ringing out
+/// what it holds there, so the new one only has to take what comes after
+/// the edit; a copy of the old one's memory in it is heard twice, a step
+/// the size of the low side it was holding (a wide sound, `mono` and `glue`
+/// changing places: 4.6 dB under the sound sample by sample with the copy,
+/// 25 dB under without).
 #[test]
 fn a_live_edit_keeps_the_glue_wherever_it_stands() {
     let pad = "tempo 126\ninstrument pad {\n  osc saw(110) as a\n  a > lowpass(1500) as f\n  f > adsr(0.005, 0.01, 1.0, 0.005) as amp\n  amp > out\n}\npattern hold { C3 ..*15 }\n";
     let on_master = |chain: &str| {
         format!("{pad}track pad {{ play hold using pad level 0.3 out > master }}\nmaster {{ {chain} }}\n")
     };
+    // Two saws apart left and right, for a `mono` to have a side to work on:
+    // on the pad above it is the identity, and whatever it starts from is
+    // never heard.
+    let wide = pad.replace(
+        "  osc saw(110) as a\n  a > lowpass(1500) as f\n",
+        "  osc saw(110, pan=-0.8) as a\n  osc saw(110, pitch=0.09, pan=0.8) as b\n  a > mix\n  b > mix\n  mix > lowpass(1500) as f\n",
+    );
+    assert_ne!(wide, pad);
+    let wide_on_master = |chain: &str| {
+        format!("{wide}track pad {{ play hold using pad level 0.3 out > master }}\nmaster {{ {chain} }}\n")
+    };
     let on_bus = |chain: &str| {
         format!("{pad}bus group\ngroup {{ {chain} }}\ntrack pad {{ play hold using pad level 0.3 out > group }}\n")
     };
-    for (what, first, edit, most) in [
+    // What each may move: the level 5 ms after the edit, in dB, and where a
+    // case says so, the largest sample-by-sample difference from the session
+    // without the edit, in dB against the sound. (A highpass written in has
+    // nothing in the old chain to ring out for it and starts from nothing.)
+    for (what, first, edit, most, apart_most) in [
         (
             "a highpass written before the master's glue",
             on_master("in > glue(100%) > out"),
             on_master("in > highpass(25hz) > glue(100%) > out"),
             1.0,
+            None,
         ),
         (
-            "a mono and a glue that change places",
-            on_master("in > mono(120hz) > glue(100%) > out"),
-            on_master("in > glue(100%) > mono(120hz) > out"),
+            "a mono and a glue that change places, on a wide sound",
+            wide_on_master("in > mono(400hz) > glue(100%) > out"),
+            wide_on_master("in > glue(100%) > mono(400hz) > out"),
             0.3,
+            Some(-15.0),
         ),
-        ("a bus's glue turned", on_bus("in > glue(100%) > out"), on_bus("in > glue(90%) > out"), 1.0),
+        ("a bus's glue turned", on_bus("in > glue(100%) > out"), on_bus("in > glue(90%) > out"), 1.0, Some(-15.0)),
     ] {
         let at = 3 * BAR + BAR / 2;
         let (still, _) = render_live(&first, &first, at, 6);
@@ -609,10 +677,14 @@ fn a_live_edit_keeps_the_glue_wherever_it_stands() {
         assert_eq!(swaps.len(), 1, "{what}: {swaps:?}");
         let w = secs(0.005);
         let from = swaps[0] + BLOCK_SIZE;
-        let before = db(rms(&still[from - 2 * BLOCK_SIZE - w..from - 2 * BLOCK_SIZE]) / rms(&still[..w]).max(1e-9));
         let jump = db(rms(&edited[from..from + w]) / rms(&still[from..from + w]));
-        eprintln!("{what}: {jump} dB ({before})");
+        let apart = (from - BLOCK_SIZE..from + w).map(|i| (edited[i] - still[i]).abs()).fold(0.0f32, f32::max);
+        let apart = db(apart / rms(&still[from..from + w]));
+        eprintln!("{what}: {jump} dB, {apart} dB apart at the most");
         assert!(jump.abs() < most, "{what}: the chord is {jump} dB from where it was, 5 ms after the edit landed");
+        if let Some(bound) = apart_most {
+            assert!(apart < bound, "{what}: {apart} dB from the session without the edit, sample by sample");
+        }
     }
 }
 

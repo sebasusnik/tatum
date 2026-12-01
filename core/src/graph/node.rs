@@ -2538,17 +2538,19 @@ impl NodeKind {
 
     /// Whether this is a node [`Self::keep`] carries across a live edit.
     pub fn keeps(&self) -> bool {
-        matches!(self, NodeKind::Glue(_) | NodeKind::BassMono(_))
+        matches!(self, NodeKind::Glue(_))
     }
 
     /// Take over what `old`, the node of this kind in the chain before a
     /// live edit, holds of the song so far. Only for the nodes that would
-    /// otherwise step the level as they start again: `glue`, `mono`.
+    /// otherwise step the level as they start again: `glue`. (Not a filter
+    /// such as `mono`: the old engine plays on for the crossfade through
+    /// its own chain and rings out what its filters hold, so a new one
+    /// started from nothing adds up with it to the filter that never
+    /// stopped, where a copy of the old one's memory is heard twice.)
     pub fn keep(&mut self, old: &NodeKind) {
-        match (self, old) {
-            (NodeKind::Glue(g), NodeKind::Glue(o)) => g.keep(o),
-            (NodeKind::BassMono(m), NodeKind::BassMono(o)) => m.keep(o),
-            _ => {}
+        if let (NodeKind::Glue(g), NodeKind::Glue(o)) = (self, old) {
+            g.keep(o)
         }
     }
 

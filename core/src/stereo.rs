@@ -122,12 +122,6 @@ impl BassMono {
     pub fn reset(&mut self) {
         self.floor.reset();
     }
-
-    /// Go on from where `old` is, at this one's own corner: a live edit of
-    /// the chain does not start the filter again in the middle of a note.
-    pub fn keep(&mut self, old: &BassMono) {
-        self.floor.keep(&old.floor);
-    }
 }
 
 #[cfg(test)]

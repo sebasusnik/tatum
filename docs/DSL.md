@@ -434,8 +434,9 @@ master { in > highpass(25hz) > mono(120hz) > glue(50%) > highshelf(10khz, 1.5db)
   -13 LUFS. `glue` has no threshold. It keeps a reference, the loudest fifth of a
   second the song has had lately (it falls back slowly, 4.3 dB in twenty seconds: a
   reference 8 dB over the song takes about a minute to come down), and works on what
-  stands over that, so it does the same to a mix at any level and a break under a drop is
-  left alone. It reads the level and not the peak, through a highpass at `hp=` (120 Hz) so
+  stands over that, so it does the same to a mix at any level (down to about -85 dBFS,
+  where its reading nears what it counts as silence and it takes less) and a break under a
+  drop is left alone. It reads the level and not the peak, through a highpass at `hp=` (120 Hz) so
   the kick's body and the bass do not duck the mix (a 50 Hz note 12 dB over a pad takes
   0.3 dB more off the pad; through `compressor` it takes 4.8); the knee is soft (6 dB), the
   ratio 2, the attack 30 ms so the front of a hit passes, and the release follows the
@@ -453,7 +454,10 @@ master { in > highpass(25hz) > mono(120hz) > glue(50%) > highshelf(10khz, 1.5db)
   or down, and only from there the loudest-lately rule: a song that opens on a kick is
   taken in its third bar as it is a minute in (2.77 against 2.78 dB at the most at 50%,
   1.09 against 1.11 on average; the first bar 2.70 and 0.75), and the first hit itself
-  loses about a dB.
+  loses about a dB. The other side of that: a sound that rises from nothing at the start
+  -- a fade-in, a pad's slow attack -- stands over the level so far all the way up, and is
+  taken close to the range while it rises (a two-second fade of a steady bed at `50%`: up
+  to 3.7 dB of the 4, where the bed once there takes 1.6).
 - **`mono(freq)`**: everything under `freq` to the middle. A chorus on a pad or the send
   reverb can leave the two speakers apart in the lows (the liquid kit: side 15 dB under mid
   below 120 Hz, 8 dB at 125 Hz), which a club's subs and a mono phone do not play back. The
@@ -467,12 +471,20 @@ master { in > highpass(25hz) > mono(120hz) > glue(50%) > highshelf(10khz, 1.5db)
 - **Colour** is `saturate(0.3)` or `clip()`. Both work on the level written, before the
   engine's gain, so how hard they work depends on how loud the mix is.
 
-A live edit of the master chain or of a bus's chain makes a new chain; its `glue` and
-`mono` go on from what the old ones held (the first `glue` from the first, the second
-from the second, wherever they now stand), so turning `glue(40%)` into `glue(60%)` moves
-the level over the attack and does not step it, and neither does writing a
-`highpass(25hz)` in front of it. A `glue` in a track's own chain does not carry over:
-an edited track is a new track, and its glue starts from a cold start.
+A live edit of the master chain or of a bus's chain makes a new chain; its `glue` goes
+on from what the old one held (the first `glue` from the first, the second from the
+second, wherever they now stand), so turning `glue(40%)` into `glue(60%)` moves the level
+over the attack and does not step it, and neither does writing a `highpass(25hz)` in front
+of it. An edit of its own `hp=` changes what it hears: it keeps what it is taking and
+measures the song again from a cold start (`hp=0` to `hp=120` on a kick loop at `50%`: the
+bar after the edit takes 2.70 dB at the most against 2.79 settled; carried over, the old
+reference left it at 2.13 for bars). A node written in front of it that moves the level
+(a `gain`, an eq cut) it cannot tell from the song getting louder or quieter: a cut is read
+as a quieter song, and the glue takes less until its reference comes down. A `mono`
+starts from nothing: the old chain plays on for the crossfade and rings out what its own
+`mono` holds, and the two add up to the filter that never stopped. A `glue` in a track's
+own chain does not carry over: an edited track is a new track, and its glue starts from a
+cold start.
 
 The global send returns can carry their own insert chain, applied after the effect and
 before the master. This is where movement on the tail itself goes:
