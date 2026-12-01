@@ -343,6 +343,19 @@ const SOFT_NARROW: f32 = 2.0;
 /// rounded or not, is a corner the first rule judges.)
 const SOFT_UNDER_SOUND: f32 = 1.0;
 
+/// And however much it stands out, a step has to be this tall to be heard
+/// in a song at all: a step at a note change under a sub is often real and
+/// 30-45 dB under it, at -55 to -69 dBFS, and nobody hears it; listing it
+/// hides the few that are heard. Its height is the most any of the three
+/// readings gives (`step`, `soft`, `broad`): a bare step reads its height
+/// on each, a rounded one up to 3 dB less (a voice of -52.7 dBFS cut dead
+/// reads -55.6 dBFS after a lowpass at 5 kHz), so this is a step of about
+/// -53 dBFS.
+const HEARD_STEP_DB: f32 = -56.0;
+/// A part that plays this quietly is not listened to for clicks at all:
+/// nothing in it is heard in the mix.
+const QUIET_PART_DB: f32 = -70.0;
+
 pub struct Click {
     pub frame: usize,
     pub db: f32,
@@ -351,9 +364,13 @@ pub struct Click {
 /// Sudden corners in the wave that are not the start of a note: a note cut
 /// off mid-cycle, a voice stolen, a value jumping instead of gliding.
 pub fn clicks(f: &Frames) -> Vec<Click> {
+    if playing_db(f) < QUIET_PART_DB {
+        return Vec::new();
+    }
     let n = f.len();
     let floor = 10f32.powf(MIN_JUMP_DB / 20.0);
     let step_floor = 10f32.powf(MIN_STEP_DB / 20.0);
+    let heard = 10f32.powf(HEARD_STEP_DB / 20.0);
     let mut out: Vec<Click> = Vec::new();
     for i in 0..n {
         let near = |v: &[f32]| {
@@ -380,11 +397,13 @@ pub fn clicks(f: &Frames) -> Vec<Click> {
         // a compressor grabbing -- and is not heard as anything separate. A
         // step is heard much further down.
         let around = (before.max(after) / 11.0).sqrt();
+        let tall = s.max(r).max(f.broad[i]) >= heard;
         // A step counts under a sound that carries on: a voice ending on
         // its envelope's last hundredth of a decibel is a step too, into
         // silence, 60 dB down, and nobody hears that one.
-        let step = step && s >= around * STEP_UNDER_SOUND && after >= before * STEP_CARRIES_ON;
+        let step = step && tall && s >= around * STEP_UNDER_SOUND && after >= before * STEP_CARRIES_ON;
         let soft = soft
+            && tall
             && r >= around * STEP_UNDER_SOUND
             && after >= before * STEP_CARRIES_ON
             && f.broad[i] <= r * SOFT_NARROW
@@ -570,6 +589,42 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A sub peaking at -26 dBFS whose value jumps by 0.001 (-60 dBFS) at
+    /// half a second, as a note change under it leaves: a real step, 34 dB
+    /// under the sub, and not heard. At -46 dBFS the same step is reported.
+    #[test]
+    fn a_step_too_small_to_hear_under_a_sub_is_not_a_click() {
+        let sub =
+            |step: f32| frames((0..44100).map(move |i| sine(55.0, i) * 0.1 + if i >= 22050 { step } else { 0.0 }));
+        let found = clicks(&sub(0.001));
+        assert!(found.is_empty(), "-60 dBFS: {:?}", found.iter().map(|c| c.frame).collect::<Vec<_>>());
+        let found = clicks(&sub(0.005));
+        assert_eq!(found.len(), 1, "-46 dBFS: {:?}", found.iter().map(|c| c.frame).collect::<Vec<_>>());
+    }
+
+    /// A part that sits at -80 dBFS (a tail far down a return) with one short
+    /// blip in it, under a tenth of its length, stopped dead: a corner, but in a part nothing of which is
+    /// heard. The same blip in a part that plays at -57 dBFS is a click.
+    #[test]
+    fn a_part_too_quiet_to_hear_is_not_listened_to() {
+        let part = |bed: f32| {
+            frames((0..44100).map(move |i| {
+                // 25 ms, faded in over 5 ms and stopped dead
+                let blip = if (22050..22050 + 1100).contains(&i) {
+                    0.012 * ((i - 22050) as f32 / 220.0).min(1.0)
+                } else {
+                    0.0
+                };
+                sine(330.0, i) * 2.0 * bed
+                    + blip * (2.0 * std::f32::consts::PI * 1000.0 * i as f32 / 44100.0 + 1.0).sin()
+            }))
+        };
+        let found = clicks(&part(1e-4));
+        assert!(found.is_empty(), "under -70 dBFS: {:?}", found.iter().map(|c| c.frame).collect::<Vec<_>>());
+        assert!(playing_db(&part(1e-4)) < QUIET_PART_DB);
+        assert!(!clicks(&part(1e-3)).is_empty(), "the same blip in a part at -57 dBFS");
     }
 
     #[test]
