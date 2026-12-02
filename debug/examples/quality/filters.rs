@@ -187,10 +187,16 @@ pub fn run(r: &mut Report) {
         let ir = impulse(|x| f.process(x).low, 1.0);
         let (hz, peak) = top(&|hz| db(response(&ir, hz)), 500.0, 2000.0);
         // The Q the peak shows: its height is the Q, as a ratio.
-        r.over("svf", "highest Q it reaches (resonance 1)", 10f64.powf(peak / 20.0), "Q", 200.0, 50.0);
+        r.info("svf", "highest Q it reaches (resonance 1)", 10f64.powf(peak / 20.0), "Q", "20: its top, by choice");
         r.within("svf", "resonance 1: where the peak is, against 1 kHz", cents(hz / 1000.0), "cents", 5.0, 20.0);
         let ring = dsp::t60(&ir.iter().map(|&v| v as f64).collect::<Vec<_>>()).unwrap_or(f64::NAN);
-        r.over("svf", "resonance 1 at 1 kHz: ring after an impulse, to -60 dB", ring * 1000.0, "ms", 1000.0, 300.0);
+        r.info(
+            "svf",
+            "resonance 1 at 1 kHz: ring after an impulse, to -60 dB",
+            ring * 1000.0,
+            "ms",
+            "a ping that ends",
+        );
     }
     // The top of its resonance is 1, and there it does not sing: what is left
     // of a click four seconds on. (For a while the range went on to 1.2 and
