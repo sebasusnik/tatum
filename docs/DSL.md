@@ -1230,8 +1230,8 @@ phaser(0.5, bars=4) as ph`, `vowel(a, o, bars=2)`, `capture`, beside the filters
 `saturate`, `chorus` and the rest. Inside an instrument it is one per voice, it starts
 again with each note, and it has one channel, as a voice has: the stereo ones play their
 left side. A sweep written in bars (`phaser(0.5, bars=4)`) follows the song's tempo there
-as in a chain, starting from the top with each note; a filter's `lfo_bars=` does not yet
-inside an instrument, where it sweeps at 0.25 Hz at any tempo (write `lfo_hz=`). So `autopan` and `panenv`, which only move a sound between left and right,
+as in a chain, starting from the top with each note, and so does a filter's `lfo_bars=`.
+So `autopan` and `panenv`, which only move a sound between left and right,
 pass it through untouched there, and `autowah` holds its filter where it starts instead
 of following the level; those three belong after the track's `out`, where an effect is
 one for the whole track, in stereo.
