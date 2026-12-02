@@ -2,7 +2,7 @@ extern crate alloc;
 use alloc::boxed::Box;
 
 use crate::graph::{GraphTemplate, MAX_GRAPH_NODES};
-use crate::graph::node::NodeKind;
+use crate::graph::node::{NodeKind, NodeSpec};
 use crate::math;
 use crate::{BLOCK_SIZE, MAX_VOICES};
 
@@ -360,6 +360,25 @@ impl Instrument {
         self.voices[idx].strike = hit;
         self.voices[idx].source = source;
         self.hits = self.hits.wrapping_add(1);
+        // Each oscillator somewhere along its drift, another place for each
+        // note: made anew with the note, it would begin the walk again from
+        // the note itself, the same curve every time. The place goes by the
+        // moment of the song and the note, not by how many notes came
+        // before: a track that sat out a scene comes back to the drift a
+        // track that never left has. Oscillators in step with each other
+        // (one modulating or syncing another) share one walk: a ratio a few
+        // cents off is another timbre, not a detune.
+        let moment = crate::rng::stir(self.clock, note as u32);
+        for i in 0..self.template.osc_count as usize {
+            let n = self.template.osc_nodes[i] as usize;
+            if let (Some(NodeKind::Osc(osc)), NodeSpec::Osc { drift_seed, .. }) =
+                (self.voices[idx].nodes[n].as_deref_mut(), &self.template.specs[n])
+            {
+                let walk = if self.template.locked_mask & (1 << n) != 0 { 0x2ff } else { *drift_seed };
+                osc.osc.start_drift(crate::rng::stir(walk, moment), 1.0);
+            }
+        }
+
         // A drum node that sways is made again for its hit number, in its own box.
         for i in 0..self.template.node_count as usize {
             let spec = &self.template.specs[i];

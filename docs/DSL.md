@@ -353,11 +353,11 @@ master { in > eq(low=1.5, mid=1.0, high=1.2) > compressor(-10, ratio=4, attack=2
 
 | effect | arguments | notes |
 |--------|-----------|-------|
-| `saturate(drive)` / `drive(drive)` | drive gain, 1.0 = mild | tanh soft clip |
+| `saturate(drive)` / `drive(drive)` | drive gain, 1.0 = mild | tanh soft clip. It and `clip` run at four times the sample rate and come out 3.4 samples late: their own `wet=` blends in step (the dry side is made as late), but inside an instrument a wire that goes round one and is mixed back with it combs (9 dB down at 5 kHz at equal levels) |
 | `gain(amount)` | linear multiplier | |
 | `lowpass(cutoff_hz, resonance)` / `highpass` / `bandpass` | Hz, 0..1 (Q 0.5..20: 0.05 is gentle, 0.3 is already a +15 dB peak) | options: envelope `ea= ed= es= er= edepth=` (seconds, level, Hz); LFO `lfo_bars=` or `lfo_hz=` with `lfo_depth=` in Hz, e.g. `lowpass(800, 0.6, lfo_bars=2, lfo_depth=600)` |
-| `ladder(cutoff_hz, resonance)` | Hz, 0..1 | Moog-style 4-pole, same envelope and LFO options |
-| `svf(cutoff_hz, resonance, morph=)` | Hz, 0..1, 0..1 | Oberheim SEM-style 12 dB state-variable: `morph` 0 lowpass, 0.5 notch, 1 highpass; the word `bandpass` makes it the bandpass. Same envelope and LFO options |
+| `ladder(cutoff_hz, resonance)` | Hz, 0..1 | Moog-style 4-pole, same envelope and LFO options. The cutoff is where it resonates (and 12 dB down with no resonance); at resonance 1 it sings there by itself |
+| `svf(cutoff_hz, resonance, morph=)` | Hz, 0..1.2, 0..1 | Oberheim SEM-style 12 dB state-variable: `morph` 0 lowpass, 0.5 notch, 1 highpass; the word `bandpass` makes it the bandpass. Resonance reads as the biquads' up to 1 (a Q of 20) and goes on from there: a much longer ring at 1.05 and 1.1 (Q 37, 133), and from 1.12 to 1.2 it sings at the cutoff by itself. Same envelope and LFO options |
 | `autopan(depth, bars=)` | 0..1, bars | slow stereo movement, `autopan(0.6, bars=4)`; `hz=` for a free rate |
 | `phaser(mix, bars=, stages=, feedback=, depth=)` | 0..1, bars, 2..12, 0..0.9, 0..1 | swept allpass phaser, the liquid pad effect: `phaser(0.5, bars=4)` |
 | `autowah(sens, base=, range=, peak=, attack=, release=, down=, wobble=, wobble_hz=)` | 0..1, Hz, Hz, 0..1, ms, ms, 0/1, Hz, Hz | envelope filter: the signal sweeps a resonant filter with its own loudness, no LFO. Add `lowpass`, `bandpass` or `highpass` as a word for the mode: `autowah(0.8, base=250, range=2500, peak=0.8, bandpass)`. `wobble` makes each hit ring the cutoff back and forth |
@@ -370,7 +370,7 @@ master { in > eq(low=1.5, mid=1.0, high=1.2) > compressor(-10, ratio=4, attack=2
 | `eq(low=, mid=, high=)` | dB per band (200Hz, 1kHz, 8kHz) | |
 | `bell(freq, gain, q)` | Hz, dB -24..24, 0.1..18 | parametric bell at any frequency: `bell(300hz, -4db, 1.5)` takes the box out of a kick |
 | `lowshelf(freq, gain)` / `highshelf(freq, gain)` | Hz, dB | shelves at any corner: `lowshelf(60hz, 2db)`, `highshelf(6khz, -2db)` |
-| `clip(drive, ceiling=)` | 0.1..20, dB -24..0 | hard clipper, antialiased: under the ceiling nothing changes, over it is cut flat. The density of a club kick |
+| `clip(drive, ceiling=, exact=)` | 0.1..20, dB -24..0, 0 or 1 | hard clipper, antialiased: under the ceiling nothing changes level, over it is cut flat. The density of a club kick. The ceiling is where it cuts, not a bound on the samples: a kick or a bass stays within 0.3 dB of it, a bright square tops it by 2 to 3 dB, noise and hats by 6 to 9. `exact=1` holds every sample under it and folds back like a plain clip on bright sound |
 | `transient(attack, sustain)` | dB -24..24 each | the hit and the tail turned up or down whatever the level; a steady tone passes |
 | `tilt(amount)` | -1..1, negative = darker | one-knob tilt EQ |
 | `delay(1/8, feedback, wow=, flutter=)` | note division, 0..1, 0..1, 0..1 | tempo-synced delay inside a chain; `wow` and `flutter` as below |
@@ -979,6 +979,65 @@ it every state carried a copy of the whole rig — 4100 lines for a twenty-step
 set, of which 11 changed between one step and the next, and editing the rig
 orphaned all twenty. The same set written as `use` plus overrides is 416 lines
 and renders identically.
+
+### The ladder's cutoff
+
+`ladder(cutoff, resonance)` and the `bass` module's filter are one filter, and its `cutoff`
+is where its four poles are: where it resonates, where it sings by itself at resonance 1
+(within a cent, at any sample rate), and 12 dB down when there is no resonance (it is 3 dB
+down at 0.43 of the cutoff, as four poles in a row are). That holds at every cutoff with a
+resonance of 0.25 or more, and up to 10 kHz with less. With no resonance, from 10 kHz to
+the 20 kHz the range ends at the poles go further than written, to past the top of the
+band, so that the end of the range is the filter open (1 dB down at 6.6 kHz, 4.7 dB at
+15 kHz, where poles at 20 kHz leave it 3 and 12 dB down): there a cutoff says how open the
+filter is. Between no resonance and 0.25 they go part of the way, less the more resonance
+there is (0.4 of it at 0.05, an eighth at 0.1). With resonance the filter has to ring where
+the cutoff says, so nothing is moved, and its top is the one four poles at the cutoff
+give: at resonance 0.5 and a cutoff of 20 kHz the band sits 10 dB down (the resonance takes
+it, as at any cutoff: 8.2 dB at 10 kHz) with the peak above it, and 15 kHz is 0.5 dB down.
+
+Songs written before this was so were heard through a filter whose poles sat at about 1.87
+times the number written, and whose resonance stopped short of singing. To hear such a
+song about as it was, everything that adds up to the cutoff in Hz is multiplied by 1.87
+and every resonance by 0.93:
+
+| what | where it is written | becomes |
+|---|---|---|
+| cutoff in Hz | `cutoff 400hz` on a `bass`, `ladder(400, ...)`, a step's `cutoff=`, an `auto` or `set` in Hz | × 1.87 |
+| cutoff as a knob, 0..1 | `cutoff 0.5`, an `auto bass.cutoff 0.3 > 0.7`, a MIDI knob's range | + 0.09 (the curve is 20 Hz × 1000^knob) |
+| envelope depth | `cutoff_env` on a `bass` (as a knob: + 0.10), `edepth=` on a `ladder`, a step's `edepth=` | × 1.87 |
+| key tracking | `keytrack` on a `bass` (it adds the note's frequency times this) | × 1.87 |
+| a `ladder`'s own LFO | `lfo_depth=`, in Hz | × 1.87 |
+| resonance | `resonance`, a step's `resonance=`, an `auto` | × 0.93 |
+
+A `bass`'s `lfo_depth` to its cutoff is in octaves and stays as it is.
+
+It is a rule of thumb, not an identity, and these are its limits:
+
+- **How close.** Measured on bass tracks soloed, the rewritten song against its old
+  render, level over any 50 ms of the first 16 bars: with resonance 0.5
+  (`examples/techno_robot.synth`) 0.2 dB at worst and every octave band within 0.1 dB but
+  2 and 4 kHz (-0.8 dB); with resonance 0.8 automated to 0.9 (`examples/breaks.synth`)
+  0.7 dB at worst, the 8 kHz band 2 dB down; an acid line at resonance 0.82 with its
+  cutoff automated (`examples/acid_arp.synth`) 1.9 dB at worst, 0.7 dB at the median.
+- **Why not closer.** The old filter's poles were not at one multiple of the cutoff: 1.83
+  times it at 100 Hz, 1.9 to 2.1 over 2 kHz, 2.35 at 8 kHz. And the same resonance number
+  made a lower peak then (at 0.9: +20 dB, now +31.6 at 1 kHz), by an amount that moved
+  with the cutoff: 0.93 is right at low cutoffs, 0.8 around 1 kHz for a resonance near the
+  top of its range, 0.7 at 4 kHz. A line that sweeps its cutoff passes through all of
+  those.
+- **What cannot be written.** `cutoff_env` ends at 8 kHz, so a depth written over
+  4.28 kHz has no equivalent (`examples/shiva_circuit.synth`'s sitar and
+  `sets/hiperespacio/_t10.synth`'s scream, 5 kHz each); `keytrack` ends at 1, so one over
+  0.53 has none; a resonance over 0.93 times the old top does not exist either, the old
+  filter never sang.
+- **Over 10 kHz.** A sound with a resonance under 0.25 whose old cutoff, envelope and key
+  tracking together went over 5.3 kHz lands, times 1.87, where the new filter opens faster
+  than written: it comes out brighter than the rule says, not darker. With more resonance
+  the rule holds to the top.
+
+No song in the repository has been rewritten this way: they play darker than they did, by
+about 0.9 octave at 100 Hz to 1.26 at 8 kHz, until someone decides.
 
 ## Recipes
 

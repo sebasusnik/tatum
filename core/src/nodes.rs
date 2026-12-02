@@ -178,7 +178,22 @@ const FILTER_POS: &[Arg] = &[
     // 0.01 is flat, 0.1 is already a 2.5 dB bump, 0.3 is a clear whistle. The
     // default used to be 0.5, which is a Q of 10 -- a resonant filter for
     // anyone who just wrote `lowpass(2000)`.
-    arg!("resonance", 0.0, 1.0, 0.01, "0.01 is flat, 0.1 a bump, 0.3 a whistle, 1 self-oscillation (Q = 0.5 + n*19.5)"),
+    arg!("resonance", 0.0, 1.0, 0.01, "0.01 is flat, 0.1 a bump, 0.3 a whistle, 1 a Q of 20 (Q = 0.5 + n*19.5); it does not sing: `svf` and `ladder` do"),
+];
+const LADDER_POS: &[Arg] = &[
+    arg!("cutoff", 20.0, 20000.0, 1000.0, "Hz: where it resonates, and 12 dB down with no resonance; from 10 kHz up it opens faster than written, and 20 kHz is wide open (1 dB down at 6.6 kHz, 4.7 dB at 15 kHz)"),
+    arg!(
+        "resonance",
+        0.0,
+        1.0,
+        0.01,
+        "0 none, 0.3 a bump of 3 dB, 0.5 of 8 dB, 0.9 a whistle, 1 sings at the cutoff by itself"
+    ),
+];
+const SVF_POS: &[Arg] = &[
+    arg!("cutoff", 20.0, 20000.0, 1000.0, "Hz"),
+    // As the biquads' up to 1; the svf alone goes on from there.
+    arg!("resonance", 0.0, crate::primitives::filter::SVF_RESONANCE_TOP, 0.01, "0.01 is flat, 0.1 a bump, 0.3 a whistle, 1 a Q of 20 (Q = 0.5 + n*19.5 up to there); past 1 the ring grows much longer (Q 37 at 1.05, 133 at 1.1) and from 1.12 to 1.2 it sings at the cutoff by itself"),
 ];
 const OSC_POS: &[Arg] = &[arg!("freq", 1.0, 20000.0, 440.0, "base frequency in Hz; notes retune it")];
 const PULSE_WIDTH: Arg =
@@ -316,10 +331,10 @@ pub const NODES: &[NodeDefSpec] = &[
     NodeDefSpec { name: "highpass", aliases: &[], category: Category::Filter, positional: FILTER_POS, named: FILTER_ENV,
         waveform: false, rhythm: false, in_chains: true, doc: "12 dB biquad highpass; use it to keep pads out of the sub." },
     NodeDefSpec { name: "bandpass", aliases: &[], category: Category::Filter, positional: FILTER_POS, named: FILTER_ENV,
-        waveform: false, rhythm: false, in_chains: true, doc: "Biquad bandpass." },
-    NodeDefSpec { name: "ladder", aliases: &[], category: Category::Filter, positional: FILTER_POS, named: FILTER_ENV,
-        waveform: false, rhythm: false, in_chains: true, doc: "Moog-style 4-pole ladder lowpass with drive." },
-    NodeDefSpec { name: "svf", aliases: &[], category: Category::Filter, positional: FILTER_POS, named: SVF_NAMED,
+        waveform: false, rhythm: false, in_chains: true, doc: "Biquad bandpass, as wide as its Q says wherever it sits and at any sample rate (a band of Q 6 is `cutoff / 6` Hz wide between its -3 dB points)." },
+    NodeDefSpec { name: "ladder", aliases: &[], category: Category::Filter, positional: LADDER_POS, named: FILTER_ENV,
+        waveform: false, rhythm: false, in_chains: true, doc: "Moog-style 4-pole ladder lowpass with drive. `cutoff` is where its four poles are: 12 dB down there with no resonance (3 dB down at 0.43 of it), and where it resonates; at resonance 1 it sings at the cutoff by itself. It runs at four times the sample rate." },
+    NodeDefSpec { name: "svf", aliases: &[], category: Category::Filter, positional: SVF_POS, named: SVF_NAMED,
         waveform: true, rhythm: false, in_chains: true,
         doc: "Oberheim SEM-style 12 dB state-variable filter: `morph=` turns it from lowpass (0) through a notch (0.5) to highpass (1), and the word `bandpass` makes it the bandpass instead. Its cutoff can move at audio rate and stay finite, which is what the `cutoff` port needs from an oscillator; it is not level-safe there: a fast modulator through a `gain` of several octaves onto noise or other broadband sound can raise the output many times over (17 times the static filter's peak, measured with noise and a square two octaves up at `gain(10)`, resonance 1), so keep the depth to an octave or two or turn the voice down: `svf(400, 0.4, morph=0.2)`." },
     NodeDefSpec { name: "mix", aliases: &[], category: Category::Util, positional: &[], named: &[],
@@ -329,7 +344,7 @@ pub const NODES: &[NodeDefSpec] = &[
         waveform: false, rhythm: false, in_chains: true, doc: "Linear gain. Inside an instrument its `amount` port lets a control signal move it." },
     NodeDefSpec { name: "saturate", aliases: &["drive"], category: Category::Effect,
         positional: &[arg!("drive", 0.0, 10.0, 1.0, "input gain into the tanh; 0.3 warm, 2 heavy")], named: &[],
-        waveform: false, rhythm: false, in_chains: true, doc: "tanh soft clipping." },
+        waveform: false, rhythm: false, in_chains: true, doc: "tanh soft clipping, run at four times the sample rate so that what it makes past the top of the band does not fold back. It lifts quiet sound (`tanh(x * drive) / tanh(drive)`: +2.4 dB at drive 1, +9.6 dB at drive 3) and leaves an offset from a lopsided wave." },
     NodeDefSpec { name: "chorus", aliases: &[], category: Category::Effect,
         positional: &[arg!("mix", 0.0, 1.0, 0.3, "wet amount")], named: &[],
         waveform: false, rhythm: false, in_chains: true, doc: "Stereo chorus." },
@@ -372,9 +387,10 @@ pub const NODES: &[NodeDefSpec] = &[
         waveform: false, rhythm: false, in_chains: true, doc: "High shelf at any frequency: `highshelf(5khz, -3db)`." },
     NodeDefSpec { name: "clip", aliases: &[], category: Category::Effect,
         positional: &[arg!("drive", 0.1, 20.0, 1.0, "gain into the ceiling; 2 clips 6 dB off the peaks")],
-        named: &[arg!("ceiling", -24.0, 0.0, 0.0, "dB where it cuts")],
+        named: &[arg!("ceiling", -24.0, 0.0, 0.0, "dB where it cuts"),
+                 arg!("exact", 0.0, 1.0, 0.0, "1 cuts once more at the sample rate itself, so that no sample tops the ceiling; what that last cut makes folds back (see the description)")],
         waveform: false, rhythm: false, in_chains: true,
-        doc: "Hard clipper, antialiased: everything under the ceiling passes untouched, what goes over is cut flat. The density of a club kick: `clip(2)`, then level it after. `saturate` rounds instead of cutting." },
+        doc: "Hard clipper, antialiased (four times the sample rate): everything under the ceiling passes at its level, what goes over is cut flat. The density of a club kick: `clip(2)`, then level it after. `saturate` rounds instead of cutting. What comes out has no harmonics past the top of the band and its phase is not kept near the top of it, so the samples are not held under the ceiling: a low wave (a kick, a bass) stays within 0.3 dB of it, a wave driven to a square tops it by 2 to 3 dB from 1 kHz up, and noise or a hat by 6 to 9 dB, cut or not. The output stage holds the peak of the song. `exact=1` holds every sample under the ceiling with one more cut, which folds back like a plain clip wherever it has work to do: a 5 kHz sine at drive 4 goes from -73 dBc to -24 dBc of tones that are no harmonic of it, a 100 Hz one stays clean." },
     NodeDefSpec { name: "transient", aliases: &[], category: Category::Effect,
         positional: &[arg!("attack", -24.0, 24.0, 0.0, "dB on the hit"), arg!("sustain", -24.0, 24.0, 0.0, "dB on the tail")], named: &[],
         waveform: false, rhythm: false, in_chains: true,

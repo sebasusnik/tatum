@@ -221,7 +221,7 @@ fn main() {
     }
 
     type Section = (&'static str, fn(&mut Report));
-    let sections: [Section; 9] = [
+    let sections: [Section; 10] = [
         ("oscillators", sources::oscillators),
         ("filters", filters::run),
         ("envelopes", sources::envelopes),
@@ -231,11 +231,14 @@ fn main() {
         ("reverb", reverb::run),
         ("voices", mixing::voices),
         ("modules", mixing::modules),
+        // Timings: they depend on the machine and on what else it is doing,
+        // so they run only when asked for by name, `--only cpu`.
+        ("cpu", mixing::cpu),
     ];
     let mut report = Report::default();
     let started = std::time::Instant::now();
     for (name, run) in sections {
-        if only.as_deref().is_none_or(|o| name.starts_with(o)) {
+        if only.as_deref().map_or(name != "cpu", |o| name.starts_with(o)) {
             run(&mut report);
         }
     }

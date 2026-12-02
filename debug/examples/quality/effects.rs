@@ -47,7 +47,7 @@ pub fn nonlinear(r: &mut Report) {
 
     // saturate: aliasing of a high sine, its level, and DC.
     for drive in [1.0f32, 3.0, 10.0] {
-        let s = Saturator::new(drive);
+        let mut s = Saturator::new(drive);
         for hz in probes() {
             let x: Vec<f32> = dsp::sine(hz, 0.9, N).into_iter().map(|v| s.process(v)).collect();
             r.under(
@@ -61,7 +61,7 @@ pub fn nonlinear(r: &mut Report) {
         }
     }
     for drive in [1.0f32, 3.0] {
-        let s = Saturator::new(drive);
+        let mut s = Saturator::new(drive);
         let quiet: Vec<f32> = dsp::sine(1000.0, 0.01, 8192).into_iter().map(|v| s.process(v)).collect();
         let loud: Vec<f32> = dsp::sine(1000.0, 0.9, 8192).into_iter().map(|v| s.process(v)).collect();
         r.info(
@@ -79,7 +79,7 @@ pub fn nonlinear(r: &mut Report) {
             "0 = level kept",
         );
     }
-    let s = Saturator::new(3.0);
+    let mut s = Saturator::new(3.0);
     let x: Vec<f32> = lopsided(N).into_iter().map(|v| s.process(v)).collect();
     r.under("saturate", "drive 3: DC left by a lopsided wave", db(dsp::mean(&x)), "dBFS", -60.0, -40.0);
 

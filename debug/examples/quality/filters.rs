@@ -114,6 +114,8 @@ pub fn run(r: &mut Report) {
     let bp_width = |fc: f64| {
         let mut f = BiquadFilter::new(SAMPLE_RATE);
         f.set_params(FilterType::BandPass, fc as f32, 0.3);
+        // As a `bandpass(...)` written in a song is made.
+        f.match_analog_band();
         let ir = impulse(|x| f.process(x), 1.0);
         let curve = |hz: f64| db(response(&ir, hz));
         (width(&curve, fc, 3.0), top(&curve, fc / 2.0, (fc * 2.0).min(0.98 * NYQ)).0)
@@ -190,6 +192,48 @@ pub fn run(r: &mut Report) {
         let ring = dsp::t60(&ir.iter().map(|&v| v as f64).collect::<Vec<_>>()).unwrap_or(f64::NAN);
         r.over("svf", "resonance 1 at 1 kHz: ring after an impulse, to -60 dB", ring * 1000.0, "ms", 1000.0, 300.0);
     }
+    // Past resonance 1, where only the svf goes: how high the peak, how long
+    // the ring, and at the top the note it holds by itself.
+    for res in [1.05f32, 1.1] {
+        let mut f = SvfFilter::new(SAMPLE_RATE);
+        f.set_params(1000.0, res);
+        // A small impulse: over 1 the damping grows with the level.
+        let ir: Vec<f32> = impulse(|x| f.process(x).low, 1e-4);
+        let (_, peak) = top(&|hz| db(response(&ir, hz)), 500.0, 2000.0);
+        let flat = db(response(&ir, 50.0));
+        r.info(
+            "svf",
+            &format!("resonance {res}: the Q its peak shows"),
+            10f64.powf((peak - flat) / 20.0),
+            "Q",
+            "20 at 1",
+        );
+    }
+    for fc in [100.0f64, 1000.0, 4000.0] {
+        let mut f = SvfFilter::new(SAMPLE_RATE);
+        f.set_params(fc as f32, tatum_core::primitives::filter::SVF_RESONANCE_TOP);
+        f.process(0.01);
+        let x: Vec<f32> = (0..secs(4.0)).map(|_| f.process(0.0).low).collect();
+        let tail = &x[x.len() - (1 << 15)..];
+        let level = dsp::peak(tail);
+        if level > 1e-3 {
+            let p = partials(tail, fc, 0.3);
+            r.within(
+                "svf",
+                &format!("{fc:.0} Hz, resonance 1.2: pitch it sings at"),
+                cents(p.f0 / fc),
+                "cents",
+                10.0,
+                50.0,
+            );
+            if fc == 1000.0 {
+                r.info("svf", "1000 Hz, resonance 1.2: level it sings at", db(level), "dBFS", "");
+                r.info("svf", "1000 Hz, resonance 1.2: its harmonics", p.thd_db, "dBc", "a sine: under -30");
+            }
+        } else {
+            r.yes("svf", &format!("{fc:.0} Hz, resonance 1.2: self-oscillates"), false, "it sings");
+        }
+    }
 
     // ── The ladder ──
     // Small signal first: an impulse a thousandth of full scale stays on the
@@ -201,7 +245,11 @@ pub fn run(r: &mut Report) {
         let ir = impulse(|x| f.process(x), 1e-3);
         let curve = |hz: f64| db(response(&ir, hz));
         // Four poles at the cutoff are 12 dB down there.
-        let flat = curve((fc / 20.0).max(40.0));
+        // The passband, read low in it: a twentieth of the cutoff, or 40 Hz
+        // where that is under the DC blocker, with what four poles at the
+        // cutoff have already taken there added back.
+        let low = (fc / 20.0).max(40.0);
+        let flat = curve(low) + 40.0 * (1.0 + (low / fc) * (low / fc)).log10();
         if let Some(hz) = crossing(&curve, fc / 8.0, (fc * 6.0).min(0.99 * NYQ), flat - 3.01) {
             r.info("ladder", &format!("{fc:.0} Hz, no resonance: where it is 3 dB down"), hz, "Hz", "");
         }

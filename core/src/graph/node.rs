@@ -391,6 +391,8 @@ pub enum NodeSpec {
     Clip {
         drive: f32,
         ceiling: f32,
+        /// Cut again at the sample rate itself: nothing tops the ceiling.
+        exact: bool,
     },
     /// Transient shaper: attack and sustain in dB.
     Transient {
@@ -550,6 +552,9 @@ impl NodeSpec {
                 f.set_params(filter_type, cutoff, resonance);
                 let mut fr = BiquadFilter::new(SAMPLE_RATE);
                 fr.set_params(filter_type, cutoff, resonance);
+                // A band written in a song is as wide as its Q says.
+                f.match_analog_band();
+                fr.match_analog_band();
                 let mut env = Envelope::new(SAMPLE_RATE);
                 env.set_adsr(env_attack, env_decay, env_sustain, env_release);
                 NodeKind::Biquad(ModBiquad {
@@ -708,7 +713,11 @@ impl NodeSpec {
             NodeSpec::ParamEq { band, freq, gain_db, q } => {
                 NodeKind::ParamEq(ParamEq::new(band, freq, gain_db, q, SAMPLE_RATE))
             }
-            NodeSpec::Clip { drive, ceiling } => NodeKind::Clip(Clipper::new(drive, ceiling)),
+            NodeSpec::Clip { drive, ceiling, exact } => {
+                let mut c = Clipper::new(drive, ceiling);
+                c.set_exact(exact);
+                NodeKind::Clip(c)
+            }
             NodeSpec::Transient { attack_db, sustain_db } => {
                 NodeKind::Transient(Transient::new(attack_db, sustain_db, SAMPLE_RATE))
             }
@@ -1196,6 +1205,8 @@ struct OscMods {
     sync: Option<f32>,
     /// The sync input one sample ago, to see it cross zero.
     sync_prev: f32,
+    /// The master as it came in, one and two samples ago.
+    sync_in: [f32; 2],
     /// A DC blocker on the way out. A synced cycle cut short, or a carrier
     /// sped up and slowed down in step with its own phase, no longer averages
     /// to zero; an analog synth's output is AC-coupled, and this is that.
@@ -1302,6 +1313,16 @@ impl NoteOsc {
     /// oscillator smooths its own edges, a polyBLEP spread over the sample
     /// before and the sample after, which is why this runs one sample late.
     fn next_synced(&mut self, sync: f32) -> f32 {
+        // The master is looked at through a three-sample mean (a quarter, a
+        // half, a quarter): an oscillator made at four times the rate and
+        // filtered down carries a ripple at the very top of the band after
+        // each of its edges, a hundredth of its height, and read as it comes
+        // that moved the moment it is seen to cross zero by a quarter of a
+        // sample, differently every cycle. The mean has nothing left there,
+        // keeps a ramp a ramp, and is a sample late, which a sync cannot tell.
+        let raw = sync;
+        let sync = 0.25 * raw + 0.5 * self.mods.sync_in[0] + 0.25 * self.mods.sync_in[1];
+        self.mods.sync_in = [raw, self.mods.sync_in[0]];
         let prev = self.mods.sync_prev;
         self.mods.sync_prev = sync;
         let mut before = self.mods.pending;
@@ -1321,9 +1342,9 @@ impl NoteOsc {
             self.osc.set_phase(after * inc);
             before += 0.5 * jump * after * after;
             let left = 1.0 - after;
-            self.osc.next_sample() - 0.5 * rest * left * left
+            self.osc.next_sample_plain() - 0.5 * rest * left * left
         } else {
-            self.osc.next_sample()
+            self.osc.next_sample_plain()
         };
         self.mods.pending = now;
         before
@@ -2102,6 +2123,29 @@ impl AsMut<NodeKind> for NodeKind {
 }
 
 impl NodeKind {
+    /// True for the nodes that run at four times the rate (`saturate`,
+    /// `clip`): the way up and down again makes their output a few samples
+    /// late, and not the same few at every frequency.
+    #[inline]
+    pub fn is_late(&self) -> bool {
+        matches!(self, NodeKind::Saturator(_) | NodeKind::Clip(_))
+    }
+
+    /// For such a node, the sound it was last given brought down the same
+    /// way with nothing done to it: as late as its output at every
+    /// frequency. Blended with the sound as it went in the output would comb
+    /// (half and half: a notch at 6.5 kHz), so a chain's dry/wet blend takes
+    /// this for its dry side, at any wet. `None` for every other node, whose
+    /// dry side is the sound itself.
+    #[inline]
+    pub fn late_dry(&mut self) -> Option<(f32, f32)> {
+        match self {
+            NodeKind::Saturator(s) => Some(s.dry_stereo()),
+            NodeKind::Clip(c) => Some(c.dry_stereo()),
+            _ => None,
+        }
+    }
+
     /// Process one sample. Reads from `inputs` (gathered from connected nodes).
     #[inline]
     pub fn process(&mut self, inputs: &[f32; MAX_NODE_INPUTS], input_count: u8) -> f32 {
@@ -2227,7 +2271,7 @@ impl NodeKind {
             NodeKind::Clip(c) => c.process_stereo(l, r),
             NodeKind::Transient(t) => t.process_stereo(l, r),
             NodeKind::Bitcrusher(bc) => bc.process_stereo(l, r),
-            NodeKind::Saturator(sat) => (sat.process(l), sat.process(r)),
+            NodeKind::Saturator(sat) => sat.process_stereo(l, r),
             NodeKind::Gain(g) => (l * *g, r * *g),
             NodeKind::SwungGain { amount, by } => {
                 let g = *amount * (1.0 + *by).max(0.0);
@@ -2615,7 +2659,7 @@ impl NodeKind {
             NodeKind::Ladder(m) => m.reset(),
             NodeKind::Svf(m) => m.reset(),
             NodeKind::Mix | NodeKind::Gain(_) | NodeKind::SwungGain { .. } | NodeKind::Vca | NodeKind::Output => {}
-            NodeKind::Saturator(_) => {}
+            NodeKind::Saturator(s) => s.reset(),
             NodeKind::Chorus(c) => c.reset(),
             NodeKind::Bitcrusher(bc) => bc.reset(),
             NodeKind::Compressor(comp) => comp.reset(),
@@ -2663,7 +2707,8 @@ mod renew_tests {
         renews_like_new(NodeSpec::Chorus { mix: 0.5 });
         renews_like_new(NodeSpec::Saturator { drive: 2.0 });
         renews_like_new(NodeSpec::ParamEq { band: Band::Bell, freq: 300.0, gain_db: -6.0, q: 2.0 });
-        renews_like_new(NodeSpec::Clip { drive: 4.0, ceiling: 0.7 });
+        renews_like_new(NodeSpec::Clip { drive: 4.0, ceiling: 0.7, exact: false });
+        renews_like_new(NodeSpec::Clip { drive: 4.0, ceiling: 0.7, exact: true });
         renews_like_new(NodeSpec::Transient { attack_db: 6.0, sustain_db: -6.0 });
         renews_like_new(NodeSpec::Kick {
             note: 55.0,

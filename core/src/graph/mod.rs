@@ -76,6 +76,12 @@ pub struct GraphTemplate {
     /// the tempo: a `phaser`, `vowel` or `autopan` with `bars=`. 0 for a
     /// graph without them.
     pub tempo_mask: u32,
+    /// One bit per oscillator that stays in step with the others: one that
+    /// modulates another's frequency or syncs it, or is so modulated, where a
+    /// ratio a few cents off is a different timbre and not a detune; and one
+    /// with a pitch envelope, whose attack is its start. These share one
+    /// drift, so the voice drifts and the ratio holds.
+    pub locked_mask: u32,
     /// Samples a note written `~note` takes to slide to its pitch without
     /// starting again; 0, the instrument does not slide and the note starts
     /// anew. From an oscillator's `glide=`.
@@ -454,6 +460,44 @@ impl GraphBuilder {
             }
         });
 
+        let mut locked_mask = 0u32;
+        for (i, spec) in self.specs[..node_count as usize].iter().enumerate() {
+            if let NodeSpec::Osc { pitch_env, .. } = spec {
+                if *pitch_env != 0.0 {
+                    locked_mask |= 1 << i;
+                }
+            }
+        }
+        // Whatever reaches an `fm` or a `sync` port, through however many
+        // nodes, and the oscillator it lands on.
+        let mut stack = [0u8; MAX_GRAPH_NODES];
+        let mut seen = 0u32;
+        for dst in 0..node_count as usize {
+            for e in &self.edges[dst][..self.input_counts[dst] as usize] {
+                if e.is_connected() && (e.port == port::FM || e.port == port::SYNC) {
+                    locked_mask |= 1 << dst;
+                    let mut top = 0;
+                    if seen & (1 << e.src_node) == 0 {
+                        seen |= 1 << e.src_node;
+                        stack[top] = e.src_node;
+                        top += 1;
+                    }
+                    while top > 0 {
+                        top -= 1;
+                        let n = stack[top] as usize;
+                        for up in &self.edges[n][..self.input_counts[n] as usize] {
+                            if up.is_connected() && seen & (1 << up.src_node) == 0 {
+                                seen |= 1 << up.src_node;
+                                stack[top] = up.src_node;
+                                top += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        locked_mask |= seen;
+
         let mut mod_masks = [0u16; MAX_GRAPH_NODES];
         for (mask, (edges, &count)) in mod_masks.iter_mut().zip(self.edges.iter().zip(self.input_counts.iter())) {
             for e in &edges[..count as usize] {
@@ -484,6 +528,7 @@ impl GraphBuilder {
             random_mask,
             tempo_mask,
             glide_samples: 0,
+            locked_mask,
         })
     }
 }
