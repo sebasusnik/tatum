@@ -729,7 +729,7 @@ pub const FM_PARAMS: &[ParamSpec] = &[
         ParamId::Fm(FmParam::Spread),
         Range::Unit,
         0.0,
-        "How far across the field a chord's notes sit, 0 all in the middle: always as far left as right, two notes a pair, a third in the middle, each further pair further out (at 100%: 40%, 70%, all the way), and a note struck alone takes the next place in turn, the middle first. The mono sum of the voices is what it is without it, and under 120 Hz the side falls away and never puts a note on the other side. Changed while notes sound, it is for the notes to come: a note that sounds stays where it is"
+        "How far across the field a chord's notes sit, 0 all in the middle: always as far left as right, two notes a pair, a third in the middle, each further pair further out (at 100%: 40%, 70%, all the way); one note alone is in the middle, and a chord sits the same way every time it is struck. The mono sum of the voices is what it is without it, and under 120 Hz the side falls away and never puts a note on the other side. Changed while notes sound, it is for the notes to come: the change moves no note that sounds. (A note joining a chord can: the one the new count leaves no place for, the middle note of three when a fourth comes, moves to its place over 50 ms)"
     ),
 ];
 
@@ -816,7 +816,7 @@ pub const KEYS_PARAMS: &[ParamSpec] = &[
         ParamId::Keys(KeysParam::Spread),
         Range::Unit,
         0.0,
-        "How far across the field a chord's notes sit, 0 all in the middle: always as far left as right, two notes a pair, a third in the middle, each further pair further out (at 100%: 40%, 70%, all the way), and a note struck alone takes the next place in turn, the middle first. The mono sum of the voices is what it is without it, and under 120 Hz the side falls away and never puts a note on the other side. Changed while notes sound, it is for the notes to come: a note that sounds stays where it is. Not in `voice_mode unison`, which pans its eight voices by itself"
+        "How far across the field a chord's notes sit, 0 all in the middle: always as far left as right, two notes a pair, a third in the middle, each further pair further out (at 100%: 40%, 70%, all the way); one note alone is in the middle, and a chord sits the same way every time it is struck. The mono sum of the voices is what it is without it, and under 120 Hz the side falls away and never puts a note on the other side. Changed while notes sound, it is for the notes to come: the change moves no note that sounds. (A note joining a chord can: the one the new count leaves no place for, the middle note of three when a fourth comes, moves to its place over 50 ms). Not in `voice_mode unison`, which pans its eight voices by itself"
     ),
 ];
 

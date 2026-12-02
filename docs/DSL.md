@@ -1559,12 +1559,12 @@ module fm bell { spread 70% }
   its new place over 50 ms. Notes struck on the same step never move: they are
   placed before they are heard. The places go by the notes held and the order they
   were struck in, not by which voice plays them.
-  A note struck with nothing else held takes the next place in turn: the middle,
-  40% left, 40% right, 70% right, 70% left, all the way left, all the way right, and
-  round again. So the first note is centred and a line of single notes, an arpeggio,
-  walks left and right of the middle; over seven notes it is centred as a whole. For
-  a part that has to stay in the middle whatever it plays, leave `spread` out; for
-  notes each at a place of chance, a `rand` into a `pan` node.
+  One note alone is always in the middle, so a line of single notes that do not
+  overlap, an arpeggio, stays centred: `spread` widens chords, not melodies (for
+  those, a `rand` into a `pan` node puts each note at a place of its own). A chord
+  struck with nothing else held sits the same way every time it is struck, in every
+  bar and from whichever bar the song is started: nothing is counted from one note
+  to the next.
 - `pan(position)`, a node: what flows through it is put at -1 (left) to 1 (right). Its
   `pan` port adds to the position: a `rand` places each note, an `lfo` or a `wander`
   moves it. Write it with its parentheses (`pan` alone is a track's own word).
@@ -1578,8 +1578,8 @@ module fm bell { spread 70% }
   `chorus_mix` over 0 the mono sum moves a little: at `keys`' default `chorus_mix 0.3`
   +0.1 dB at `spread 100%` (0.01 at 30%), at `chorus_mix 0.5` up to +0.4 dB on `keys`
   and on `fm`. At `chorus_mix 0` it is exact, as below.
-  Edited while the song plays, it is for the notes to come: a note that sounds stays
-  where it is, so the side does not step. (An instrument is rebuilt by such an edit,
+  Edited while the song plays, it is for the notes to come: the edit itself moves no
+  note that sounds, so the side does not step. (An instrument is rebuilt by such an edit,
   as by any other.)
 
 *The mono sum is untouched.* A sound `x` at position `p` is `x*(1-p)` on the left and

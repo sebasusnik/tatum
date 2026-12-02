@@ -221,10 +221,8 @@ pub struct KeysModule {
     /// `spread`, 0 to 1 ([`crate::stereo`]), and the highpass the side
     /// signal leaves through.
     spread: f32,
-    /// Where each voice sits with it, and how many notes were struck with
-    /// no other key down.
+    /// Where each voice sits with it.
     seats: [crate::stereo::Seat; MAX_VOICES],
-    alone: u32,
     /// Whether there is a side to put out: `spread` is over 0, or was and
     /// a note placed with it still sounds.
     wide: bool,
@@ -269,7 +267,6 @@ impl KeysModule {
             analog_hits: 0,
             spread: 0.0,
             seats: [crate::stereo::Seat::new(); MAX_VOICES],
-            alone: 0,
             wide: false,
             side_floor: crate::stereo::SideFloor::new(),
         }
@@ -289,7 +286,7 @@ impl KeysModule {
             (v.active && v.env.stage() != EnvStage::Release).then_some(v.age)
         });
         let silent = self.voices[idx].fresh;
-        crate::stereo::seat_voice(&mut self.seats, &held, idx, silent, self.spread, &mut self.alone);
+        crate::stereo::seat_voice(&mut self.seats, &held, idx, silent, self.spread);
     }
 
     /// `spread` taken back to 0 while notes placed with it sounded: once
@@ -528,8 +525,15 @@ impl KeysModule {
                 // For the notes to come: one that sounds stays where it is
                 // (`place`), so the side does not step.
                 self.spread = math::clamp(value, 0.0, 1.0);
-                if self.spread > 0.0 {
+                if self.spread > 0.0 && !self.wide {
                     self.wide = true;
+                    // What sounds now has been heard, in the middle: a note
+                    // joining it moves it, and does not put it elsewhere at once.
+                    for (v, seat) in self.voices.iter().zip(self.seats.iter_mut()) {
+                        if v.active {
+                            seat.step();
+                        }
+                    }
                 }
             }
             KeysParam::VoiceMode => {
@@ -714,12 +718,16 @@ impl KeysModule {
             let mut sum_l = 0.0f32;
             let mut sum_r = 0.0f32;
             let mut sum_side = 0.0f32;
+            // The places are only read, and only move, when there is a side.
+            let wide = self.wide && !is_unison;
             let mut active_count = 0u32;
             for (voice, seat) in self.voices.iter_mut().zip(self.seats.iter_mut()) {
                 let (vl, vr) = voice.next_sample_stereo();
                 sum_l += vl;
                 sum_r += vr;
-                sum_side += (vl + vr) * seat.step();
+                if wide {
+                    sum_side += (vl + vr) * seat.step();
+                }
                 if voice.active {
                     active_count += 1;
                 }
@@ -860,7 +868,6 @@ impl Module for KeysModule {
         self.analog_hits = 0;
         self.side_floor.reset();
         self.seats = [crate::stereo::Seat::new(); MAX_VOICES];
-        self.alone = 0;
         self.wide = self.spread > 0.0;
     }
 }

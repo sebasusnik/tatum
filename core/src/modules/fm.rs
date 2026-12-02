@@ -245,10 +245,8 @@ pub struct FmModule {
     /// `spread`, 0 to 1 ([`crate::stereo`]): the side signal of the block
     /// being made and the highpass it leaves through.
     spread: f32,
-    /// Where each voice sits with it, and how many notes were struck with
-    /// no other key down.
+    /// Where each voice sits with it.
     seats: [crate::stereo::Seat; MAX_VOICES],
-    alone: u32,
     /// Whether there is a side to put out: `spread` is over 0, or was and
     /// a note placed with it still sounds.
     wide: bool,
@@ -294,7 +292,6 @@ impl FmModule {
             analog_hits: 0,
             spread: 0.0,
             seats: [crate::stereo::Seat::new(); MAX_VOICES],
-            alone: 0,
             wide: false,
             side: [0.0; crate::BLOCK_SIZE],
             side_floor: crate::stereo::SideFloor::new(),
@@ -499,8 +496,15 @@ impl FmModule {
                 // For the notes to come: one that sounds stays where it is,
                 // so the side does not step.
                 self.spread = math::clamp(value, 0.0, 1.0);
-                if self.spread > 0.0 {
+                if self.spread > 0.0 && !self.wide {
                     self.wide = true;
+                    // What sounds now has been heard, in the middle: a note
+                    // joining it moves it, and does not put it elsewhere at once.
+                    for (v, seat) in self.voices.iter().zip(self.seats.iter_mut()) {
+                        if v.active {
+                            seat.step();
+                        }
+                    }
                 }
             }
             FmParam::ChorusMix => {
@@ -732,7 +736,7 @@ impl Module for FmModule {
                 (v.active && v.ops[0].env.stage() != EnvStage::Release).then_some(v.age)
             });
             let silent = !self.voices[idx].active;
-            crate::stereo::seat_voice(&mut self.seats, &held, idx, silent, self.spread, &mut self.alone);
+            crate::stereo::seat_voice(&mut self.seats, &held, idx, silent, self.spread);
         } else {
             self.seats[idx] = crate::stereo::Seat::new();
         }
@@ -767,7 +771,6 @@ impl Module for FmModule {
         self.analog_hits = 0;
         self.side_floor.reset();
         self.seats = [crate::stereo::Seat::new(); MAX_VOICES];
-        self.alone = 0;
         self.wide = self.spread > 0.0;
     }
 }
@@ -830,11 +833,15 @@ impl FmModule {
 
             let mut sum = 0.0;
             let mut side = 0.0;
+            // The places are only read, and only move, when there is a side.
+            let wide = self.wide;
             for (voice, seat) in self.voices.iter_mut().zip(self.seats.iter_mut()) {
                 voice.amp += voice.amp_step;
                 let v = voice.next_sample() * voice.amp;
                 sum += v;
-                side += v * seat.step();
+                if wide {
+                    side += v * seat.step();
+                }
             }
 
             // Apply LFO amplitude modulation

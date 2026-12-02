@@ -591,67 +591,266 @@ fn a_chord_played_by_hand_ends_balanced_and_nothing_steps_on_the_way() {
     }
 }
 
-#[test]
-fn a_line_of_single_notes_walks_across_the_field() {
-    // Notes that do not overlap: each takes the next place, the middle
-    // first, in an instrument and in `keys` and `fm` alike.
-    let t = graph(&format!("spread 100%\n{SINE}"));
-    let mut inst = Instrument::new(t);
-    let mut sums = [0.0f32; 1];
-    let line = [0usize, 1, 2, 3, 4, 5, 6, 0];
-    for (i, &place) in line.iter().enumerate() {
-        let note = 84 + i as u8;
-        inst.note_on(note, 0.9);
-        let (l, r) = stereo(&mut inst, secs(0.25), BLOCK_SIZE);
-        inst.note_off(note);
-        stereo(&mut inst, secs(0.05), BLOCK_SIZE);
-        let at = (db(rms(&r[secs(0.05)..])) - db(rms(&l[secs(0.05)..]))) / 20.0;
-        let at = (10f32.powf(at) - 1.0) / (10f32.powf(at) + 1.0);
-        // All the way to a side the other speaker is not silent: it has
-        // what the floor turns of the side, a tenth of it up here.
-        let near = if PLACES[place].abs() == 1.0 { 0.12 } else { 0.03 };
-        assert!((at - PLACES[place]).abs() < near, "note {i} of the line sits at {at:.2}, not {}", PLACES[place]);
-        sums[0] += at;
+/// [`where_is`] in each twentieth of a second, and the middle one of those:
+/// the two oscillators of a `keys` voice beat, and a window that falls on
+/// the quiet of a beat reads the place of very little.
+fn where_mostly(l: &[f32], r: &[f32], note: u8) -> f32 {
+    let mut at: Vec<f32> =
+        l.chunks_exact(secs(0.05)).zip(r.chunks_exact(secs(0.05))).map(|(a, b)| where_is(a, b, note)).collect();
+    at.sort_by(|a, b| a.total_cmp(b));
+    at[at.len() / 2]
+}
+
+/// What a module plays for `hold` seconds of `notes` struck together, let
+/// go after it; a quarter of a second of release is run and thrown away.
+fn stab<M: Module>(
+    m: &mut M,
+    notes: &[u8],
+    hold: f32,
+    render: &impl Fn(&mut M, &mut [f32], &mut [f32]),
+) -> (Vec<f32>, Vec<f32>) {
+    for &n in notes {
+        m.note_on(n, 0.8);
     }
-    assert!(sums[0].abs() < 0.05, "the line leans {:.2}", sums[0]);
-    fn line_of<M: Module>(m: &mut M, render: impl Fn(&mut M, &mut [f32], &mut [f32])) -> Vec<f32> {
-        let mut places = Vec::new();
-        for i in 0..7u8 {
-            m.note_on(84 + i, 0.8);
-            let (mut l, mut r) = (Vec::new(), Vec::new());
-            let (mut bl, mut br) = ([0.0f32; BLOCK_SIZE], [0.0f32; BLOCK_SIZE]);
-            for k in 0..secs(0.5) / BLOCK_SIZE {
-                if k == secs(0.2) / BLOCK_SIZE {
-                    m.note_off(84 + i);
-                }
-                render(m, &mut bl, &mut br);
-                if k < secs(0.2) / BLOCK_SIZE {
-                    l.extend_from_slice(&bl);
-                    r.extend_from_slice(&br);
-                }
-            }
-            let (a, b) = (rms(&l), rms(&r));
-            places.push((b - a) / (b + a));
-        }
-        places
+    let (mut l, mut r) = (Vec::new(), Vec::new());
+    let (mut bl, mut br) = ([0.0f32; BLOCK_SIZE], [0.0f32; BLOCK_SIZE]);
+    for _ in 0..secs(hold) / BLOCK_SIZE {
+        render(m, &mut bl, &mut br);
+        l.extend_from_slice(&bl);
+        r.extend_from_slice(&br);
     }
+    for &n in notes {
+        m.note_off(n);
+    }
+    for _ in 0..secs(0.25) / BLOCK_SIZE {
+        render(m, &mut bl, &mut br);
+    }
+    (l, r)
+}
+
+fn short_keys(spread: f32) -> KeysModule {
     let mut keys = KeysModule::new();
     keys.set_param(KeysParam::ChorusMix, 0.0);
     keys.set_param(KeysParam::Attack, 0.02);
     keys.set_param(KeysParam::Release, 0.05);
-    keys.set_param(KeysParam::Spread, 1.0);
+    keys.set_param(KeysParam::Spread, spread);
+    keys
+}
+
+#[test]
+fn a_line_of_single_notes_stays_in_the_middle() {
+    // Notes that do not overlap: every one of them is one note, and one note
+    // is centred, in an instrument and in `keys` and `fm` alike, however
+    // many came before it. Each is measured at its own pitch.
+    let t = graph(&format!("spread 100%\n{SINE}"));
+    let mut inst = Instrument::new(t);
+    let mut keys = short_keys(1.0);
     let mut fm = FmModule::new();
     fm.set_param(FmParam::Spread, 1.0);
-    let k = line_of(&mut keys, |m, l, r| m.process_block_stereo(l, r));
-    let f = line_of(&mut fm, |m, l, r| m.process_block_stereo(l, r));
-    eprintln!("a line of seven notes: keys at {k:.2?}, fm at {f:.2?}");
-    for (i, (a, b)) in k.iter().zip(&f).enumerate() {
-        // (At 22050 Hz an fm note this high folds some of itself down under
-        // the floor, where it is in the middle: a little more of the same.)
-        let near = if PLACES[i].abs() == 1.0 { 0.16 } else { 0.05 };
-        assert!((a - PLACES[i]).abs() < near, "keys: note {i} sits at {a:.2}, not {}", PLACES[i]);
-        assert!((b - PLACES[i]).abs() < near, "fm: note {i} sits at {b:.2}, not {}", PLACES[i]);
+    for i in 0..9u8 {
+        let note = 84 + i;
+        inst.note_on(note, 0.9);
+        let (l, r) = stereo(&mut inst, secs(0.25), BLOCK_SIZE);
+        inst.note_off(note);
+        stereo(&mut inst, secs(0.05), BLOCK_SIZE);
+        let at = where_is(&l[secs(0.05)..], &r[secs(0.05)..], note);
+        assert!(at.abs() < 0.005, "an instrument's note {i} of the line sits at {at:+.3}");
+        let (l, r) = stab(&mut keys, &[note], 0.2, &|m, l, r| m.process_block_stereo(l, r));
+        let at = where_is(&l, &r, note);
+        assert!(at.abs() < 0.005, "keys: note {i} of the line sits at {at:+.3}");
+        let (l, r) = stab(&mut fm, &[note], 0.2, &|m, l, r| m.process_block_stereo(l, r));
+        let at = where_is(&l, &r, note);
+        assert!(at.abs() < 0.005, "fm: note {i} of the line sits at {at:+.3}");
     }
+}
+
+#[test]
+fn the_same_chord_struck_again_and_again_sits_the_same_way() {
+    // On ONE instrument, the notes let go between: where a chord's notes go
+    // is the order they are struck in and nothing else. Single notes are
+    // played in between, as many as it takes to tell a count from none.
+    let t = graph(&format!("spread 100%\n{SINE}"));
+    for chord in [&[84u8, 87][..], &[84, 87, 91], &[84, 87, 91, 94], &[84, 87, 91, 94, 98]] {
+        let want: Vec<f32> = match chord.len() {
+            2 => vec![-0.4, 0.4],
+            3 => vec![-0.4, 0.4, 0.0],
+            4 => vec![-0.4, 0.4, 0.7, -0.7],
+            _ => vec![-0.4, 0.4, 0.7, -0.7, 0.0],
+        };
+        let mut inst = Instrument::new(t.clone());
+        let mut keys = short_keys(1.0);
+        let mut fm = FmModule::new();
+        fm.set_param(FmParam::Spread, 1.0);
+        for hit in 0..9u8 {
+            for &n in chord {
+                inst.note_on(n, 0.9);
+            }
+            let (l, r) = stereo(&mut inst, secs(0.3), BLOCK_SIZE);
+            for &n in chord {
+                inst.note_off(n);
+            }
+            stereo(&mut inst, secs(0.4), BLOCK_SIZE);
+            let graph_at: Vec<f32> = chord.iter().map(|&n| where_is(&l[secs(0.1)..], &r[secs(0.1)..], n)).collect();
+            let (l, r) = stab(&mut keys, chord, 0.3, &|m, l, r| m.process_block_stereo(l, r));
+            let keys_at: Vec<f32> = chord.iter().map(|&n| where_mostly(&l, &r, n)).collect();
+            let (l, r) = stab(&mut fm, chord, 0.3, &|m, l, r| m.process_block_stereo(l, r));
+            let fm_at: Vec<f32> = chord.iter().map(|&n| where_is(&l[secs(0.1)..], &r[secs(0.1)..], n)).collect();
+            for (name, at) in [("an instrument", &graph_at), ("keys", &keys_at), ("fm", &fm_at)] {
+                for (a, w) in at.iter().zip(&want) {
+                    assert!((a - w).abs() < 0.04, "{name}, {chord:?}, hit {hit}: at {at:.2?}, not {want:.2?}");
+                }
+            }
+            // A single note or two before the next: no chord minds them.
+            for k in 0..=(hit % 3) {
+                inst.note_on(70 + k, 0.9);
+                stereo(&mut inst, secs(0.05), BLOCK_SIZE);
+                inst.note_off(70 + k);
+                stereo(&mut inst, secs(0.35), BLOCK_SIZE);
+                stab(&mut keys, &[70 + k], 0.05, &|m, l, r| m.process_block_stereo(l, r));
+                stab(&mut fm, &[70 + k], 0.05, &|m, l, r| m.process_block_stereo(l, r));
+            }
+        }
+    }
+}
+
+#[test]
+fn the_voices_of_one_keys_note_sit_the_same_way_every_note() {
+    // `voice_mode fifth` and `octave` strike two and three voices for one
+    // note: one sound, the same every time it is played, not notes taking
+    // turns against each other.
+    // (Of the octaves only the lowest is measured at its own pitch: the
+    // others sit on its harmonics. The three are an octave under at 40%
+    // left, the note at 40% right and an octave over in the middle, so
+    // right and left are as loud as each other only if they stay there.)
+    for (mode, voices, want) in [(0.8f32, vec![84u8, 91], vec![-0.4f32, 0.4]), (0.5, vec![72], vec![-0.4])] {
+        let mut keys = short_keys(1.0);
+        keys.set_param(KeysParam::VoiceMode, mode);
+        let mut first = None;
+        for hit in 0..9 {
+            let (l, r) = stab(&mut keys, &[84], 0.2, &|m, l, r| m.process_block_stereo(l, r));
+            let at: Vec<f32> = voices.iter().map(|&n| where_mostly(&l, &r, n)).collect();
+            for (a, w) in at.iter().zip(&want) {
+                assert!((a - w).abs() < 0.04, "voice mode {mode}, note {hit}: voices at {at:.2?}, not {want:.2?}");
+            }
+            let lean = db(rms(&r)) - db(rms(&l));
+            let was = *first.get_or_insert(lean);
+            assert!(
+                (lean - was).abs() < 0.2,
+                "voice mode {mode}, note {hit}: right over left {lean:+.2} dB, {was:+.2} the first time"
+            );
+        }
+    }
+    // Unison pans its eight voices itself: `spread` changes nothing in it.
+    let unison = |spread: f32| {
+        let mut keys = short_keys(spread);
+        keys.set_param(KeysParam::VoiceMode, 0.25);
+        let mut out = (Vec::new(), Vec::new());
+        for _ in 0..4 {
+            let (l, r) = stab(&mut keys, &[60], 0.2, &|m, l, r| m.process_block_stereo(l, r));
+            out.0.extend(l);
+            out.1.extend(r);
+        }
+        out
+    };
+    assert!(unison(1.0) == unison(0.0), "spread changes keys in unison");
+}
+
+/// A song of one instrument with `spread 100%`, a sine a note.
+fn stabs_song(pattern: &str) -> String {
+    format!(
+        "tempo 120\ninstrument i {{\nspread 100%\n{SINE}\n}}\npattern p {{ {pattern} }}\ntrack t {{ play p using i out > master }}\n"
+    )
+}
+
+#[test]
+fn a_bar_of_stabs_sits_the_same_in_every_bar_and_from_any_bar() {
+    // Four stabs of one chord a bar, then a bar with single notes between
+    // them, through the song engine.
+    let stab = "[C6 E6 G6 B6]:0.9";
+    let src = stabs_song(&format!("{stab} - - - {stab} - - - {stab} - - - {stab} - - -"));
+    let places = |l: &[f32], r: &[f32], hit: usize, beat: usize| -> Vec<f32> {
+        let (a, b) = (&l[hit * beat..hit * beat + beat / 4], &r[hit * beat..hit * beat + beat / 4]);
+        [84u8, 88, 91, 95].iter().map(|&n| where_is(a, b, n)).collect()
+    };
+    let mut top = SongEngine::from_source(&src).unwrap_or_else(|e| panic!("{e}"));
+    let (l, r) = top.render(6);
+    let beat = l.len() / 24;
+    let want = [-0.4f32, 0.4, 0.7, -0.7];
+    for hit in 0..24 {
+        let at = places(&l, &r, hit, beat);
+        for (a, w) in at.iter().zip(&want) {
+            assert!((a - w).abs() < 0.05, "bar {}, stab {}: at {at:.2?}, not {want:.2?}", hit / 4 + 1, hit % 4 + 1);
+        }
+    }
+    // Started at its third bar, as a jump while playing starts it: the bar
+    // is the bar it is when the song is played from the top.
+    let mut jumped = SongEngine::from_source(&src).unwrap_or_else(|e| panic!("{e}"));
+    jumped.start_from_bar(2);
+    let (jl, jr) = jumped.render_steps(16);
+    for hit in 0..4 {
+        let (at, from_top) = (places(&jl, &jr, hit, beat), places(&l, &r, 8 + hit, beat));
+        for (a, b) in at.iter().zip(&from_top) {
+            assert!((a - b).abs() < 0.02, "stab {}: at {at:.2?} from bar 3, at {from_top:.2?} from the top", hit + 1);
+        }
+    }
+    // Single notes between the stabs change nothing about the stabs.
+    let src = stabs_song(&format!("{stab} - D5:0.9 - {stab} F5:0.9 A5:0.9 - {stab} - - D5:0.9 {stab} - - -"));
+    let (l, r) = SongEngine::from_source(&src).unwrap_or_else(|e| panic!("{e}")).render(3);
+    for hit in 0..12 {
+        let at = places(&l, &r, hit, beat);
+        for (a, w) in at.iter().zip(&want) {
+            assert!((a - w).abs() < 0.05, "with notes between, stab {hit}: at {at:.2?}, not {want:.2?}");
+        }
+    }
+}
+
+#[test]
+fn a_note_another_joins_moves_over_a_twentieth_of_a_second() {
+    // One note sounds in the middle; a second joins it and it has to go 40%
+    // left. It gets there over 50 ms, evenly: a quarter, half and three
+    // quarters of the way at a quarter, half and three quarters of the time,
+    // in an instrument and in `keys` and `fm`. Moved in one sample, it would
+    // be all the way at each of them.
+    let (first, second) = (84u8, 95u8);
+    let check = |name: &str, l: &[f32], r: &[f32]| {
+        let win = secs(0.01);
+        for (ms, want) in [(12.5f32, -0.1f32), (25.0, -0.2), (37.5, -0.3), (70.0, -0.4)] {
+            let from = secs(ms / 1000.0) - win / 2;
+            let at = where_is(&l[from..from + win], &r[from..from + win], first);
+            eprintln!("{name}: {ms} ms after the second note the first is at {at:+.3}");
+            assert!((at - want).abs() < 0.035, "{name}: {ms} ms after the second note the first is at {at:+.3}");
+        }
+    };
+    let t = graph(&format!("spread 100%\n{SINE}"));
+    let mut inst = Instrument::new(t);
+    inst.note_on(first, 0.9);
+    let (l, r) = stereo(&mut inst, secs(0.3), BLOCK_SIZE);
+    assert!(where_is(&l[secs(0.1)..], &r[secs(0.1)..], first).abs() < 0.005);
+    inst.note_on(second, 0.9);
+    let (l, r) = stereo(&mut inst, secs(0.1), BLOCK_SIZE);
+    check("an instrument", &l, &r);
+
+    fn joined<M: Module>(m: &mut M, render: impl Fn(&mut M, &mut [f32], &mut [f32])) -> (Vec<f32>, Vec<f32>) {
+        let (mut bl, mut br) = ([0.0f32; BLOCK_SIZE], [0.0f32; BLOCK_SIZE]);
+        m.note_on(84, 0.8);
+        for _ in 0..secs(0.5) / BLOCK_SIZE {
+            render(m, &mut bl, &mut br);
+        }
+        m.note_on(95, 0.8);
+        let (mut l, mut r) = (Vec::new(), Vec::new());
+        for _ in 0..secs(0.1) / BLOCK_SIZE + 1 {
+            render(m, &mut bl, &mut br);
+            l.extend_from_slice(&bl);
+            r.extend_from_slice(&br);
+        }
+        (l, r)
+    }
+    let (l, r) = joined(&mut short_keys(1.0), |m, l, r| m.process_block_stereo(l, r));
+    check("keys", &l, &r);
+    let mut fm = FmModule::new();
+    fm.set_param(FmParam::Spread, 1.0);
+    let (l, r) = joined(&mut fm, |m, l, r| m.process_block_stereo(l, r));
+    check("fm", &l, &r);
 }
 
 #[test]

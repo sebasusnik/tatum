@@ -43,10 +43,6 @@ pub const SEATS: usize = 2 * MAX_VOICES + 1;
 pub const PLACES: [f32; SEATS] =
     [0.0, -0.4, 0.4, 0.7, -0.7, -1.0, 1.0, 0.2, -0.2, -0.55, 0.55, 0.85, -0.85, -0.3, 0.3, 0.9, -0.9];
 
-/// The places a note struck alone goes through, one after the other: the
-/// middle and the three pairs out to the edges.
-const TURN: u32 = 7;
-
 /// Seconds a sounding note takes to another place when a note joining it
 /// asks for one.
 const MOVE_SECONDS: f32 = 0.05;
@@ -62,24 +58,24 @@ pub fn place(l: f32, r: f32, pos: f32) -> (f32, f32) {
 
 /// Give the notes held together their places. `places` are the places
 /// ([`PLACES`]) of the notes held now, oldest first, and last the note just
-/// struck, whose entry is not read; `alone` is how many notes were struck
-/// with nothing else held before this one.
+/// struck, whose entry is not read.
 ///
-/// A note struck alone takes the next of the first seven places in turn,
-/// the middle first: a line of single notes walks left and right of the
-/// middle. Notes held together fill a set that is the same on both sides:
-/// an odd number the middle and pairs, an even number pairs only. A note
-/// already in one of those places stays; one that is not (the middle note
-/// when a second joins it) goes to the nearest free one, and the new note
-/// takes what is left. So a chord balances whatever its count, and the only
-/// notes that ever move are the ones the count leaves no place for.
-pub fn seat(places: &mut [u8], alone: u32) {
+/// One note is in the middle. Notes held together fill a set that is the
+/// same on both sides: an odd number the middle and pairs, an even number
+/// pairs only. A note already in one of those places stays; one that is not
+/// (the middle note when a second joins it) goes to the nearest free one,
+/// the left one of two as near, and the new note takes what is left. So a
+/// chord balances whatever its count, the only notes that ever move are the
+/// ones the count leaves no place for, and a chord struck with nothing else
+/// held sits the same way every time it is struck: nothing but the notes
+/// held and their order is read, no count of what was played before.
+pub fn seat(places: &mut [u8]) {
     let n = places.len();
     if n == 0 {
         return;
     }
     if n == 1 {
-        places[0] = (alone % TURN) as u8;
+        places[0] = 0;
         return;
     }
     if n >= SEATS {
@@ -187,9 +183,8 @@ impl Seat {
 /// [`seat`] for an instrument that keeps its voices in a row (`keys`,
 /// `fm`): voice `idx` was just struck, `silent` if it was not sounding.
 /// `held[i]` is when voice `i` was struck if its key is still down (a
-/// count that only grows), and is not read for `idx`. `alone` counts the
-/// notes struck with nothing else held.
-pub fn seat_voice(seats: &mut [Seat], held: &[Option<u32>], idx: usize, silent: bool, spread: f32, alone: &mut u32) {
+/// count that only grows), and is not read for `idx`.
+pub fn seat_voice(seats: &mut [Seat], held: &[Option<u32>], idx: usize, silent: bool, spread: f32) {
     let mut order = [(0usize, 0u32); SEATS];
     let mut n = 0;
     for (i, &when) in held.iter().enumerate().take(seats.len().min(SEATS - 1)) {
@@ -211,10 +206,7 @@ pub fn seat_voice(seats: &mut [Seat], held: &[Option<u32>], idx: usize, silent: 
     for (place, &(i, _)) in places.iter_mut().zip(order[..n].iter()) {
         *place = seats[i].place;
     }
-    seat(&mut places[..n], *alone);
-    if n == 1 {
-        *alone = alone.wrapping_add(1);
-    }
+    seat(&mut places[..n]);
     seats[idx].strike(silent);
     for (&place, &(i, _)) in places.iter().zip(order[..n].iter()) {
         if i == idx || place != seats[i].place {
@@ -234,7 +226,9 @@ enum Shape {
     TwoPole,
     /// One pole: 6 dB an octave. Its phase never passes a quarter of a
     /// cycle, so nothing leans the wrong way, but it is the softest corner
-    /// there is: 1 dB down still at twice the corner.
+    /// there is: 1 dB down still at twice the corner. Built for the tests
+    /// only, to be measured beside the other two.
+    #[cfg(test)]
     OnePole,
     /// Two poles and a zero: `s (s + w/k) / (s^2 + k w s + w^2)`, with
     /// `k^2 = 1 + sqrt 2`. Its real part works out as `f^4` over
@@ -252,7 +246,8 @@ enum Shape {
 }
 
 /// The floor under a voice's side. Private: the others are kept to be
-/// measured against it (`the_floor_measured`), not to be chosen from a song.
+/// measured against it (`the_three_floors_measured`), not to be chosen from
+/// a song.
 const VOICE_FLOOR: Shape = Shape::Even;
 
 /// `k` of [`Shape::Even`]: sqrt(1 + sqrt 2).
@@ -264,7 +259,8 @@ const EVEN_CORNER: f32 = 0.902_28;
 /// [`SIDE_FLOOR_HZ`] ([`Shape::Even`]). It never lifts anything, and it
 /// never turns what it lets through against the sound.
 pub struct SideFloor {
-    shape: Shape,
+    #[cfg(test)]
+    one_pole: bool,
     a1: f32,
     a2: f32,
     a3: f32,
@@ -295,21 +291,33 @@ impl SideFloor {
         // A state-variable filter, which stays exact this far under the rate.
         let (hz, k, band) = match shape {
             Shape::TwoPole => (hz, core::f32::consts::SQRT_2, core::f32::consts::SQRT_2),
+            #[cfg(test)]
             Shape::OnePole => (hz, 0.0, 0.0),
             Shape::Even => (hz / EVEN_CORNER, EVEN_K, EVEN_K - 1.0 / EVEN_K),
         };
         let w = core::f32::consts::PI * hz / SAMPLE_RATE;
         let g = crate::math::sin(w) / crate::math::cos(w);
+        #[cfg(test)]
         if shape == Shape::OnePole {
-            return Self { shape, a1: g / (1.0 + g), a2: 0.0, a3: 0.0, band, ic1: 0.0, ic2: 0.0 };
+            return Self { one_pole: true, a1: g / (1.0 + g), a2: 0.0, a3: 0.0, band, ic1: 0.0, ic2: 0.0 };
         }
         let a1 = 1.0 / (1.0 + g * (g + k));
-        Self { shape, a1, a2: g * a1, a3: g * g * a1, band, ic1: 0.0, ic2: 0.0 }
+        Self {
+            #[cfg(test)]
+            one_pole: false,
+            a1,
+            a2: g * a1,
+            a3: g * g * a1,
+            band,
+            ic1: 0.0,
+            ic2: 0.0,
+        }
     }
 
     #[inline]
     pub fn process(&mut self, side: f32) -> f32 {
-        if self.shape == Shape::OnePole {
+        #[cfg(test)]
+        if self.one_pole {
             let v = (side - self.ic1) * self.a1;
             let low = v + self.ic1;
             self.ic1 = crate::math::flush(low + v);
@@ -383,7 +391,7 @@ mod tests {
         let mut held: Vec<u8> = Vec::new();
         for _ in 0..n {
             held.push(u8::MAX);
-            seat(&mut held, 0);
+            seat(&mut held);
         }
         held
     }
@@ -424,7 +432,6 @@ mod tests {
     fn notes_let_go_and_struck_in_any_order_still_balance_and_few_move() {
         let mut rng = crate::rng::Rng::new(7);
         let mut held: Vec<u8> = Vec::new();
-        let mut alone = 0;
         for _ in 0..4000 {
             let full = held.len() >= SEATS - 1;
             if !held.is_empty() && (full || rng.next_f32() < 0.45) {
@@ -433,13 +440,8 @@ mod tests {
             }
             let before = held.clone();
             held.push(u8::MAX);
-            seat(&mut held, alone);
+            seat(&mut held);
             let n = held.len();
-            if n == 1 {
-                assert_eq!(held[0] as u32, alone % 7);
-                alone += 1;
-                continue;
-            }
             assert!(lean(&held).abs() < 1e-6, "{before:?} and one more: {held:?} leans");
             // Whoever had a place the new count has stays in it.
             let low = (n + 1) % 2;
@@ -454,15 +456,20 @@ mod tests {
     }
 
     #[test]
-    fn a_line_of_single_notes_goes_through_the_places() {
-        let line: Vec<f32> = (0..8)
-            .map(|i| {
-                let mut one = [u8::MAX];
-                seat(&mut one, i);
-                PLACES[one[0] as usize]
-            })
-            .collect();
-        assert_eq!(line, [0.0, -0.4, 0.4, 0.7, -0.7, -1.0, 1.0, 0.0]);
+    fn a_note_alone_is_in_the_middle_and_a_chord_sits_the_same_every_time() {
+        // Whatever was held and let go before, and whatever is in the entry
+        // of the note being struck.
+        for junk in [0u8, 3, 6, u8::MAX] {
+            let mut one = [junk];
+            seat(&mut one);
+            assert_eq!(one, [0]);
+            let mut held: Vec<u8> = Vec::new();
+            for n in 1..SEATS {
+                held.push(junk);
+                seat(&mut held);
+                assert_eq!(held, chord(n), "{n} notes, the new one's entry {junk}");
+            }
+        }
     }
 
     #[test]
@@ -516,15 +523,28 @@ mod tests {
     }
 
     #[test]
-    fn the_floor_measured() {
-        // The three floors side by side; run with --nocapture for the table.
+    fn the_three_floors_measured() {
+        // The three floors side by side, as the docs and `Shape` quote them:
+        // the level of the side and how far right a sine put all the way
+        // right is. Run with --nocapture for the whole table.
+        let quoted = [
+            (40.0f32, [(-19.1, -1.7), (-10.0, 1.6), (-13.6, 0.1)]),
+            (60.0, [(-12.3, -3.0), (-7.0, 3.0), (-9.5, 0.6)]),
+            (73.0, [(-9.2, -3.3), (-5.7, 3.9), (-7.5, 1.1)]),
+            (80.0, [(-7.8, -3.2), (-5.1, 4.4), (-6.6, 1.5)]),
+            (120.0, [(-3.0, 0.0), (-3.0, 7.0), (-3.0, 4.1)]),
+            (220.0, [(-0.4, 7.1), (-1.1, 11.6), (-0.5, 10.1)]),
+            (440.0, [(0.0, 14.0), (-0.3, 17.4), (0.0, 16.9)]),
+        ];
         eprintln!("   Hz |  two poles (was)       |  one pole              |  two poles and a zero (is)");
         eprintln!("      |  side dB  tilt dB  deg |  side dB  tilt dB  deg |  side dB  tilt dB  deg");
-        for hz in [30.0f32, 40.0, 55.0, 60.0, 73.0, 80.0, 110.0, 120.0, 160.0, 220.0, 440.0, 880.0, 1760.0] {
+        for (hz, want) in quoted {
             let mut row = format!("{hz:5.0} |");
-            for shape in [Shape::TwoPole, Shape::OnePole, Shape::Even] {
+            for (shape, (side, lean)) in [Shape::TwoPole, Shape::OnePole, Shape::Even].into_iter().zip(want) {
                 let (db, re, deg) = response(shape, SIDE_FLOOR_HZ, hz);
                 row += &format!(" {db:7.2}  {:+7.2} {deg:4.0} |", tilt(db, re));
+                assert!((db - side).abs() < 0.1, "{shape:?} at {hz} Hz: side {db:.2} dB, {side} quoted");
+                assert!((tilt(db, re) - lean).abs() < 0.1, "{shape:?} at {hz} Hz: tilt {:.2} dB", tilt(db, re));
             }
             eprintln!("{row}");
         }

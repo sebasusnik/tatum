@@ -505,9 +505,6 @@ pub struct Instrument {
     /// Notes started so far: the hit number a drum node with `vary=` sways
     /// by, and a `rand` or a `dust` draws from.
     hits: u32,
-    /// Notes struck with nothing else held so far: which place the next
-    /// such note takes with a `spread`.
-    alone: u32,
     /// Samples since the start: where a `wander` is on its curve. The song
     /// engine sets it to the song's own count, so it runs on while the
     /// track is not rendered; alone, an instrument counts what it plays.
@@ -543,7 +540,6 @@ impl Instrument {
             staged_env_depth: None,
             staged_resonance: None,
             hits: 0,
-            alone: 0,
             clock: 0,
             bpm: 0.0,
         }
@@ -802,10 +798,7 @@ impl Instrument {
         for (place, &(i, _)) in places.iter_mut().zip(order[..n].iter()) {
             *place = self.voices[i].seat.place();
         }
-        crate::stereo::seat(&mut places[..n], self.alone);
-        if n == 1 {
-            self.alone = self.alone.wrapping_add(1);
-        }
+        crate::stereo::seat(&mut places[..n]);
         for (&place, &(i, _)) in places.iter().zip(order[..n].iter()) {
             if i == idx || place != self.voices[i].seat.place() {
                 self.voices[i].seat.sit(place, self.template.spread);
@@ -1025,7 +1018,6 @@ impl Instrument {
         }
         // The next play counts its hits from the top, as a render does.
         self.hits = 0;
-        self.alone = 0;
         self.clock = 0;
         self.side_floor.reset();
     }
