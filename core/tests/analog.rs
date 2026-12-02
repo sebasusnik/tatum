@@ -241,7 +241,7 @@ fn cutoffs(analog: &str, kind: &str, at: f32) -> Vec<f32> {
 fn the_filters_open_at_different_places_by_what_the_docs_say() {
     let off = 100.0 * (2f32.powf(analog::CUTOFF_OCTAVES) - 1.0);
     let walk = 100.0 * (2f32.powf(analog::CUTOFF_WALK_OCTAVES) - 1.0);
-    for (kind, at) in [("svf(1000hz, 1.12)", 1000.0)] {
+    for (kind, at) in [("svf(1000hz, 1.0)", 1000.0)] {
         let none = cutoffs("", kind, at);
         assert!(furthest(&none) < 0.5, "{kind} does not ring at its cutoff: {none:.2?}");
         let full = cutoffs("analog 100%", kind, at);
