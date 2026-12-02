@@ -1545,12 +1545,26 @@ module fm bell { spread 70% }
 ```
 
 - `spread <share>`, a line of the instrument like `gain` and `analog`: the notes held
-  together take places in the order they are struck -- the first in the middle, the
-  next ones left and right, each pair further out (at 100%: the middle, 40% left, 40%
-  right, 70%, 70%, all the way, all the way; in proportion below). One note alone is
-  centred, a triad is centre-left-right, and a note keeps its place until it ends. A
-  line of single notes that do not overlap therefore stays in the middle: `spread`
-  widens chords, not melodies (for those, a `rand` into a `pan` node).
+  together sit apart, and always as far left as right. Two notes are a pair, 40% left
+  and 40% right; three are that pair and one in the middle; four are two pairs, at
+  40% and at 70%; five, the two pairs and the middle; six and seven add a pair all the
+  way out, and eight are four pairs, the last at 20% (that is at 100%; in proportion
+  below). The first of a pair struck goes left, in the next pair right, and so on
+  in turn, so the low notes of a chord written low to high are not all on one side.
+  An odd number of notes is the middle and pairs, an even number pairs only, so a chord of any count
+  is as loud on the left as on the right (measured: within 0.01 dB for 2 to 8 equal
+  notes). A note stays where it is while it sounds, with one exception: when a note
+  joins and the new count has no place for one already held (the middle note of
+  three when a fourth comes, the single note when a second does), that one moves to
+  its new place over 50 ms. Notes struck on the same step never move: they are
+  placed before they are heard. The places go by the notes held and the order they
+  were struck in, not by which voice plays them.
+  A note struck with nothing else held takes the next place in turn: the middle,
+  40% left, 40% right, 70% right, 70% left, all the way left, all the way right, and
+  round again. So the first note is centred and a line of single notes, an arpeggio,
+  walks left and right of the middle; over seven notes it is centred as a whole. For
+  a part that has to stay in the middle whatever it plays, leave `spread` out; for
+  notes each at a place of chance, a `rand` into a `pan` node.
 - `pan(position)`, a node: what flows through it is put at -1 (left) to 1 (right). Its
   `pan` port adds to the position: a `rand` places each note, an `lfo` or a `wander`
   moves it. Write it with its parentheses (`pan` alone is a track's own word).
@@ -1562,11 +1576,11 @@ module fm bell { spread 70% }
   instrument's, before the module's own chorus. `keys` in `voice_mode unison` already
   pans its voices and ignores it. That chorus is then fed the two sides, so with
   `chorus_mix` over 0 the mono sum moves a little: at `keys`' default `chorus_mix 0.3`
-  +0.05 dB at `spread 100%` (0.00 at 30%), at `chorus_mix 0.5` up to +0.25 dB on `keys`
-  and +0.47 dB on `fm`. At `chorus_mix 0` it is exact, as below.
-  Edited while the song plays, it is for the notes to come: a note that sounds keeps
-  the place it was struck at until it ends, so the side does not step. (An
-  instrument is rebuilt by such an edit, as by any other.)
+  +0.1 dB at `spread 100%` (0.01 at 30%), at `chorus_mix 0.5` up to +0.4 dB on `keys`
+  and on `fm`. At `chorus_mix 0` it is exact, as below.
+  Edited while the song plays, it is for the notes to come: a note that sounds stays
+  where it is, so the side does not step. (An instrument is rebuilt by such an edit,
+  as by any other.)
 
 *The mono sum is untouched.* A sound `x` at position `p` is `x*(1-p)` on the left and
 `x*(1+p)` on the right: placing it only adds a side signal and never takes from the
@@ -1579,8 +1593,8 @@ the mono node it is under `spread` alone. The two channels of one sound never ha
 opposite signs, so nothing combs on a phone speaker or a club's mono sub. What this
 law costs: a sound all the way to one side is 6 dB up in that speaker, 3 more than a
 track's `pan` (equal power) would make it, and in the other speaker it is not silent
-but what the 120 Hz floor below leaves of it (7 dB under at 220 Hz, 14 dB at 440 Hz,
-26 dB at 1760 Hz); a wide instrument can peak a little higher on one side, never in
+but what the 120 Hz floor below leaves of it (10 dB under at 220 Hz, 17 dB at 440 Hz,
+29 dB at 1760 Hz); a wide instrument can peak a little higher on one side, never in
 the middle.
 
 What does change the mono sum is a `pan` node or a `pan=`, in two cases. The effects
@@ -1594,16 +1608,33 @@ the louder side. Through linear nodes the middle of a panned sound is the unpann
 sound. A port reads the middle of what is wired into it, `(L + R) / 2`, so a source
 with `pan=` modulates as much wherever it sits.
 
-*The bass stays in the middle.* The side signal of an instrument leaves through a
-highpass at 120 Hz (12 dB an octave): a spread chord's low notes, a panned drone or a
-sub are not put to a side, whatever is written. Under the corner what little side is
-left is turned in phase by the highpass, so between about 40 and 110 Hz a sound
-panned all the way leans the *other* way by up to 3.3 dB (1.4 dB at 40%); from 120 Hz
-up it leans where it was put, 7 dB at 220 Hz and 14 dB at 440 Hz for one panned all
-the way.
+*The bass stays near the middle, and never on the wrong side.* The side signal of an
+instrument leaves through a highpass, 3 dB down at 120 Hz: a spread chord's low notes,
+a panned drone or a sub are not put to a side, whatever is written. The highpass is
+one that never turns what it lets through against the sound (two poles and a zero; its
+phase stays under a quarter of a cycle). What it leaves of the side under 120 Hz is
+beside the sound in time and in both speakers alike, so a note panned all the way
+right is, at any pitch, at least as loud on the right as on the left, and the lower
+it is the nearer the two are:
+
+| a sine panned all the way right | 40 Hz | 60 Hz | 73 Hz | 80 Hz | 120 Hz | 220 Hz | 440 Hz |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| side against middle, dB | -13.6 | -9.5 | -7.5 | -6.6 | -3.0 | -0.5 | -0.0 |
+| right over left, dB | +0.1 | +0.6 | +1.1 | +1.5 | +4.1 | +10.1 | +16.9 |
+
+The price of never leaning the wrong way is that the side falls away under the corner
+at 6 dB an octave, not 12: no highpass steeper than that can keep its phase under a
+quarter of a cycle. (The two-pole highpass this replaced left less down there, -19.1,
+-12.3, -9.2 and -7.8 dB at 40, 60, 73 and 80 Hz, but turned it against the sound: the
+same note read 1.7, 3.0, 3.3 and 3.2 dB louder on the LEFT.) What is left is level in
+the side signal only -- the mono sum has none of it -- and a `mono(120hz)` on the
+master, which is that steeper highpass, takes it out of a mix that needs its bass in
+one piece for vinyl or a club's subs.
 
 *What to expect.* A five-note chord at `spread 60%` has its side 10 dB under its
-middle and a left-right correlation of 0.82; at 100%, 5.5 dB and 0.56. That is width
+middle and a left-right correlation of 0.83; at 100%, 6 dB and 0.60. A four-note
+chord is a little wider than that (two pairs and nothing in the middle: 5 dB at
+100%). That is width
 without a hole in the middle; it does not replace a reverb. A track's own `pan` and
 `width` still apply after it.
 

@@ -163,18 +163,20 @@ fn a_chord_is_as_wide_as_it_has_notes_and_never_out_of_phase() {
     // One note sits in the middle: no side at all.
     let (one, corr, _) = width(100, &[57]);
     assert!(one < -100.0 && corr > 0.9999, "a single note has a side: {one:.1} dB");
-    let mut last = -200.0;
-    for (n, about) in [(2usize, -11.0f32), (3, -9.7), (5, -5.9)] {
+    // Uncorrelated notes of about one level in their places: the side is
+    // the root mean square of where they sit. Two notes are the pair a
+    // triad has around its middle note, so each count is wider than the one
+    // two under it, and an even one wider than the odd one after it.
+    let mut last = [-200.0f32; 2];
+    for (n, about) in [(2usize, -8.0f32), (3, -9.7), (4, -4.9), (5, -5.9)] {
         let (w, corr, worst) = width(100, &CHORD[..n]);
         eprintln!(
             "{n} notes at 100%: side {w:.1} dB under mid, correlation {corr:.3}, worst tenth of a second {worst:.3}"
         );
-        // Uncorrelated notes of about one level at PLACES: the side is the
-        // root mean square of where they sit.
         assert!((w - about).abs() < 2.5, "{n} notes: side {w:.1} dB under the mid, about {about} expected");
-        assert!(w > last, "{n} notes are no wider than {}", n - 1);
+        assert!(w > last[n % 2], "{n} notes are no wider than {}", n - 2);
         assert!(worst > 0.0, "{n} notes: the channels pull apart ({worst:.3})");
-        last = w;
+        last[n % 2] = w;
     }
     // Half the spread, half the side.
     let (half, _, worst) = width(50, &CHORD);
@@ -183,23 +185,25 @@ fn a_chord_is_as_wide_as_it_has_notes_and_never_out_of_phase() {
     assert!(worst > 0.0);
 }
 
+/// Where the sine of `note` sits in `l` and `r`, -1 left to 1 right.
+fn where_is(l: &[f32], r: &[f32], note: u8) -> f32 {
+    let (a, b) = (tone(l, hz(note)), tone(r, hz(note)));
+    (b - a) / (b + a)
+}
+
 #[test]
 fn notes_take_the_places_in_order_and_keep_them() {
     let t = graph(&format!("spread 100%\n{SAW}"));
     let mut inst = Instrument::new(t);
-    // The second note held goes left, the third right.
-    // High enough that the floor under the side no longer turns its phase.
+    // Three notes: the first two left and right, the third in the middle.
+    // High enough that the floor under the side leaves them where they are.
     for n in [81u8, 88, 95] {
         inst.note_on(n, 0.9);
     }
     let (l, r) = stereo(&mut inst, secs(1.0), BLOCK_SIZE);
-    let lean = |l: &[f32], r: &[f32], n: u8| {
-        let (a, b) = (tone(&l[secs(0.4)..], hz(n)), tone(&r[secs(0.4)..], hz(n)));
-        (b - a) / (b + a)
-    };
-    for (i, n) in [81u8, 88, 95].into_iter().enumerate() {
-        let at = lean(&l, &r, n);
-        assert!((at - PLACES[i]).abs() < 0.03, "note {i} sits at {at:.2}, not {}", PLACES[i]);
+    for (n, place) in [(81u8, 1), (88, 2), (95, 0)] {
+        let at = where_is(&l[secs(0.4)..], &r[secs(0.4)..], n);
+        assert!((at - PLACES[place]).abs() < 0.03, "note {n} sits at {at:.2}, not {}", PLACES[place]);
     }
     // The first is let go and another struck: it takes the place left free,
     // and the two still held stay where they are.
@@ -207,8 +211,9 @@ fn notes_take_the_places_in_order_and_keep_them() {
     stereo(&mut inst, secs(0.6), BLOCK_SIZE);
     inst.note_on(84, 0.9);
     let (l, r) = stereo(&mut inst, secs(1.0), BLOCK_SIZE);
-    assert!(lean(&l, &r, 84).abs() < 0.03, "the new note is at {:.2}", lean(&l, &r, 84));
-    assert!((lean(&l, &r, 88) - PLACES[1]).abs() < 0.03 && (lean(&l, &r, 95) - PLACES[2]).abs() < 0.03);
+    let at = |n| where_is(&l[secs(0.4)..], &r[secs(0.4)..], n);
+    assert!((at(84) - PLACES[1]).abs() < 0.03, "the new note is at {:.2}", at(84));
+    assert!((at(88) - PLACES[2]).abs() < 0.03 && at(95).abs() < 0.03);
 }
 
 #[test]
@@ -222,24 +227,37 @@ fn nothing_low_leaves_the_middle() {
         let (l, r) = (&l[secs(1.0)..], &r[secs(1.0)..]);
         (db(rms(&side(l, r))) - db(rms(&mid(l, r))), db(rms(r)) - db(rms(l)), correlation(l, r))
     };
-    // A1, 55 Hz: an octave and more under the floor.
+    // A1, 55 Hz: an octave and more under the floor. What is left of its
+    // side is a quarter of a cycle beside it, in both speakers alike: the
+    // right is hardly louder than the left, and never the left than the right.
     let (low, tilt, corr) = lean(33);
     eprintln!(
         "55 Hz all the way right: side {low:.1} dB under mid, right {tilt:.1} dB over left, correlation {corr:.3}"
     );
-    assert!(low < -12.0, "a 55 Hz note panned hard keeps {low:.1} dB of side");
-    assert!(tilt.abs() < 3.5, "a 55 Hz note panned hard is {tilt:.1} dB louder on one side");
-    assert!(corr > 0.9);
+    assert!(low < -9.5, "a 55 Hz note panned hard keeps {low:.1} dB of side");
+    assert!((0.0..1.0).contains(&tilt), "a 55 Hz note panned right is {tilt:.2} dB louder on the right");
+    assert!(corr > 0.8);
+    // Nowhere under the floor or about it does a note put right come out
+    // louder on the left (it did, by up to 3.3 dB at D2, 73 Hz), and the
+    // higher the note the further right it is.
+    let mut last = 0.0;
+    for note in [24u8, 28, 31, 35, 38, 40, 43, 45, 47, 50, 55] {
+        let (_, tilt, _) = lean(note);
+        eprintln!("{:.0} Hz all the way right: right {tilt:+.2} dB over left", hz(note));
+        assert!(tilt > 0.0, "{:.0} Hz put right is {tilt:.2} dB louder on the LEFT", hz(note), tilt = -tilt);
+        assert!(tilt > last, "{:.0} Hz is less to the right ({tilt:.2} dB) than the note under it", hz(note));
+        last = tilt;
+    }
     // Higher up it is where it was put. The floor turns the side's phase
-    // against the middle near itself, so the other speaker is not silent:
-    // 14 dB down at A4, 26 at A6.
+    // near itself, so the other speaker is not silent: 17 dB down at A4,
+    // 29 at A6.
     let (high, tilt, corr) = lean(69);
     eprintln!("440 Hz all the way right: side {high:.2} dB under mid, right {tilt:.1} dB over left");
-    assert!(high > -0.1 && tilt > 12.0, "a 440 Hz note panned hard: side {high:.2} dB, tilt {tilt:.1} dB");
+    assert!(high > -0.1 && tilt > 15.0, "a 440 Hz note panned hard: side {high:.2} dB, tilt {tilt:.1} dB");
     assert!(corr >= -1e-3, "its channels pull apart: {corr}");
     let (_, tilt, corr) = lean(93);
     eprintln!("1760 Hz all the way right: right {tilt:.1} dB over left");
-    assert!(tilt > 24.0 && corr >= -1e-3, "a 1760 Hz note panned hard: tilt {tilt:.1} dB");
+    assert!(tilt > 27.0 && corr >= -1e-3, "a 1760 Hz note panned hard: tilt {tilt:.1} dB");
     // And the floor is where the docs say.
     let at = (SIDE_FLOOR_HZ * 2.0, SIDE_FLOOR_HZ / 2.0);
     assert!(at.0 < hz(69) && at.1 > hz(33));
@@ -468,6 +486,205 @@ fn the_same_every_time_and_whatever_the_block_length() {
     assert!(play(BLOCK_SIZE) == (l.clone(), r.clone()), "two runs differ");
     for block in [1, 7, 64, 100] {
         assert!(play(block) == (l.clone(), r.clone()), "blocks of {block} play other samples");
+    }
+}
+
+// ── Balance: chords of any count, notes struck one after another ──
+
+/// One sine a note, every note as loud as the others.
+const SINE: &str = "osc sine(110) as a\na > adsr(0.01, 0.2, 1.0, 0.3) as amp\namp > out";
+
+/// Notes far over the floor and none a harmonic of another: C6 and up, in
+/// steps of three semitones and a bit.
+fn apart(n: usize) -> Vec<u8> {
+    (0..n as u8).map(|i| 84 + 2 * i + i / 2).collect()
+}
+
+#[test]
+fn a_chord_of_any_count_is_as_loud_left_as_right() {
+    for spread in [60, 100] {
+        let t = graph(&format!("spread {spread}%\n{SINE}"));
+        for n in 2..=8usize {
+            let notes = apart(n);
+            let (l, r) = stereo(&mut struck(&t, &notes), secs(1.0), BLOCK_SIZE);
+            let (l, r) = (&l[secs(0.3)..], &r[secs(0.3)..]);
+            let lean = db(rms(r)) - db(rms(l));
+            let places: Vec<f32> = notes.iter().map(|&note| where_is(l, r, note) / (spread as f32 / 100.0)).collect();
+            eprintln!("{n} notes at spread {spread}%: right over left {lean:+.3} dB, at {places:.2?}");
+            assert!(lean.abs() < 0.1, "{n} notes at spread {spread}%: right over left {lean:+.2} dB");
+            // Every note somewhere of its own, and all of them together nowhere.
+            assert!(places.iter().sum::<f32>().abs() < 0.05, "{n} notes sit at {places:.2?}");
+            for (i, a) in places.iter().enumerate() {
+                assert!(places[..i].iter().all(|b| (a - b).abs() > 0.1), "{n} notes: two share a place, {places:.2?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_places_do_not_depend_on_which_voices_are_free() {
+    // A chord on a fresh instrument, and the same chord after others were
+    // played and let go, their voices still ringing out in the pool.
+    let t = graph(&format!("spread 100%\n{}", SINE.replace("0.3)", "1.5)")));
+    let chord = apart(4);
+    let fresh = {
+        let (l, r) = stereo(&mut struck(&t, &chord), secs(1.0), BLOCK_SIZE);
+        chord.iter().map(|&n| where_is(&l[secs(0.3)..], &r[secs(0.3)..], n)).collect::<Vec<_>>()
+    };
+    let mut inst = struck(&t, &[60, 63, 66]);
+    stereo(&mut inst, secs(0.2), BLOCK_SIZE);
+    for n in [60, 63, 66] {
+        inst.note_off(n);
+    }
+    stereo(&mut inst, secs(0.1), BLOCK_SIZE);
+    for &n in &chord {
+        inst.note_on(n, 0.9);
+    }
+    let (l, r) = stereo(&mut inst, secs(1.0), BLOCK_SIZE);
+    for (&n, was) in chord.iter().zip(&fresh) {
+        let at = where_is(&l[secs(0.3)..], &r[secs(0.3)..], n);
+        assert!((at - was).abs() < 0.02, "note {n} sits at {at:.2} over ringing voices and at {was:.2} alone");
+    }
+}
+
+#[test]
+fn a_chord_played_by_hand_ends_balanced_and_nothing_steps_on_the_way() {
+    // Four notes 15 ms apart, as fingers strike them: the notes that have to
+    // make room (the first when the second comes, the third when the fourth
+    // does) move there while they sound.
+    let t = graph(&format!("spread 100%\n{SINE}"));
+    let notes = apart(4);
+    let play = |block: usize| {
+        let mut inst = Instrument::new(t.clone());
+        let (mut l, mut r) = (Vec::new(), Vec::new());
+        for &n in &notes {
+            inst.note_on(n, 0.9);
+            let (a, b) = stereo(&mut inst, secs(0.015), block);
+            l.extend(a);
+            r.extend(b);
+        }
+        let (a, b) = stereo(&mut inst, secs(1.0), block);
+        l.extend(a);
+        r.extend(b);
+        (l, r)
+    };
+    let (l, r) = play(BLOCK_SIZE);
+    let (sl, sr) = (&l[secs(0.4)..], &r[secs(0.4)..]);
+    let lean = db(rms(sr)) - db(rms(sl));
+    let places: Vec<f32> = notes.iter().map(|&n| where_is(sl, sr, n)).collect();
+    eprintln!("four notes 15 ms apart: right over left {lean:+.3} dB, at {places:.2?}");
+    assert!(lean.abs() < 0.1, "right over left {lean:+.2} dB");
+    for (at, place) in places.iter().zip([1usize, 2, 3, 4]) {
+        assert!((at - PLACES[place]).abs() < 0.03, "{places:.2?}");
+    }
+    // No step: while the notes move, neither side jumps more between two
+    // samples than it does once they are all where they belong.
+    let (still_l, still_r) = steps(sl, sr);
+    let (move_l, move_r) = steps(&l[..secs(0.2)], &r[..secs(0.2)]);
+    assert!(
+        move_l < still_l * 1.05 && move_r < still_r * 1.05,
+        "moving {move_l} / {move_r}, still {still_l} / {still_r}"
+    );
+    // And the same samples whatever the block length.
+    for block in [1, 7, 100] {
+        assert!(play(block) == (l.clone(), r.clone()), "blocks of {block} play other samples");
+    }
+}
+
+#[test]
+fn a_line_of_single_notes_walks_across_the_field() {
+    // Notes that do not overlap: each takes the next place, the middle
+    // first, in an instrument and in `keys` and `fm` alike.
+    let t = graph(&format!("spread 100%\n{SINE}"));
+    let mut inst = Instrument::new(t);
+    let mut sums = [0.0f32; 1];
+    let line = [0usize, 1, 2, 3, 4, 5, 6, 0];
+    for (i, &place) in line.iter().enumerate() {
+        let note = 84 + i as u8;
+        inst.note_on(note, 0.9);
+        let (l, r) = stereo(&mut inst, secs(0.25), BLOCK_SIZE);
+        inst.note_off(note);
+        stereo(&mut inst, secs(0.05), BLOCK_SIZE);
+        let at = (db(rms(&r[secs(0.05)..])) - db(rms(&l[secs(0.05)..]))) / 20.0;
+        let at = (10f32.powf(at) - 1.0) / (10f32.powf(at) + 1.0);
+        // All the way to a side the other speaker is not silent: it has
+        // what the floor turns of the side, a tenth of it up here.
+        let near = if PLACES[place].abs() == 1.0 { 0.12 } else { 0.03 };
+        assert!((at - PLACES[place]).abs() < near, "note {i} of the line sits at {at:.2}, not {}", PLACES[place]);
+        sums[0] += at;
+    }
+    assert!(sums[0].abs() < 0.05, "the line leans {:.2}", sums[0]);
+    fn line_of<M: Module>(m: &mut M, render: impl Fn(&mut M, &mut [f32], &mut [f32])) -> Vec<f32> {
+        let mut places = Vec::new();
+        for i in 0..7u8 {
+            m.note_on(84 + i, 0.8);
+            let (mut l, mut r) = (Vec::new(), Vec::new());
+            let (mut bl, mut br) = ([0.0f32; BLOCK_SIZE], [0.0f32; BLOCK_SIZE]);
+            for k in 0..secs(0.5) / BLOCK_SIZE {
+                if k == secs(0.2) / BLOCK_SIZE {
+                    m.note_off(84 + i);
+                }
+                render(m, &mut bl, &mut br);
+                if k < secs(0.2) / BLOCK_SIZE {
+                    l.extend_from_slice(&bl);
+                    r.extend_from_slice(&br);
+                }
+            }
+            let (a, b) = (rms(&l), rms(&r));
+            places.push((b - a) / (b + a));
+        }
+        places
+    }
+    let mut keys = KeysModule::new();
+    keys.set_param(KeysParam::ChorusMix, 0.0);
+    keys.set_param(KeysParam::Attack, 0.02);
+    keys.set_param(KeysParam::Release, 0.05);
+    keys.set_param(KeysParam::Spread, 1.0);
+    let mut fm = FmModule::new();
+    fm.set_param(FmParam::Spread, 1.0);
+    let k = line_of(&mut keys, |m, l, r| m.process_block_stereo(l, r));
+    let f = line_of(&mut fm, |m, l, r| m.process_block_stereo(l, r));
+    eprintln!("a line of seven notes: keys at {k:.2?}, fm at {f:.2?}");
+    for (i, (a, b)) in k.iter().zip(&f).enumerate() {
+        // (At 22050 Hz an fm note this high folds some of itself down under
+        // the floor, where it is in the middle: a little more of the same.)
+        let near = if PLACES[i].abs() == 1.0 { 0.16 } else { 0.05 };
+        assert!((a - PLACES[i]).abs() < near, "keys: note {i} sits at {a:.2}, not {}", PLACES[i]);
+        assert!((b - PLACES[i]).abs() < near, "fm: note {i} sits at {b:.2}, not {}", PLACES[i]);
+    }
+}
+
+#[test]
+fn keys_and_fm_chords_of_any_count_are_as_loud_left_as_right() {
+    fn lean<M: Module>(mut m: M, notes: &[u8], render: impl Fn(&mut M, &mut [f32], &mut [f32])) -> f32 {
+        let (l, r) = play_module(&mut m, notes, render);
+        db(rms(&r[secs(1.0)..])) - db(rms(&l[secs(1.0)..]))
+    }
+    for n in 2..=8usize {
+        // Two pitches through a module's filter are not equally loud, so
+        // each chord is played twice, the second time with every two notes
+        // struck the other way round: each note then sits where its partner
+        // sat. If the places are the same on both sides the second chord is
+        // the first one mirrored, and what the unequal notes lean by in one
+        // they lean back by in the other.
+        let notes: Vec<u8> = (0..n as u8).map(|i| 84 + i).collect();
+        let mut swapped = notes.clone();
+        swapped.chunks_exact_mut(2).for_each(|pair| pair.swap(0, 1));
+        let keys = |notes: &[u8]| {
+            let mut m = KeysModule::new();
+            m.set_param(KeysParam::ChorusMix, 0.0);
+            m.set_param(KeysParam::Spread, 0.6);
+            lean(m, notes, |m, l, r| m.process_block_stereo(l, r))
+        };
+        let fm = |notes: &[u8]| {
+            let mut m = FmModule::new();
+            m.set_param(FmParam::Spread, 0.6);
+            lean(m, notes, |m, l, r| m.process_block_stereo(l, r))
+        };
+        let (k, f) = (0.5 * (keys(&notes) + keys(&swapped)), 0.5 * (fm(&notes) + fm(&swapped)));
+        eprintln!("{n} notes at spread 60%: right over left, keys {k:+.3} dB, fm {f:+.3} dB");
+        assert!(k.abs() < 0.1, "keys, {n} notes: right over left {k:+.2} dB");
+        assert!(f.abs() < 0.1, "fm, {n} notes: right over left {f:+.2} dB");
     }
 }
 
