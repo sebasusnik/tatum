@@ -439,7 +439,7 @@ pub enum NodeSpec {
     Reverb {
         room_size: f32,
     },
-    /// The hall (as the send's `reverb type=hall`), wet only.
+    /// The hall (the send's reverb, as a node), wet only.
     Hall {
         size: f32,
         damp: f32,

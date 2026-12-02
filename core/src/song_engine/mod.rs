@@ -15,7 +15,7 @@ use alloc::vec::Vec;
 use crate::dsl::compiler::{CompiledAutomation, CompiledPattern, CompiledScene, PlayPlan};
 pub use crate::dsl::error::DslError;
 use crate::effects::delay::Delay;
-use crate::effects::reverb::SendReverb;
+use crate::effects::hall::Hall;
 use crate::output::OutputStage;
 use crate::rng::Rng;
 use crate::BLOCK_SIZE;
@@ -73,7 +73,7 @@ pub struct SongEngine {
 
     // Global send effects (delay + reverb)
     send_delay: Delay,
-    send_reverb: SendReverb,
+    send_reverb: Box<Hall>,
 
     // Master FX chain
     master_fx: FxChain,

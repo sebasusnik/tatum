@@ -10,7 +10,7 @@ use tatum_core::harmony::{HarmonyContext, Scale, Progressions};
 use tatum_core::modules::bass::BassParam;
 use tatum_core::modules::fm::FmParam;
 use tatum_core::modules::keys::KeysParam;
-use tatum_core::effects::reverb::{Reverb, DattorroReverb};
+use tatum_core::effects::reverb::DattorroReverb;
 use tatum_core::effects::delay::{Delay, DelaySync};
 use tatum_core::effects::limiter::Limiter;
 use tatum_core::effects::compressor::Compressor;
@@ -196,7 +196,7 @@ fn test_keys_pad() {
     keys.set_param(KeysParam::Detune, 0.15);
     keys.set_param(KeysParam::ChorusMix, 0.4);
 
-    let mut reverb = Reverb::new(SAMPLE_RATE);
+    let mut reverb = DattorroReverb::new(SAMPLE_RATE);
     reverb.set_room_size(0.8);
     reverb.set_mix(0.35);
 
@@ -241,7 +241,7 @@ fn test_harmony_progression() {
     keys.set_param(KeysParam::Cutoff, 0.3);
     keys.set_param(KeysParam::Detune, 0.1);
 
-    let mut reverb = Reverb::new(SAMPLE_RATE);
+    let mut reverb = DattorroReverb::new(SAMPLE_RATE);
     reverb.set_room_size(0.6);
     reverb.set_mix(0.25);
 
@@ -297,47 +297,6 @@ fn test_harmony_progression() {
     }
 
     write_wav(&output_path("test_harmony_progression.wav"), &samples, SAMPLE_RATE as u32);
-}
-
-#[test]
-fn test_reverb_stereo() {
-    let mut reverb = Reverb::new(SAMPLE_RATE);
-    reverb.set_room_size(0.8);
-    reverb.set_damping(0.4);
-    reverb.set_mix(0.4);
-
-    let total = (SAMPLE_RATE * 3.0) as usize;
-    let mut samples_l = vec![0.0f32; total];
-    let mut samples_r = vec![0.0f32; total];
-
-    let mut keys = KeysModule::new();
-    keys.set_param(KeysParam::Cutoff, 0.3);
-    keys.set_param(KeysParam::ChorusMix, 0.2);
-    keys.note_on(57, 0.8);
-    keys.note_on(60, 0.8);
-    keys.note_on(64, 0.8);
-
-    let mut pos = 0;
-    while pos < total {
-        let bl = BLOCK_SIZE.min(total - pos);
-        let mut buf = vec![0.0f32; bl];
-        keys.process_block(&mut buf);
-
-        if pos < (SAMPLE_RATE as usize) && pos + bl >= (SAMPLE_RATE as usize) {
-            keys.note_off(57);
-            keys.note_off(60);
-            keys.note_off(64);
-        }
-
-        for i in 0..bl {
-            let (l, r) = reverb.process_stereo(buf[i]);
-            samples_l[pos + i] = l;
-            samples_r[pos + i] = r;
-        }
-        pos += bl;
-    }
-
-    write_wav_stereo(&output_path("test_reverb_stereo.wav"), &samples_l, &samples_r, SAMPLE_RATE as u32);
 }
 
 #[test]
@@ -1253,50 +1212,6 @@ fn test_fm_adsr_lifecycle() {
     assert!(tail_rms < 0.01, "Tail should be near silence after release: rms={:.4}", tail_rms);
 
     write_wav(&output_path("test_fm_adsr_lifecycle.wav"), &samples, SAMPLE_RATE as u32);
-}
-
-#[test]
-fn test_reverb_pre_delay_wav() {
-    let mut reverb = Reverb::new(SAMPLE_RATE);
-    reverb.set_room_size(0.7);
-    reverb.set_damping(0.4);
-    reverb.set_mix(1.0);
-    reverb.set_pre_delay(20.0);
-
-    let pre_delay_samples = (20.0 * 44.1) as usize;
-
-    let total = (SAMPLE_RATE * 2.0) as usize;
-    let mut samples_l = vec![0.0f32; total];
-    let mut samples_r = vec![0.0f32; total];
-
-    for i in 0..total {
-        let input = if i < 10 { 0.8 } else { 0.0 };
-        let (l, r) = reverb.process_stereo(input);
-        samples_l[i] = l;
-        samples_r[i] = r;
-    }
-
-    let check_end = pre_delay_samples.saturating_sub(50);
-    let mut max_early = 0.0f32;
-    for i in 10..check_end {
-        if samples_l[i].abs() > max_early {
-            max_early = samples_l[i].abs();
-        }
-        if samples_r[i].abs() > max_early {
-            max_early = samples_r[i].abs();
-        }
-    }
-    assert!(max_early < 0.01, "First {} samples should be quiet with 20ms pre-delay, max={}", check_end, max_early);
-
-    let mut max_late = 0.0f32;
-    for s in samples_l.iter().take((pre_delay_samples + 8000).min(total)).skip(pre_delay_samples + 2000) {
-        if s.abs() > max_late {
-            max_late = s.abs();
-        }
-    }
-    assert!(max_late > 0.001, "Should have reverb tail after pre-delay, max={}", max_late);
-
-    write_wav_stereo(&output_path("test_reverb_pre_delay.wav"), &samples_l, &samples_r, SAMPLE_RATE as u32);
 }
 
 #[test]

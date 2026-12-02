@@ -7,7 +7,7 @@ use alloc::vec::Vec;
 use crate::analysis::BandMeter;
 use crate::dsl::compiler::{self, *};
 use crate::effects::delay::{Delay, DelaySync};
-use crate::effects::reverb::SendReverb;
+use crate::effects::hall::Hall;
 use crate::graph::voice::Instrument;
 use crate::modules::bass::BassModule;
 use crate::modules::beats::BeatsModule;
@@ -343,7 +343,7 @@ impl SongEngine {
         send_delay.set_flutter(d.flutter.unwrap_or(0.0));
 
         let r = &song.globals.send_reverb;
-        let mut send_reverb = SendReverb::new(r.kind.unwrap_or_default());
+        let mut send_reverb = alloc::boxed::Box::new(Hall::new());
         send_reverb.set_room_size(r.size.unwrap_or(0.3));
         send_reverb.set_damping(r.damp.unwrap_or(0.6));
         if let Some(pd) = r.predelay {

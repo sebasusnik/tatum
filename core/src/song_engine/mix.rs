@@ -536,7 +536,7 @@ impl SongEngine {
                 t.delay.l[s] = dl * dwet;
                 t.delay.r[s] = dr * dwet;
             }
-            let (mut rl, mut rr) = self.send_reverb.process_stereo_in_wet(reverb_in_l[s], reverb_in_r[s]);
+            let (mut rl, mut rr) = self.send_reverb.process(reverb_in_l[s], reverb_in_r[s]);
             if !self.reverb_return.nodes.is_empty() {
                 (rl, rr) = self.reverb_return.process_stereo(rl, rr);
             }
