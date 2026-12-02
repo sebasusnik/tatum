@@ -1,12 +1,11 @@
-//! The hall, the send's second reverb (`reverb type=hall`) and the `hall()`
+//! The hall, the send's reverb (the top-level `reverb` line) and the `hall()`
 //! node: that it cannot grow, falls silent, decays in the time `size` says at
 //! whatever rate the engine is built for, does not click when a setting
-//! moves, and that a song which does not ask for it plays the reverb it
-//! always did, sample for sample.
+//! moves, and that it is what a song's `reverb_send` feeds whatever the song
+//! writes or does not write.
 
 use tatum_core::dsl;
 use tatum_core::effects::hall::{decay_seconds, Hall};
-use tatum_core::effects::reverb::{Reverb, ReverbType, SendReverb};
 use tatum_core::song_engine::SongEngine;
 use tatum_core::SAMPLE_RATE;
 
@@ -80,8 +79,8 @@ fn the_tail_lasts_what_size_says_at_any_rate() {
             "size {size} at {SAMPLE_RATE} Hz: {got:.2} s, and {want:.2} s was promised"
         );
     }
-    // And it is the classic reverb's law, so a song keeps its length when it
-    // changes type.
+    // And `size` means what it meant to the songs written for the comb
+    // reverb the send had before: these were its decay times.
     for (size, classic) in [(0.3, 0.9), (0.65, 1.75), (0.88, 4.3)] {
         assert!((decay_seconds(size) / classic - 1.0f32).abs() < 0.06, "size {size}: {}", decay_seconds(size));
     }
@@ -284,6 +283,55 @@ fn moving_the_settings_does_not_click() {
     assert!(moved < still * 1.5, "sharpest corner against the level: {still} standing still, {moved} moving");
 }
 
+/// The pre-delay too: moved under a sound it crosses from one place to the
+/// other, and a hall that takes another's settings (`adopt`, what a live
+/// edit of the `reverb` line does) keeps its tail and bends no more.
+#[test]
+fn moving_the_predelay_does_not_click() {
+    let run = |moving: u8| {
+        let mut h = hall(0.5, 0.5, 0.0, 0.3);
+        let mut out = Vec::new();
+        for i in 0..secs(4.0) {
+            if moving > 0 && i % secs(0.5) == 0 && i > 0 {
+                let far = (i / secs(0.5)) % 2 == 1;
+                if moving == 1 {
+                    h.set_pre_delay(if far { 43.7 } else { 0.0 });
+                } else {
+                    let mut other = hall(if far { 0.9 } else { 0.2 }, 0.2, 0.6, 0.0);
+                    other.set_pre_delay(if far { 80.0 } else { 3.0 });
+                    h.adopt(&other);
+                }
+            }
+            let x = 0.5 * (6.2832 * 110.0 * i as f32 / SAMPLE_RATE).sin();
+            out.push(h.process(x, x).0);
+        }
+        (
+            out[secs(0.4)..].windows(3).map(|w| (w[0] - 2.0 * w[1] + w[2]).abs()).fold(0.0f32, f32::max)
+                / rms(&out[secs(0.4)..]),
+            rms(&out[secs(3.6)..]),
+        )
+    };
+    let (still, moved, adopted) = (run(0), run(1), run(2));
+    assert!(
+        moved.0 < still.0 * 1.5,
+        "sharpest corner against the level: {} standing still, {} moving",
+        still.0,
+        moved.0
+    );
+    assert!(adopted.0 < still.0 * 1.5, "sharpest corner: {} standing still, {} adopting", still.0, adopted.0);
+    assert!(adopted.1 > still.1 * 0.2, "adopting settings emptied the hall: {} against {}", adopted.1, still.1);
+
+    // A pre-delay asked for after the sound began finds what came before
+    // it: a click, then 20 ms of pre-delay asked for, and nothing that was
+    // already in the hall is lost or heard twice out of an old line.
+    let mut h = hall(0.5, 0.5, 0.0, 0.0);
+    h.set_pre_delay(0.0);
+    let _ = h.process(1.0, 1.0);
+    h.set_pre_delay(20.0);
+    let later: Vec<f32> = (0..secs(1.0)).map(|_| h.process(0.0, 0.0).0).collect();
+    assert!(later.iter().all(|v| v.is_finite()) && rms(&later) > 1e-4);
+}
+
 /// A setting given before any sound lands at once; the same hall made twice
 /// plays the same samples, and `reset` makes it new.
 #[test]
@@ -316,61 +364,80 @@ fn render(reverb: &str, steps: usize) -> Vec<f32> {
     l.into_iter().chain(r).collect()
 }
 
-/// A song that says nothing about `type` plays the reverb it always did:
-/// the same samples as `type=classic`, which are the classic reverb's own.
-#[test]
-fn a_song_without_type_plays_the_classic_reverb_bit_for_bit() {
-    let plain = render("reverb size=0.7 damp=0.4 predelay=20", 32);
-    let classic = render("reverb size=0.7 damp=0.4 predelay=20 type=classic", 32);
-    assert!(plain == classic, "type=classic is not what a song without type plays");
-    let hall = render("reverb size=0.7 damp=0.4 predelay=20 type=hall", 32);
-    assert!(plain != hall, "type=hall changed nothing");
-    assert!(rms(&hall).is_finite() && rms(&hall) > 0.0);
-
-    // And the engine's classic reverb is `Reverb`, untouched: the send's
-    // wrapper adds nothing to its samples.
-    let mut bare = Reverb::new(SAMPLE_RATE);
-    let mut wrapped = SendReverb::new(ReverbType::Classic);
-    for r in [0, 1] {
-        if r == 0 {
-            bare.set_room_size(0.7);
-            bare.set_damping(0.4);
-            bare.set_pre_delay(20.0);
-        } else {
-            wrapped.set_room_size(0.7);
-            wrapped.set_damping(0.4);
-            wrapped.set_pre_delay(20.0);
-            // The hall's settings are not the classic reverb's to hear.
-            wrapped.set_low(1.0);
-            wrapped.set_mod(1.0);
-        }
-    }
-    let mut noise = Noise(9);
-    for _ in 0..secs(1.0) {
-        let (x, y) = (noise.next(), noise.next());
-        assert_eq!(bare.process_stereo_in_wet(x, y), wrapped.process_stereo_in_wet(x, y));
-    }
-    assert_eq!(SendReverb::new(ReverbType::default()).kind(), ReverbType::Classic);
+/// What the send adds to a song: the song with its `reverb_send` open less
+/// the same song with it shut.
+fn wet_of(reverb: &str, steps: usize) -> Vec<f32> {
+    let song = TICK.replace("REVERB", reverb);
+    let (open, shut) = (play(&song, steps), play(&song.replace("reverb_send 0.8", "reverb_send 0"), steps));
+    open.iter().zip(&shut).map(|(a, b)| a - b).collect()
 }
 
-/// The hall as the send: its tail outlasts the note, a scene can freeze it,
-/// and the level it comes back at is the classic reverb's within 3 dB, so a
-/// mix does not have to be redone to try it.
+const TICK: &str = r#"
+tempo 120
+REVERB
+instrument tick { noise > adsr(0.001, 0.03, 0, 0.01) > out }
+pattern p { C3 -*15 }
+track t { play p using tick level 0.5 reverb_send 0.8 out > master }
+"#;
+
+fn play(song: &str, steps: usize) -> Vec<f32> {
+    let mut e = SongEngine::from_source(song).expect("load");
+    e.start();
+    e.render_steps(steps).0
+}
+
+/// The send's reverb is the hall with nothing written: a song without a
+/// `reverb` line, one with a line and no `type`, and one that says
+/// `type=hall` all play it. It is told from the comb reverb the send had
+/// before by where it starts: on the sound, not 75 ms after it.
+#[test]
+fn the_send_is_the_hall_with_nothing_written() {
+    let plain = render("reverb size=0.7 damp=0.4 predelay=20", 32);
+    let said = render("reverb size=0.7 damp=0.4 predelay=20 type=hall", 32);
+    assert!(plain == said, "`type=hall` is not what a song without `type` plays");
+    assert!(render("", 32) == render("reverb size=0.3 damp=0.6", 32), "no `reverb` line is not size 0.3 damp 0.6");
+
+    // The tick sounds from the first sample; the send answers within a few
+    // milliseconds of it (the comb reverb's first sound came 75 ms after),
+    // and `predelay` is all the silence there is.
+    let first = |x: &[f32]| x.iter().position(|v| v.abs() > 1e-5).expect("the send is silent") as f32 / SAMPLE_RATE;
+    for line in ["", "reverb size=0.5", "reverb size=0.5 type=hall"] {
+        let at = first(&wet_of(line, 8));
+        assert!(at < 0.008, "`{line}`: the send starts {:.1} ms after the sound", at * 1000.0);
+    }
+    let waited = first(&wet_of("reverb size=0.5 predelay=40", 8)) - first(&wet_of("reverb size=0.5", 8));
+    assert!((waited - 0.040).abs() < 0.001, "predelay=40 moved the send's start by {:.1} ms", waited * 1000.0);
+
+    // And it is this file's `Hall`, sample for sample: the same song with
+    // the hall as a node on a bus that everything the send got goes to.
+    let bus = TICK
+        .replace("REVERB", "bus room\nroom { in > hall(0.5, damp=60%) > out }")
+        .replace("reverb_send 0.8 out > master", "out > room");
+    let node = play(&bus, 8);
+    let send = wet_of("reverb size=0.5 damp=0.6", 8);
+    let (peak_n, peak_s) = (peak(&node), peak(&send));
+    let off = node.iter().zip(&send).map(|(n, s)| (n / peak_n - s / peak_s).abs()).fold(0.0f32, f32::max);
+    assert!(off < 0.02, "the send is not the hall node's reverb: shapes {off} apart");
+}
+
+fn peak(x: &[f32]) -> f32 {
+    x.iter().fold(0.0f32, |m, v| m.max(v.abs()))
+}
+
+/// The hall as the send: its tail outlasts the note and a scene can freeze
+/// it.
 #[test]
 fn the_hall_as_the_send() {
-    let classic = render("reverb size=0.65 damp=0.5", 64);
-    let hall = render("reverb size=0.65 damp=0.5 type=hall", 64);
-    let half = classic.len() / 2;
+    let hall = render("reverb size=0.65 damp=0.5", 64);
+    let half = hall.len() / 2;
     // The last quarter of the left channel: the note is long gone.
-    let tail = |x: &[f32]| rms(&x[half * 3 / 4..half]);
-    assert!(tail(&hall) > 1e-5, "no tail: {}", tail(&hall));
-    let db = 20.0 * (rms(&hall[..half]) / rms(&classic[..half])).log10();
-    assert!(db.abs() < 3.0, "the hall's song is {db:.1} dB from the classic one's");
+    let tail = rms(&hall[half * 3 / 4..half]);
+    assert!(tail > 1e-5, "no tail: {tail}");
 
     let frozen = r#"
 tempo 120
 scale F minor
-reverb size=0.5 damp=0.2 type=hall mod=60%
+reverb size=0.5 damp=0.2 mod=60%
 module keys pad { attack 0.2 release 0.3 }
 pattern chord { Fm9:0.7 ..*3 -*12 }
 pattern silence { -*16 }
@@ -392,63 +459,59 @@ arrange { bloom x1 tail x2 }
     assert!(ratio("reverb_freeze = 1") > 0.7, "a frozen tail holds: {}", ratio("reverb_freeze = 1"));
 }
 
-/// The words: `type`, and `low` and `mod` that only the hall has.
+/// The words of the `reverb` line. `low` and `mod` need no `type`;
+/// `type=hall` is read and is nothing; `type=classic` names a reverb that is
+/// gone and says what to do; `size` and `damp` outside 0..1 are refused.
 #[test]
-fn the_reverb_line_reads_type_low_and_mod() {
-    let ast =
-        dsl::parse("tempo 120\nreverb type=hall size=0.6 damp=0.4 low=25% mod=0.5 predelay=15\n").expect("parses");
+fn the_reverb_line_reads_its_words() {
+    let ast = dsl::parse("tempo 120\nreverb size=0.6 damp=0.4 low=25% mod=0.5 predelay=15\n").expect("parses");
     let r = &ast.globals.send_reverb;
-    assert_eq!(r.kind, Some(ReverbType::Hall));
     assert_eq!((r.size, r.low, r.modulation, r.predelay), (Some(0.6), Some(0.25), Some(0.5), Some(15.0)));
-    assert_eq!(dsl::parse("tempo 120\nreverb size=0.6\n").expect("parses").globals.send_reverb.kind, None);
-    assert_eq!(
-        dsl::parse("tempo 120\nreverb mod=20% type=hall\n").expect("type may come last").globals.send_reverb.modulation,
-        Some(0.2)
-    );
+    // A file that wrote `type=hall` is the same song as one that did not,
+    // wherever on the line it stands.
+    for said in [
+        "reverb type=hall size=0.6 damp=0.4 low=25% mod=0.5 predelay=15",
+        "reverb size=0.6 damp=0.4 low=25% mod=0.5 predelay=15 type=hall",
+    ] {
+        let with = dsl::parse(&format!("tempo 120\n{said}\n")).expect(said);
+        assert_eq!(with.globals.send_reverb, ast.globals.send_reverb, "{said}");
+    }
     for (line, says) in [
-        ("reverb type=plate", "expected classic | hall"),
-        ("reverb type=0.5", "expected classic | hall"),
-        ("reverb size=0.5 low=30%", "only the hall has it"),
-        ("reverb type=classic mod=30%", "only the hall has it"),
-        ("reverb type=hall mod=130%", "outside 0..1"),
-        ("reverb type=hall low=2", "outside 0..1"),
+        ("reverb type=classic", "the classic reverb is gone"),
+        ("reverb type=classic", "add 75 to `predelay`"),
+        ("reverb size=0.5 type=classic damp=0.4", "delete `type=classic`"),
+        ("reverb type=plate", "the send has one reverb"),
+        ("reverb type=0.5", "the send has one reverb"),
+        ("reverb mod=130%", "outside 0..1"),
+        ("reverb low=2", "outside 0..1"),
+        ("reverb damp=40", "damp 40 is outside 0..1"),
         ("reverb type=hall damp=40", "damp 40 is outside 0..1"),
-        ("reverb damp=40 type=hall", "damp 40 is outside 0..1"),
-        ("reverb type=hall size=1.5", "size 1.5 is outside 0..1"),
+        ("reverb size=1.5", "size 1.5 is outside 0..1"),
     ] {
         let errs = dsl::parse(&format!("tempo 120\n{line}\n")).expect_err(line);
         assert!(errs.iter().any(|e| e.message.contains(says) && e.line == 2), "{line}: {:?}", errs);
     }
-    // The classic reverb's line is as it was: out of range is clamped, not refused.
-    for line in ["reverb damp=40", "reverb type=classic size=1.5 damp=40"] {
-        let ast = dsl::parse(&format!("tempo 120\n{line}\n")).expect(line);
-        assert_eq!(ast.globals.send_reverb.damp, Some(40.0));
-    }
+    // The ends of the span are inside it.
+    dsl::parse("tempo 120\nreverb size=0 damp=1\nreverb size=1 damp=0\n").expect("0 and 1");
 }
 
-/// Several `reverb` lines make one reverb: the hall's 0..1 is checked on
-/// what the song ends up with, whichever line wrote the type and which the
-/// numbers, and the error points at the number.
+/// Several `reverb` lines make one reverb: the 0..1 is checked on what the
+/// song ends up with, and the error points at the number.
 #[test]
-fn the_halls_range_holds_across_reverb_lines() {
+fn the_range_holds_across_reverb_lines() {
     for (lines, says, at) in [
-        ("reverb damp=40\nreverb type=hall", "damp 40 is outside 0..1", 2),
+        ("reverb damp=40\nreverb size=0.5", "damp 40 is outside 0..1", 2),
         ("reverb size=1.5\nreverb type=hall", "size 1.5 is outside 0..1", 2),
-        ("reverb type=hall\nreverb damp=40", "damp 40 is outside 0..1", 3),
-        ("reverb type=hall size=0.5\nreverb size=3 predelay=10", "size 3 is outside 0..1", 3),
+        ("reverb predelay=10\nreverb damp=40", "damp 40 is outside 0..1", 3),
+        ("reverb size=0.5\nreverb size=3 predelay=10", "size 3 is outside 0..1", 3),
     ] {
         let errs = dsl::parse(&format!("tempo 120\n{lines}\n")).expect_err(lines);
         assert!(errs.iter().any(|e| e.message.contains(says) && e.line == at), "{lines}: {:?}", errs);
     }
-    // What a later line writes is what plays: a number put right, or the
-    // type turned back to the classic one, leaves nothing to refuse.
-    for lines in ["reverb type=hall damp=40\nreverb damp=0.4", "reverb type=hall\nreverb damp=40\nreverb type=classic"]
-    {
-        dsl::parse(&format!("tempo 120\n{lines}\n")).expect(lines);
-    }
-    // The classic reverb over several lines still clamps.
-    let ast = dsl::parse("tempo 120\nreverb damp=40\nreverb type=classic size=1.5\n").expect("classic");
-    assert_eq!((ast.globals.send_reverb.size, ast.globals.send_reverb.damp), (Some(1.5), Some(40.0)));
+    // What a later line writes is what plays: a number put right leaves
+    // nothing to refuse.
+    let ast = dsl::parse("tempo 120\nreverb damp=40\nreverb damp=0.4\n").expect("put right");
+    assert_eq!(ast.globals.send_reverb.damp, Some(0.4));
 }
 
 /// The node: `hall(...)` on a bus is this reverb, wet only, and wide.

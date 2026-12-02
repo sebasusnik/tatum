@@ -226,7 +226,7 @@ listed below:
 | `phaser` | chain, graph | `mix` 0..1 (default 0.5) | `bars=` 0..64 (default 0), sweep cycle in bars (tempo-synced); `hz=` 0..10 (default 0.3), free sweep rate when bars is 0; `stages=` 2..12 (default 6), allpass stages; more = deeper notches; `feedback=` 0..0.9 (default 0.4), resonance of the notches; `depth=` 0..1 (default 1), sweep range | Swept allpass phaser, the liquid pad effect: `phaser(0.5, bars=4)`. Right channel runs a quarter cycle behind. |
 | `vowel` | chain, graph | waveform word | `bars=` 0..64 (default 0), morph cycle in bars (tempo-synced); `hz=` 0..10 (default 0.25), free morph rate when bars is 0; `mix=` 0..1 (default 1), wet amount | Formant filter: `vowel(a)` holds a vowel, `vowel(a, o, bars=2)` morphs between two. Words: a e i o u. |
 | `reverb` | chain, graph | `size` 0..1 (default 0.5) | none | Plate reverb, wet only; use it on a bus. |
-| `hall` | chain, graph | `size` 0..1 (default 0.5) | `damp=` 0..1 (default 0.6), share by which the highs die sooner than the middle: they last 0.9 of its time at 0, a quarter at 0.6, a tenth at 1; `low=` 0..1 (default 0), share by which the lows (under 200 Hz) die sooner than the middle: as long at 0, a quarter of its time at 1; `mod=` 0..1 (default 0.3), share of the slow breathing of the tank's lines (0.8 ms at 1) that keeps the tail from standing on a note; 0 stands still; `predelay=` 0..100 (default 0), ms of silence before the reverb starts | Hall reverb, wet only; use it on a bus or a track's chain: `hall(0.6, damp=40%, predelay=20ms)`. Inside an instrument it is one reverb for every voice (3.4 MB per instrument) and its tail is cut when the note's envelope ends. Starts on the sound (1 ms), a dense, moving tail with nothing in common between left and right. The same reverb as the send's `reverb type=hall`. |
+| `hall` | chain, graph | `size` 0..1 (default 0.5) | `damp=` 0..1 (default 0.6), share by which the highs die sooner than the middle: they last 0.9 of its time at 0, a quarter at 0.6, a tenth at 1; `low=` 0..1 (default 0), share by which the lows (under 200 Hz) die sooner than the middle: as long at 0, a quarter of its time at 1; `mod=` 0..1 (default 0.3), share of the slow breathing of the tank's lines (0.8 ms at 1) that keeps the tail from standing on a note; 0 stands still; `predelay=` 0..100 (default 0), ms of silence before the reverb starts | Hall reverb, wet only; use it on a bus or a track's chain: `hall(0.6, damp=40%, predelay=20ms)`. Inside an instrument it is one reverb for every voice (3.4 MB per instrument) and its tail is cut when the note's envelope ends. Starts on the sound (1 ms), a dense, moving tail with nothing in common between left and right. The same reverb as the send's (the top-level `reverb` line). |
 
 ### modulation ports
 
@@ -272,16 +272,17 @@ Lines of an `instrument { }` that set the whole instrument rather than a node of
 
 ### the send reverb
 
-The top-level `reverb` line sets the reverb every track's `reverb_send` feeds:
-`reverb type=hall size=0.65 damp=0.5 predelay=15 low=20% mod=30%`.
+The top-level `reverb` line sets the reverb every track's `reverb_send` feeds, a hall (a diffuser
+into a feedback delay network): `reverb size=0.65 damp=0.5 predelay=15 low=20% mod=30%`.
+`size` and `damp` outside 0..1 are an error. `type=hall`, from when the send had two reverbs,
+is still read and changes nothing; `type=classic` is an error, that reverb is gone.
 
 | option | range | default | what it does |
 |--------|-------|---------|--------------|
-| `type` | `classic` or `hall` | `classic` | Which reverb. `classic`: eight combs and four allpasses a side, the reverb every song without `type` plays; its first sound comes 75 ms after the note and its tail rings on a few fixed notes. `hall`: a diffuser into a feedback delay network; it starts 1 ms after the note, is as dense as noise from 30 ms on, its tail has no notes of its own and moves, and left and right share nothing. Both take the same `size` for the same decay time and return at the same level, so one word changes the reverb and nothing else. |
-| `size` | 0..1 | 0.3 | Decay time, for both types: about 0.6 s at 0, 0.9 at 0.3, 1.3 at 0.5, 2.1 at 0.7, 4.4 at 0.88, 14.5 at 1. |
-| `damp` | 0..1 | 0.6 | How much sooner the highs die. `classic`: a fixed loss a pass, so long tails are always dark (at 0.88 the middle lasts 4.3 s and 8 kHz 0.75). `hall`: the highs (over 3 kHz) last a share of the middle's time, 0.9 of it at 0, a quarter at 0.6, a tenth at 1, whatever the size. |
-| `predelay` | 0..100 (ms) | 0 | Silence before the reverb starts, in milliseconds, on top of the type's own (75 ms for `classic`, 1 for `hall`): `hall` with `predelay=75` starts where `classic` does. |
+| `size` | 0..1 | 0.3 | Decay time: about 0.6 s at 0, 0.9 at 0.3, 1.3 at 0.5, 2.1 at 0.7, 4.4 at 0.88, 14.5 at 1. |
+| `damp` | 0..1 | 0.6 | How much sooner the highs die: over 3 kHz they last a share of the middle's time, 0.9 of it at 0, a quarter at 0.6, a tenth at 1, whatever the size. |
+| `predelay` | 0..100 (ms) | 0 | Silence before the reverb starts, in milliseconds. At 0 it starts on the sound (1 ms after it). |
 | `sidechain` | 0..1 | 0 | How far the return ducks against the kick. |
-| `low` | 0%..100% (or 0..1), `hall` only | 0 | How much sooner the lows (under 200 Hz) die than the middle: as long at 0, half its time at 67%, a quarter at 100%. Keeps a long tail from filling the bass. |
-| `mod` | 0%..100% (or 0..1), `hall` only | 30% | How far four of the tank's lines breathe in length (0.8 ms at 100%, each at its own rate under 1 Hz), so no resonance stays on a note. 0 stands still. A pass through a breathing line bends the pitch by up to 2 cents at 30% and 8 at 100%: high settings waver like a chorus. |
+| `low` | 0%..100% (or 0..1) | 0 | How much sooner the lows (under 200 Hz) die than the middle: as long at 0, half its time at 67%, a quarter at 100%. Keeps a long tail from filling the bass. |
+| `mod` | 0%..100% (or 0..1) | 30% | How far four of the tank's lines breathe in length (0.8 ms at 100%, each at its own rate under 1 Hz), so no resonance stays on a note. 0 stands still. A pass through a breathing line bends the pitch by up to 2 cents at 30% and 8 at 100%: high settings waver like a chorus. |
 

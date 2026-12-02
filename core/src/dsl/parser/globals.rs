@@ -8,7 +8,6 @@ use alloc::format;
 use crate::dsl::ast::*;
 use crate::dsl::error::ParseError;
 use crate::dsl::lexer::Token;
-use crate::effects::reverb::ReverbType;
 
 use super::{Parser, describe_token};
 
@@ -200,9 +199,6 @@ impl Parser {
     /// Top-level `delay sync=dotted_eighth feedback=0.45 filter=0.5 time=0.3
     /// wow=30% flutter=0.1` or `reverb size=0.7 damp=0.4 predelay=20`.
     pub(super) fn parse_send_fx_globals(&mut self, which: &str, globals: &mut Globals) {
-        // Where `low=` or `mod=` was written, to say so if the line turns
-        // out not to be a hall's.
-        let mut hall_only: Option<(usize, usize, String)> = None;
         loop {
             let key = match self.peek().clone() {
                 Token::Ident(ref k) => k.clone(),
@@ -231,14 +227,8 @@ impl Parser {
                     Some(v) if (0.0..=1.0).contains(&v) => match key.as_str() {
                         "wow" => globals.send_delay.wow = Some(v),
                         "flutter" => globals.send_delay.flutter = Some(v),
-                        "low" => {
-                            globals.send_reverb.low = Some(v);
-                            hall_only.get_or_insert((line, col, key.clone()));
-                        }
-                        _ => {
-                            globals.send_reverb.modulation = Some(v);
-                            hall_only.get_or_insert((line, col, key.clone()));
-                        }
+                        "low" => globals.send_reverb.low = Some(v),
+                        _ => globals.send_reverb.modulation = Some(v),
                     },
                     Some(v) => self.errors.push(ParseError {
                         line: vline,
@@ -281,27 +271,26 @@ impl Parser {
                     self.reverb_ranged[1] = num_value.map(|v| (line, col, "damp", v));
                 }
                 ("reverb", "predelay") => globals.send_reverb.predelay = num_value,
+                // The send has one reverb. `type=hall` chose it when there
+                // were two, and files that wrote it still read; the other
+                // word names a reverb that is gone, and a song that asks
+                // for it would not get it.
                 ("reverb", "type") => match ident_value.as_deref() {
-                    Some("classic") => globals.send_reverb.kind = Some(ReverbType::Classic),
-                    Some("hall") => globals.send_reverb.kind = Some(ReverbType::Hall),
-                    _ => bad = Some(String::from("reverb type: expected classic | hall")),
+                    Some("hall") => {}
+                    Some("classic") => bad = Some(String::from(
+                        "reverb type=classic: the classic reverb is gone, the send's reverb is the hall; delete `type=classic`. The hall starts on the sound where the classic one waited 75 ms: add 75 to `predelay` to keep that gap",
+                    )),
+                    _ => bad = Some(String::from(
+                        "reverb type: the send has one reverb, the hall, and needs no `type`; `type=hall` is still read and changes nothing",
+                    )),
                 },
                 _ => bad = Some(format!(
-                    "{}: unknown option '{}' (delay: sync, time, feedback, filter, sidechain, wow, flutter; reverb: type, size, damp, predelay, sidechain, and low, mod with type=hall)",
+                    "{}: unknown option '{}' (delay: sync, time, feedback, filter, sidechain, wow, flutter; reverb: size, damp, predelay, low, mod, sidechain)",
                     which, key
                 )),
             }
             if let Some(message) = bad {
                 self.errors.push(ParseError { line, col, message });
-            }
-        }
-        if let Some((line, col, key)) = hall_only {
-            if globals.send_reverb.kind != Some(ReverbType::Hall) {
-                self.errors.push(ParseError {
-                    line,
-                    col,
-                    message: format!("reverb {key}: only the hall has it; write `type=hall` on this line"),
-                });
             }
         }
     }

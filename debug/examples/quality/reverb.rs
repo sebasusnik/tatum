@@ -1,25 +1,14 @@
-//! The reverbs, from their impulse responses: the send (`reverb size=`,
-//! eight combs and four allpasses a side), the hall the send can be instead
-//! (`reverb type=hall`: a diffuser into a feedback delay network) and the
-//! `reverb()` node (a plate after Dattorro).
+//! The reverbs, from their impulse responses: the send's (the top-level
+//! `reverb` line and the `hall()` node: a diffuser into a feedback delay
+//! network) and the `reverb()` node (a plate after Dattorro).
 
 use crate::dsp::{self, db, FS, NYQ};
 use crate::{secs, Report};
 use tatum_core::effects::hall::Hall;
-use tatum_core::effects::reverb::{DattorroReverb, Reverb};
+use tatum_core::effects::reverb::DattorroReverb;
 use tatum_core::SAMPLE_RATE;
 
 /// The wet signal for an impulse struck after `wait` samples of silence.
-fn send(size: f32, damp: f32, wait: usize, n: usize) -> (Vec<f32>, Vec<f32>) {
-    let mut rv = Reverb::new(SAMPLE_RATE);
-    rv.set_room_size(size);
-    rv.set_damping(damp);
-    for _ in 0..wait {
-        rv.process_stereo_in_wet(0.0, 0.0);
-    }
-    (0..n).map(|i| rv.process_stereo_in_wet(if i == 0 { 1.0 } else { 0.0 }, if i == 0 { 1.0 } else { 0.0 })).unzip()
-}
-
 fn hall(size: f32, damp: f32, wait: usize, n: usize) -> (Vec<f32>, Vec<f32>) {
     hall_with(size, damp, tatum_core::effects::hall::DEFAULT_MOD, wait, n)
 }
@@ -160,15 +149,6 @@ fn measure(r: &mut Report, name: &str, l: &[f32], rr: &[f32], again: &[f32]) {
 pub fn run(r: &mut Report) {
     let n = secs(10.0);
     for (name, size, damp) in [
-        ("send reverb, size 0.3 damp 0.6 (default)", 0.3, 0.6),
-        ("send reverb, size 0.65 damp 0.55 (liquid kit)", 0.65, 0.55),
-        ("send reverb, size 0.88 damp 0.5 (dub techno)", 0.88, 0.5),
-    ] {
-        let (l, rr) = send(size, damp, 0, n);
-        let (again, _) = send(size, damp, secs(1.37), secs(3.0));
-        measure(r, name, &l, &rr, &again);
-    }
-    for (name, size, damp) in [
         ("hall, size 0.3 damp 0.6 (default)", 0.3, 0.6),
         ("hall, size 0.65 damp 0.55 (liquid kit)", 0.65, 0.55),
         ("hall, size 0.88 damp 0.5 (dub techno)", 0.88, 0.5),
@@ -207,20 +187,11 @@ pub fn run(r: &mut Report) {
             "",
         );
     }
-    // Decay against `size`, the classic send and the hall side by side: the
-    // hall follows the classic reverb's law, so a song keeps its length.
+    // Decay against `size`: what it promises, and what the tail does.
     for size in [0.1f32, 0.3, 0.5, 0.7, 0.9] {
         let band = |x: &[f32], hz: f64| dsp::t60(&dsp::octave_band(x, hz)).unwrap_or(f64::NAN);
-        let (classic, _) = send(size, 0.6, 0, secs(12.0));
         let (new, _) = hall(size, 0.6, 0, secs(12.0));
         let promised = tatum_core::effects::hall::decay_seconds(size) as f64;
-        r.info(
-            "decay against size (damp 0.6)",
-            &format!("size {size}: classic, 500 Hz octave"),
-            band(&classic, 500.0),
-            "s",
-            "",
-        );
         r.between(
             "decay against size (damp 0.6)",
             &format!("size {size}: hall, 500 Hz octave, against the {promised:.2} s promised"),
@@ -237,13 +208,6 @@ pub fn run(r: &mut Report) {
             "",
         );
         if 4000.0 < 0.7 * NYQ {
-            r.info(
-                "decay against size (damp 0.6)",
-                &format!("size {size}: classic, 4 kHz octave"),
-                band(&classic, 4000.0),
-                "s",
-                "",
-            );
             r.info(
                 "decay against size (damp 0.6)",
                 &format!("size {size}: hall, 4 kHz octave"),
@@ -278,9 +242,6 @@ pub fn cpu(r: &mut Report) {
         }
         r.info("cpu", &format!("{name}: a sample"), best * 1e9 / x.len() as f64, "ns", "this machine");
     };
-    let mut classic = Reverb::new(SAMPLE_RATE);
-    classic.set_room_size(0.65);
-    time("send reverb, classic", &mut |v| classic.process_stereo_in_wet(v, v));
     let mut new = Hall::new();
     new.set_room_size(0.65);
     time("send reverb, hall", &mut |v| new.process(v, v));

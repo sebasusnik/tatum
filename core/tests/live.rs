@@ -632,3 +632,75 @@ fn an_edited_instrument_finds_its_wander_where_the_song_is() {
     }
     assert!(apart > 0.05, "the curve never left where it starts: {apart}");
 }
+
+/// A low held chord into the send, and nothing else: whatever an edit does
+/// to the reverb is all there is to hear.
+const WASH: &str = r#"
+tempo 120
+scale A minor
+reverb size=0.9 damp=0.3
+module keys pad { voice_mode poly attack 300ms release 400ms cutoff 600hz }
+pattern hold { [1.2 3.2 5.2]:0.8 ..*15 }
+track pad { play hold using pad level 0.3 reverb_send 0.9 out > master }
+"#;
+
+/// The sharpest corner of `x`: the biggest change of slope between samples.
+fn sharpest(x: &[f32]) -> f32 {
+    x.windows(3).map(|w| (w[2] - 2.0 * w[1] + w[0]).abs()).fold(0.0, f32::max)
+}
+
+/// An edit to the `reverb` line of a playing song bends the tail that is
+/// sounding: the reverb crosses the swap with what it holds and glides to
+/// the new line's settings. It used to be built again, empty, so the tail
+/// was cut at the bar and the reverb started over on a chord half held.
+#[test]
+fn an_edit_to_the_reverb_line_bends_the_tail_and_does_not_cut_it() {
+    let rms = |x: &[f32]| (x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32).sqrt();
+    let reference = render_straight(WASH, 8);
+    let at = 4 * BAR;
+    // Times, not samples: the engine also builds at 22050 and 32000 Hz.
+    let ms = |t: f32| (t * SAMPLE_RATE / 1000.0) as usize;
+    let around = at - ms(14.0)..at + ms(90.0);
+    for edit in [
+        "reverb size=0.3 damp=0.3",
+        "reverb size=0.9 damp=0.9 low=80% mod=0%",
+        "reverb size=0.9 damp=0.3 predelay=40",
+        "reverb size=0.2 damp=1 predelay=90",
+    ] {
+        let edited = WASH.replace("reverb size=0.9 damp=0.3", edit);
+        let (l, _, swaps) = render_live(WASH, &[(3 * BAR + 100, &edited)], 8);
+        assert_eq!(swaps, vec![4], "{edit}");
+        assert_eq!(first_difference(&reference.0[..at - BLOCK_SIZE], &l[..at - BLOCK_SIZE]), None, "{edit}");
+        // No click: the bar line is no sharper than in the song nobody
+        // edited (the chord is struck again there in both).
+        let (corner, plain) = (sharpest(&l[around.clone()]), sharpest(&reference.0[around.clone()]));
+        assert!(corner < plain * 1.3, "{edit}: a corner of {corner} at the swap, {plain} without the edit");
+        // The tail is still there right after it: within 1.5 dB of the
+        // unedited song over the first 90 ms (cut, it was 3.6 dB down).
+        let kept = rms(&l[at..at + ms(90.0)]) / rms(&reference.0[at..at + ms(90.0)]);
+        assert!(kept > 0.84 && kept < 1.19, "{edit}: the tail after the swap is {kept} of the unedited one");
+    }
+    // And the new line is what plays from there on: three bars later the
+    // song sounds as the edited text played from the start does.
+    let edited = WASH.replace("reverb size=0.9 damp=0.3", "reverb size=0.3 damp=0.3");
+    let (l, _, _) = render_live(WASH, &[(3 * BAR + 100, &edited)], 8);
+    // (At the level the session set when it loaded the first text.)
+    let mut straight = SongEngine::from_source(&edited).unwrap();
+    straight.set_output_gain(tatum_core::dsl::isolate::output_gain(WASH).unwrap());
+    straight.start();
+    let (short, _) = straight.render_steps(8 * 16);
+    let (now, want, was) = (rms(&l[7 * BAR..]), rms(&short[7 * BAR..]), rms(&reference.0[7 * BAR..]));
+    assert!(want < was * 0.9, "the two sizes are not told apart: {want} against {was}");
+    assert!((now / want - 1.0).abs() < 0.05, "after the edit {now}, the edited song {want}, the old one {was}");
+}
+
+/// `type=hall` written on the `reverb` line of a playing song is no edit:
+/// the send has one reverb, and the word chooses nothing.
+#[test]
+fn writing_type_hall_on_a_playing_song_changes_nothing() {
+    let reference = render_straight(WASH, 6);
+    let edited = WASH.replace("reverb size=0.9 damp=0.3", "reverb type=hall size=0.9 damp=0.3");
+    assert_ne!(edited, WASH);
+    let (l, r, _) = render_live(WASH, &[(2 * BAR + 100, &edited)], 6);
+    assert_identical(&reference, &(l, r), "type=hall added");
+}

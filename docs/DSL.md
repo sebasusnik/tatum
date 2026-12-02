@@ -29,39 +29,47 @@ delay sync=dotted_eighth feedback=0.45 filter=0.5   # sync: free | quarter | dot
                                                     # wow=30% flutter=10%: bucket-brigade wobble, 0..1 each
 reverb size=0.7 damp=0.4 predelay=20 sidechain=0.5  # predelay in ms; size 1.0 is a ~15 s hall;
                                                     # sidechain= ducks the return against the kick (delay too)
-                                                    # type=hall: the other reverb, with low=20% mod=30% (below)
+                                                    # low=20% mod=30%: the lows' decay and the tail's movement (below)
 ```
 
 A value outside those spans is an error at its line (a scene's `tempo` too),
 not something the engine quietly plays as the nearest thing.
 
-The send has two reverbs, chosen by `type`. A `reverb` line without it plays `classic`,
-the one every song was written for, and renders as it always did:
+The send's reverb is a hall: a diffuser (4096 echoes inside 70 ms) into eight delay lines
+fed back through each other. It starts on the sound (1 ms after it, at level from 5 ms
+on), is as dense as noise from 30 ms on, its tail has no notes of its own and moves, and
+left and right share nothing. A song that writes no `reverb` line plays it at `size=0.3
+damp=0.6`.
 
 ```
-reverb size=0.65 damp=0.5                                  # type=classic, said or not
-reverb type=hall size=0.65 damp=0.5 predelay=15 low=20% mod=30%
+reverb size=0.65 damp=0.5 predelay=15 low=20% mod=30%
 ```
 
-| | `classic` | `hall` |
-|---|---|---|
-| what it is | eight combs and four allpasses a side | a diffuser (4096 echoes inside 70 ms) into eight delay lines fed back through each other |
-| first sound after the note | 75 ms, loudest at 110-160 ms: a slap after the hit | 1 ms, level from 5 ms on: a tail on the hit |
-| the tail | rings on a few fixed notes (one stands 24 dB over its neighbours) | no notes of its own (12-14 dB, where noise shows 10-13), and it moves |
-| left and right | unrelated, but out of phase in the lows (-0.2 to -0.5 at 125 Hz) | unrelated at every frequency (within 0.25) |
-| `size` | decay time: 0.6 s at 0, 0.9 at 0.3, 1.3 at 0.5, 2.1 at 0.7, 4.4 at 0.88, 14.5 at 1 | the same times |
-| `damp` | a fixed loss a pass: long tails are always dark | the highs last a share of the middle's time: 0.9 at 0, a quarter at 0.6, a tenth at 1 |
-| `low` | no | how much sooner the lows (under 200 Hz) die than the middle: 0 as long, 100% a quarter of the time. Default 0 |
-| `mod` | fixed | how far the tank breathes: 0 stands still, 30% is the default; a pass through a breathing line bends pitch by up to 2 cents at 30% and 8 at 100%, so high settings waver like a chorus |
+| option | span | default | what it does |
+|---|---|---|---|
+| `size` | 0..1 | 0.3 | decay time: 0.6 s at 0, 0.9 at 0.3, 1.3 at 0.5, 2.1 at 0.7, 4.4 at 0.88, 14.5 at 1. The room itself does not change: a small `size` is a short tail in the same room |
+| `damp` | 0..1 | 0.6 | how much sooner the highs (over 3 kHz) die: they last a share of the middle's time, 0.9 at 0, a quarter at 0.6, a tenth at 1 |
+| `predelay` | 0..100 ms | 0 | silence before the reverb starts. At 0 the tail is on the hit; 20-40 ms lets a drum or a voice stand clear of it |
+| `low` | 0..100% | 0 | how much sooner the lows (under 200 Hz) die than the middle: 0 as long, 100% a quarter of the time. Keeps a long tail out of the bass |
+| `mod` | 0..100% | 30% | how far the tank breathes: 0 stands still; a pass through a breathing line bends pitch by up to 2 cents at 30% and 8 at 100%, so high settings waver like a chorus |
+| `sidechain` | 0..1 | 0 | how far the return ducks against the kick |
 
-Both return at the same level for the same `size` (within 1 dB), so `type=hall` on a
-finished song changes the reverb and not the mix; `reverb_freeze`, `reverb_mix`, the
-`reverb_return` chain and `sidechain=` work on either. What does change with it is where
-the reverb sits: `classic` leaves 75 ms of air after each hit that `hall` does not, and
-`hall` with `predelay=75` puts it back. `low` and `mod` on a line that is not a hall's
-are an error, as is a `type` that is neither word. On a `type=hall` line `size` and
-`damp` outside 0..1 are an error too (`damp=40` is not 40%; write `damp=0.4`); the
-classic line clamps them as it always did.
+`size` and `damp` outside 0..1 are an error at their number (`damp=40` is not 40%; write
+`damp=0.4`), judged on what the song ends up with when several `reverb` lines write them.
+
+**Songs written for the reverb before this one.** The send used to have a second reverb,
+`type=classic` (combs and allpasses), and it was the default. It is gone. `type=hall` is
+still read and changes nothing; `type=classic` is an error that says so. A song written
+for it keeps its `size` (the hall follows the same decay law, within 4%) and its level
+(within 1 dB), and differs in two things nothing in the file can hide. The classic reverb
+was silent for 75 ms after a sound and loudest 110-160 ms after it, a slap behind the
+hit; the hall starts at once, and no predelay is added behind your back: `predelay` is
+what the line says. To have that air back, add 75 to the song's `predelay` (it stops at
+100 ms). And its `damp` was a fixed loss a pass, so long tails were always dark (at
+`size=0.88` 8 kHz lasted 0.75 s against the middle's 4.3); the hall keeps the highs for
+the share of the middle's time the table says, so a long tail is brighter at the same
+`damp`: raise `damp` to darken it. That reverb also clamped `size` and `damp` without a
+word, so `damp=40` played as 1; here it is an error.
 
 `wow` and `flutter` give the delay an analog bucket-brigade character, as on a
 Memory Man: the delay time moves, so every repeat comes back slightly out of
@@ -413,7 +421,7 @@ master { in > eq(low=1.5, mid=1.0, high=1.2) > compressor(-10, ratio=4, attack=2
 | `tilt(amount)` | -1..1, positive = darker | one-knob tilt EQ around 800 Hz: at 1 the lows are 6 dB up and the highs 6 dB down, at -1 the other way (`tilt(0.2)`: +1.2 dB at 100 Hz, -1.2 dB at 10 kHz). This table said the opposite until the master was measured; the engine has always done this |
 | `delay(1/8, feedback, wow=, flutter=)` | note division, 0..1, 0..1, 0..1 | tempo-synced delay inside a chain; `wow` and `flutter` as below |
 | `reverb(size)` | 0..1 | plate reverb inside a chain |
-| `hall(size, damp=, low=, mod=, predelay=)` | 0..1, shares, ms | the send's `type=hall` reverb as a node, wet only: `hall(0.6, damp=40%, predelay=20ms)`. Starts on the sound, dense from 30 ms, wide; `size` is the decay time (1.3 s at 0.5, 4.4 at 0.88) |
+| `hall(size, damp=, low=, mod=, predelay=)` | 0..1, shares, ms | the send's reverb as a node, wet only: `hall(0.6, damp=40%, predelay=20ms)`. Starts on the sound, dense from 30 ms, wide; `size` is the decay time (1.3 s at 0.5, 4.4 at 0.88) |
 
 Exact ranges and defaults for every node are in [PARAMS.md](PARAMS.md) under "effects and
 nodes" (`tatum params fx`). Filter cutoffs are in Hz, not 0..1.
@@ -584,8 +592,11 @@ When the source is re-evaluated while playing (`tatum watch`, or the browser):
   definitions, scenes) takes over on the next bar line. What did not change in the text
   keeps its state: instruments keep their voices, the global reverb and delay keep their
   tails, buses and master keep their chains, unchanged tracks keep their place in the
-  pattern and their held notes. Only what disappeared from the text fades out, over
-  12 ms. A swap to a song that sounds the same is sample-identical to not swapping.
+  pattern and their held notes. An edit to the `reverb` line keeps the tail too: the
+  reverb that is sounding takes the new `size`, `damp`, `low` and `mod`, gliding there in
+  a tenth of a second, and a new `predelay` crosses over 30 ms. (An edit to the `delay`
+  line or to a return's chain still starts that one empty.) Only what disappeared from
+  the text fades out, over 12 ms. A swap to a song that sounds the same is sample-identical to not swapping.
 - Two saves inside one bar are fine: a value edit made while a swap is queued lands on
   the engine that takes over.
 
@@ -1797,6 +1808,11 @@ module keys cloud { voice_mode poly detune 0.45 chorus_mix 0.6 attack 1.0 releas
 track pad { play voicings using cloud level 0.15 reverb_send 0.4 sidechain 0.5
             out > highpass(300, 0.05) > lowpass(3200, 0.05, lfo_bars=16, lfo_depth=1200) > autopan(0.3, bars=8) > master }
 ```
+
+On a tail this long the two ends are the reverb's to set: `damp` is how dark it is (at
+`damp=0.25` the highs last half as long as the middle; `damp=0.7` leaves a fifth), and
+`low=40%` lets the lows go first, so fifteen seconds of tail do not pile up under the
+bass.
 
 **The resampled cloud, without resampling.** Play the voicings into a big reverb for a
 scene, then freeze it: the next scene keeps the tail as a texture with nothing feeding it.

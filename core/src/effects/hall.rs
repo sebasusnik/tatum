@@ -1,8 +1,7 @@
-//! A hall: the second reverb of the send bus, `reverb type=hall`.
+//! A hall: the reverb of the send bus (the top-level `reverb` line) and the
+//! `hall()` node.
 //!
-//! The first one (`Reverb`, eight combs and four allpasses a side) starts
-//! 75 ms after the sound, rings on a few notes and stands still. This one is
-//! built the way reverbs have been built since the nineties:
+//! It is built the way reverbs have been built since the nineties:
 //!
 //! - **A diffuser** in front: four steps of eight short delays, each step
 //!   mixed by a Hadamard matrix, so one click becomes 8, 64, 512, 4096
@@ -102,8 +101,8 @@ const HIGH_HZ: f32 = 3000.0;
 /// inside 36) straight to the output: the first milliseconds of the sound,
 /// before the lines' places have any of it.
 const EARLY: [f32; 2] = [0.5, 0.7];
-/// Output level, set so the wet signal is as loud as the classic reverb's at
-/// the same `size`.
+/// Output level. Set to that of the comb reverb the send had before this
+/// one at the same `size`, so the songs written for it kept their mix.
 const LEVEL: f32 = 0.39;
 
 /// Setting glides are computed this often (0.7 ms).
@@ -114,10 +113,10 @@ const GLIDE: f32 = 0.05;
 pub const DEFAULT_LOW: f32 = 0.0;
 pub const DEFAULT_MOD: f32 = 0.3;
 
-/// Seconds for the tail to fall 60 dB at `size`. The same law the classic
-/// reverb follows (its combs' feedback is `0.7 + 0.285 size` around 31.7 ms),
-/// so a song keeps its decay time when it changes `type`: 0.6 s at 0,
-/// 0.9 at 0.3, 1.8 at 0.65, 4.4 at 0.88, 14.5 at 1.
+/// Seconds for the tail to fall 60 dB at `size`: 0.6 s at 0, 0.9 at 0.3,
+/// 1.8 at 0.65, 4.4 at 0.88, 14.5 at 1. The law is that of the comb reverb
+/// the send had before this one (a feedback of `0.7 + 0.285 size` around
+/// 31.7 ms), so the songs written for it kept their decay time.
 pub fn decay_seconds(size: f32) -> f32 {
     let size = math::clamp(size, 0.0, 1.0);
     -0.0951 / math::log10(0.7 + 0.285 * size)
@@ -198,25 +197,50 @@ fn hadamard(v: &mut [f32; N]) {
     }
 }
 
-/// A pre-delay line: up to 100 ms, as the classic reverb's.
+/// A pre-delay line: up to 100 ms.
 struct Wait {
     line: Line,
     delay: usize,
+    /// The delay it is leaving, and how much of it is still heard (1 to 0):
+    /// a pre-delay moved under a sound crosses from one place of the line to
+    /// the other instead of jumping there.
+    from: usize,
+    leaving: f32,
 }
+
+/// How long a moved pre-delay takes to cross, in seconds.
+const WAIT_CROSS: f32 = 0.03;
 
 impl Wait {
     fn new() -> Self {
-        Self { line: Line::new(crate::at_rate(4411)), delay: 0 }
+        Self { line: Line::new(crate::at_rate(4411)), delay: 0, from: 0, leaving: 0.0 }
+    }
+
+    #[inline(always)]
+    fn at(&self, delay: usize, x: f32) -> f32 {
+        if delay == 0 {
+            x
+        } else {
+            self.line.read(delay)
+        }
     }
 
     #[inline(always)]
     fn process(&mut self, x: f32) -> f32 {
-        if self.delay == 0 {
-            return x;
+        let mut out = self.at(self.delay, x);
+        if self.leaving > 0.0 {
+            out += (self.at(self.from, x) - out) * self.leaving;
+            self.leaving -= 1.0 / (WAIT_CROSS * SAMPLE_RATE);
         }
-        let out = self.line.read(self.delay);
+        // Written whatever the delay, so a pre-delay asked for later finds
+        // the sound that came before it.
         self.line.write(x);
         out
+    }
+
+    fn reset(&mut self) {
+        self.line.reset();
+        self.leaving = 0.0;
     }
 }
 
@@ -352,12 +376,35 @@ impl Hall {
         self.ask(MOD, depth);
     }
 
+    /// Silence before the reverb, in milliseconds, up to 100. Given before
+    /// any sound it lands at once; under a sound it crosses over 30 ms.
     pub fn set_pre_delay(&mut self, ms: f32) {
         let longest = self.wait[0].line.buf.len();
-        let samples = ((ms.max(0.0) * (SAMPLE_RATE / 1000.0)) as usize).min(longest);
+        self.set_wait(((ms.max(0.0) * (SAMPLE_RATE / 1000.0)) as usize).min(longest));
+    }
+
+    fn set_wait(&mut self, samples: usize) {
+        let fresh = self.fresh;
         for w in &mut self.wait {
-            w.delay = samples;
+            if w.delay != samples {
+                // A second move before the first has crossed starts from
+                // where the first was going.
+                w.from = w.delay;
+                w.leaving = if fresh { 0.0 } else { 1.0 };
+                w.delay = samples;
+            }
         }
+    }
+
+    /// Take the settings of `wanted` and keep the sound: what a song's
+    /// reverb does when its `reverb` line is edited while it plays. Size,
+    /// damp, low and mod glide to the new line's, the pre-delay crosses,
+    /// and the tail goes on.
+    pub fn adopt(&mut self, wanted: &Hall) {
+        for (which, &value) in wanted.asked.iter().enumerate() {
+            self.ask(which, value);
+        }
+        self.set_wait(wanted.wait[0].delay);
     }
 
     /// Hold the tail: the lines lose nothing, stop moving and take no new
@@ -531,7 +578,7 @@ impl Hall {
     /// Empty and as new, the settings kept.
     pub fn reset(&mut self) {
         for w in &mut self.wait {
-            w.line.reset();
+            w.reset();
         }
         for step in &mut self.diffuser {
             for line in step {

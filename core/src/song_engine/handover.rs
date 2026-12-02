@@ -214,15 +214,19 @@ impl SongEngine {
                 self.buses[i].fx_chain.keep(&old.buses[j].fx_chain);
             }
         }
+        // The reverb crosses with its tail whatever the `reverb` line says
+        // now: it takes the new line's settings, which glide, so an edit to
+        // the line bends the tail that is sounding instead of cutting it.
+        // Freeze belongs to the scene this engine is starting, not to the
+        // reverb that carried the tail here.
+        let frozen = self.send_reverb.is_frozen();
+        old.send_reverb.adopt(&self.send_reverb);
+        core::mem::swap(&mut self.send_reverb, &mut old.send_reverb);
+        self.send_reverb.set_freeze(frozen);
         if map.sends {
-            // Freeze belongs to the scene this engine is starting, not to the
-            // reverb that carried the tail here.
-            let frozen = self.send_reverb.is_frozen();
             core::mem::swap(&mut self.send_delay, &mut old.send_delay);
-            core::mem::swap(&mut self.send_reverb, &mut old.send_reverb);
             core::mem::swap(&mut self.reverb_return, &mut old.reverb_return);
             core::mem::swap(&mut self.delay_return, &mut old.delay_return);
-            self.send_reverb.set_freeze(frozen);
             self.send_delay.set_bpm(self.tempo, SAMPLE_RATE);
             self.reverb_return.set_bpm(self.tempo);
             self.delay_return.set_bpm(self.tempo);
