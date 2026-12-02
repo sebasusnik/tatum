@@ -25,7 +25,11 @@ use tatum_core::BLOCK_SIZE;
 
 fn report(name: &str, path: &str) -> f64 {
     let src = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{path}: {e}"));
-    let mut e = SongEngine::from_source(&src).unwrap_or_else(|err| panic!("{path}: {err}"));
+    report_source(name, path, &src)
+}
+
+fn report_source(name: &str, path: &str, src: &str) -> f64 {
+    let mut e = SongEngine::from_source(src).unwrap_or_else(|err| panic!("{path}: {err}"));
     e.start();
     let mut l = [0.0f32; BLOCK_SIZE];
     let mut r = [0.0f32; BLOCK_SIZE];
@@ -72,5 +76,40 @@ fn the_engine_fits_in_a_callback_with_room_to_spare() {
         // so this is a six-fold margin: it is here to catch an engine that
         // got several times slower, not to police a runner's scheduler.
         assert!(used < 0.5, "{n}: the median block took {:.0}% of the callback budget", used * 100.0);
+    }
+}
+
+/// `src` with `<setting>` written into every instrument graph and every
+/// `keys`, `bass` and `fm` module of it.
+fn with_setting(src: &str, setting: &str) -> String {
+    let mut out = String::new();
+    for line in src.lines() {
+        out.push_str(line);
+        out.push('\n');
+        let t = line.trim_start();
+        let module = ["module keys ", "module bass ", "module fm "].iter().any(|m| t.starts_with(m));
+        if (t.starts_with("instrument ") || module) && t.trim_end().ends_with('{') {
+            out.push_str(&format!("  {setting}\n"));
+        }
+    }
+    out
+}
+
+/// `analog` on every instrument of a song: each voice steps three walks
+/// every 0.7 ms and retunes its filters. What that costs is printed next to
+/// the song without it, and the song still has the same room to spare.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "release only: debug is ~5x slower than the build you would play with")]
+fn analog_on_every_instrument_still_fits() {
+    println!();
+    for (n, p) in [("dub_techno", "../examples/dub_techno.synth"), ("oberheim_dark", "../examples/oberheim_dark.synth")]
+    {
+        let src = std::fs::read_to_string(p).unwrap_or_else(|e| panic!("{p}: {e}"));
+        let loose = with_setting(&src, "analog 60%");
+        assert!(loose.contains("analog 60%"), "{n}: nothing to write analog into");
+        let plain = report_source(n, p, &src);
+        let used = report_source(&format!("{n} analog 60%"), p, &loose);
+        println!("{n}: analog on everything takes {:+.1}% of the budget more", (used - plain) * 100.0);
+        assert!(used < 0.5, "{n} with analog: the median block took {:.0}% of the callback budget", used * 100.0);
     }
 }

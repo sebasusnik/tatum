@@ -4,7 +4,11 @@ use crate::primitives::envelope::{Envelope, EnvStage};
 use crate::primitives::filter::{BiquadFilter, FilterType};
 use crate::primitives::lfo::{LfoWaveform, LfoSyncMode, LfoTarget, ModulationRouter};
 use crate::effects::chorus::Chorus;
+use crate::analog::{self, Walk};
 use crate::{Module, MAX_VOICES, SAMPLE_RATE};
+
+/// What the `keys` voices' variations are drawn from.
+const ANALOG_SEED: u32 = 0x4B45_5953;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum VoiceMode {
@@ -33,6 +37,24 @@ pub struct KeysVoice {
     /// module.
     cutoff_lock: Option<f32>,
     res_lock: Option<f32>,
+    /// `analog` ([`crate::analog`]); as they are built, none of these does
+    /// anything. Each oscillator's tuning, as a ratio.
+    tune: [f32; 2],
+    /// What this voice's cutoff is multiplied by: its card's, and with it
+    /// where the walk is now.
+    card_cut: f32,
+    cut: f32,
+    /// What is added to its resonance.
+    res_off: f32,
+    /// Its level against the others and this note's against the last, the
+    /// gain on it now and what that moves by a sample.
+    level: f32,
+    amp: f32,
+    amp_step: f32,
+    cut_walk: Walk,
+    loud_walk: Walk,
+    /// The last note started this voice from silence.
+    fresh: bool,
 }
 
 impl KeysVoice {
@@ -63,6 +85,16 @@ impl KeysVoice {
             ring_mod: false,
             cutoff_lock: None,
             res_lock: None,
+            tune: [1.0; 2],
+            card_cut: 1.0,
+            cut: 1.0,
+            res_off: 0.0,
+            level: 1.0,
+            amp: 1.0,
+            amp_step: 0.0,
+            cut_walk: Walk::new(),
+            loud_walk: Walk::new(),
+            fresh: true,
         }
     }
 
@@ -73,6 +105,7 @@ impl KeysVoice {
         // its phase: jumping it to zero cut the wave mid-cycle, and a held
         // chord that retriggered every bar clicked every bar (`tatum debug`
         // counted 50 on one pad).
+        self.fresh = !self.active;
         if !self.active {
             self.osc1.reset();
             self.osc2.reset();
@@ -83,8 +116,8 @@ impl KeysVoice {
         self.freq_mult = freq_mult;
         self.pan = pan;
         self.ring_mod = ring_mod;
-        self.osc1.set_frequency(freq * (1.0 - self.detune));
-        self.osc2.set_frequency(freq * (1.0 + self.detune));
+        self.osc1.set_frequency(freq * (1.0 - self.detune) * self.tune[0]);
+        self.osc2.set_frequency(freq * (1.0 + self.detune) * self.tune[1]);
         self.env.gate_on();
         let _ = velocity;
     }
@@ -110,7 +143,8 @@ impl KeysVoice {
             (self.osc1.next_sample() + self.osc2.next_sample()) * 0.5
         };
         let filtered = self.filter.process(mix);
-        filtered * env
+        self.amp += self.amp_step;
+        filtered * env * self.amp
     }
 
     fn next_sample_stereo(&mut self) -> (f32, f32) {
@@ -145,6 +179,7 @@ pub enum KeysParam {
     LfoWaveform,
     LfoTarget,
     LfoSync,
+    Analog,
     VoiceMode,
     VibratoRate,
     VibratoDepth,
@@ -177,6 +212,11 @@ pub struct KeysModule {
     vibrato_depth: f32,
     vibrato_delay: f32,
     vibrato_onset: f32,
+    /// `analog`, 0 to 1, and the samples since its walks last stepped.
+    analog: f32,
+    analog_count: u32,
+    /// Notes struck since the start, for what `analog` draws per note.
+    analog_hits: u32,
 }
 
 impl Default for KeysModule {
@@ -212,6 +252,112 @@ impl KeysModule {
             vibrato_depth: 0.0,
             vibrato_delay: 0.3,
             vibrato_onset: 0.0,
+            analog: 0.0,
+            analog_count: 0,
+            analog_hits: 0,
+        }
+    }
+
+    /// `analog`: give each of the eight voices what its card has of its own
+    /// -- tuning, cutoff, resonance -- at this setting. At 0 every voice is
+    /// the voice it was built as.
+    fn set_analog(&mut self, a: f32) {
+        // The value it already has changes nothing: an automation sends it
+        // every block, and the walks must carry on under it.
+        if a == self.analog {
+            return;
+        }
+        self.analog = a;
+        let (base, res) = (self.cutoff_base, self.resonance);
+        for (i, v) in self.voices.iter_mut().enumerate() {
+            let card = i as u32;
+            if a > 0.0 {
+                let whole = analog::spread(ANALOG_SEED, 1, card) * analog::TUNE_VOICE_CENTS;
+                for (k, t) in v.tune.iter_mut().enumerate() {
+                    let own = analog::bi(ANALOG_SEED, 0x100 + k as u32 * 8 + card) * analog::TUNE_OSC_CENTS;
+                    *t = analog::cents((whole + own) * a);
+                }
+                v.card_cut = math::pow2(analog::spread(ANALOG_SEED, 0x700, card) * analog::CUTOFF_OCTAVES * a);
+                v.res_off = analog::bi(ANALOG_SEED, 0x800 + card) * analog::RESONANCE * a;
+            } else {
+                v.tune = [1.0; 2];
+                v.card_cut = 1.0;
+                v.res_off = 0.0;
+                v.level = 1.0;
+                v.amp = 1.0;
+                v.amp_step = 0.0;
+                v.env.stretch(1.0, 1.0, 1.0);
+            }
+            // Where the voice's walk is stays in its cutoff: only the card's
+            // share and the walk's reach are new.
+            v.cut = if a > 0.0 {
+                v.card_cut * math::pow2(v.cut_walk.value() * analog::CUTOFF_WALK_OCTAVES * a)
+            } else {
+                1.0
+            };
+            v.filter.set_params(
+                FilterType::LowPass,
+                v.cutoff_lock.unwrap_or(base) * v.cut,
+                v.res_lock.unwrap_or(res) + v.res_off,
+            );
+        }
+    }
+
+    /// What `analog` gives the note voice `idx` was just struck with: where
+    /// its oscillators are in their cycle and on their drift when it starts
+    /// from silence, a little on its attack and its decay, its level.
+    fn loosen(&mut self, idx: usize) {
+        let a = self.analog;
+        if a <= 0.0 {
+            return;
+        }
+        let card = idx as u32;
+        let note = crate::rng::stir(ANALOG_SEED ^ 0x9E37_79B9, self.analog_hits);
+        self.analog_hits = self.analog_hits.wrapping_add(1);
+        let base = self.cutoff_base;
+        let v = &mut self.voices[idx];
+        let k = 1.0 + analog::spread(ANALOG_SEED, 0x400, card) * analog::ENV_VOICE * a;
+        v.env.stretch(
+            k * (1.0 + analog::bi(note, 0x500) * analog::ENV_NOTE * a),
+            k * (1.0 + analog::bi(note, 0x600) * analog::ENV_NOTE * a),
+            k,
+        );
+        v.level = analog::db(
+            (analog::spread(ANALOG_SEED, 2, card) * analog::LEVEL_DB + analog::bi(note, 4) * analog::NOTE_DB) * a,
+        );
+        // A voice taken over while it sounds keeps its phase, its drift and
+        // its walks, as it keeps its phase without `analog`: its level slides
+        // to the new note's at the walks' next step.
+        if !v.fresh {
+            return;
+        }
+        let more = 1.0 + analog::DRIFT_MORE * a;
+        v.osc1.set_phase(crate::rng::stir_unit(note, 0x200));
+        v.osc2.set_phase(crate::rng::stir_unit(note, 0x201));
+        v.osc1.start_drift(crate::rng::stir(note, 0x300), more);
+        v.osc2.start_drift(crate::rng::stir(note, 0x301), more);
+        v.cut_walk.start(crate::rng::stir(note, 1));
+        v.loud_walk.start(crate::rng::stir(note, 3));
+        v.cut = v.card_cut * math::pow2(v.cut_walk.value() * analog::CUTOFF_WALK_OCTAVES * a);
+        v.filter.set_cutoff(v.cutoff_lock.unwrap_or(base) * v.cut);
+        v.amp = v.level * analog::db(v.loud_walk.value() * analog::LEVEL_WALK_DB * a);
+        v.amp_step = 0.0;
+    }
+
+    /// A step of every sounding voice's walks: its cutoff and its level
+    /// follow. Called every [`analog::TICK`] samples while `analog` is on.
+    fn wander(&mut self) {
+        let a = self.analog;
+        let swept = self.lfo_router.target == LfoTarget::Cutoff && self.lfo_router.enabled;
+        let base = self.cutoff_base;
+        for v in self.voices.iter_mut().filter(|v| v.active) {
+            let to = v.level * analog::db(v.loud_walk.step() * analog::LEVEL_WALK_DB * a);
+            v.amp_step = (to - v.amp) / analog::TICK as f32;
+            v.cut = v.card_cut * math::pow2(v.cut_walk.step() * analog::CUTOFF_WALK_OCTAVES * a);
+            // Under the LFO the filter is retuned every few samples anyway.
+            if !swept {
+                v.filter.set_cutoff(v.cutoff_lock.unwrap_or(base) * v.cut);
+            }
         }
     }
 
@@ -274,8 +420,8 @@ impl KeysModule {
                 for voice in &mut self.voices {
                     voice.filter.set_params(
                         FilterType::LowPass,
-                        voice.cutoff_lock.unwrap_or(freq),
-                        voice.res_lock.unwrap_or(self.resonance),
+                        voice.cutoff_lock.unwrap_or(freq) * voice.cut,
+                        voice.res_lock.unwrap_or(self.resonance) + voice.res_off,
                     );
                 }
             }
@@ -331,6 +477,7 @@ impl KeysModule {
                 };
                 self.lfo_router.lfo.set_sync_mode(mode);
             }
+            KeysParam::Analog => self.set_analog(math::clamp(value, 0.0, 1.0)),
             KeysParam::VoiceMode => {
                 let idx = (value * 4.0) as u8;
                 self.voice_mode = match idx {
@@ -371,8 +518,8 @@ impl KeysModule {
                 for voice in &mut self.voices {
                     voice.filter.set_params(
                         FilterType::LowPass,
-                        voice.cutoff_lock.unwrap_or(self.cutoff_base),
-                        voice.res_lock.unwrap_or(self.resonance),
+                        voice.cutoff_lock.unwrap_or(self.cutoff_base) * voice.cut,
+                        voice.res_lock.unwrap_or(self.resonance) + voice.res_off,
                     );
                 }
             }
@@ -402,7 +549,11 @@ impl KeysModule {
         }
         v.cutoff_lock = cut;
         v.res_lock = res;
-        v.filter.set_params(FilterType::LowPass, cut.unwrap_or(self.cutoff_base), res.unwrap_or(self.resonance));
+        v.filter.set_params(
+            FilterType::LowPass,
+            cut.unwrap_or(self.cutoff_base) * v.cut,
+            res.unwrap_or(self.resonance) + v.res_off,
+        );
     }
 
     fn find_voice(&self) -> usize {
@@ -445,6 +596,13 @@ impl KeysModule {
         let is_unison = self.voice_mode == VoiceMode::Unison;
 
         for i in 0..output_l.len() {
+            if self.analog > 0.0 {
+                self.analog_count += 1;
+                if self.analog_count >= analog::TICK {
+                    self.analog_count = 0;
+                    self.wander();
+                }
+            }
             let lfo_val = self.lfo_router.next_sample();
             let mut amp_mod = 1.0;
 
@@ -456,7 +614,7 @@ impl KeysModule {
                 // Relative (octaves), like the bass: see LFO_CUTOFF_OCTAVES.
                 let ratio = crate::math::pow2(lfo_val * crate::modules::bass::LFO_CUTOFF_OCTAVES);
                 for voice in &mut self.voices {
-                    voice.filter.set_cutoff(voice.cutoff_lock.unwrap_or(self.cutoff_base) * ratio);
+                    voice.filter.set_cutoff(voice.cutoff_lock.unwrap_or(self.cutoff_base) * ratio * voice.cut);
                 }
             }
 
@@ -488,8 +646,8 @@ impl KeysModule {
             for voice in &mut self.voices {
                 if voice.active {
                     let freq = math::midi_to_freq(voice.note) * voice.freq_mult;
-                    voice.osc1.set_frequency(freq * (1.0 - voice.detune) * combined_pitch);
-                    voice.osc2.set_frequency(freq * (1.0 + voice.detune) * combined_pitch);
+                    voice.osc1.set_frequency(freq * (1.0 - voice.detune) * combined_pitch * voice.tune[0]);
+                    voice.osc2.set_frequency(freq * (1.0 + voice.detune) * combined_pitch * voice.tune[1]);
                 }
             }
 
@@ -550,6 +708,7 @@ impl Module for KeysModule {
                 self.voice_counter += 1;
                 self.voices[idx].age = self.voice_counter;
                 self.voices[idx].note_on(note, velocity, note, 1.0, 0.0, false);
+                self.loosen(idx);
                 self.apply_locks(idx);
             }
             VoiceMode::Unison => {
@@ -567,6 +726,7 @@ impl Module for KeysModule {
                     let freq_mult = math::pow2(cent / 1200.0);
                     let pan = -1.0 + 2.0 * (i as f32) / 7.0;
                     self.voices[i].note_on(note, velocity, note, freq_mult, pan, false);
+                    self.loosen(i);
                     self.apply_locks(i);
                 }
             }
@@ -580,6 +740,7 @@ impl Module for KeysModule {
                     self.voice_counter += 1;
                     self.voices[idx].age = self.voice_counter;
                     self.voices[idx].note_on(notes[k], velocity, note, mults[k], 0.0, false);
+                    self.loosen(idx);
                     self.apply_locks(idx);
                 }
             }
@@ -592,6 +753,7 @@ impl Module for KeysModule {
                     self.voice_counter += 1;
                     self.voices[idx].age = self.voice_counter;
                     self.voices[idx].note_on(notes[k], velocity, note, 1.0, 0.0, false);
+                    self.loosen(idx);
                     self.apply_locks(idx);
                 }
             }
@@ -600,6 +762,7 @@ impl Module for KeysModule {
                 self.voice_counter += 1;
                 self.voices[idx].age = self.voice_counter;
                 self.voices[idx].note_on(note, velocity, note, 1.0, 0.0, true);
+                self.loosen(idx);
                 self.apply_locks(idx);
             }
         }
@@ -624,5 +787,7 @@ impl Module for KeysModule {
         self.pitch_bend_ratio = 1.0;
         self.vibrato_phase = 0.0;
         self.vibrato_onset = 0.0;
+        self.analog_count = 0;
+        self.analog_hits = 0;
     }
 }

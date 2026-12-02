@@ -110,6 +110,7 @@ textarea { width: 100%; min-height: 170px; font: 12px/1.45 ui-monospace, monospa
       <div class="row">
         <label>Name <input id="name" type="text" style="width:150px" title="What a song plays it by: play ... using NAME"></label>
         <label id="gain-row">gain <input id="gain" type="number" step="any" min="0" max="10" placeholder="1" style="width:70px"></label>
+        <label id="analog-row" title="How far the voices differ from each other and wander: 25% a well-kept polysynth, 60% a tired one">analog <input id="analog" type="number" step="5" min="0" max="100" placeholder="0" style="width:60px">%</label>
       </div>
     </section>
     <section id="knobs"><h2>Knobs</h2></section>
@@ -259,6 +260,8 @@ function buildAll() {
   $("desc").value = sound.description; $("name").value = sound.name;
   $("gain-row").hidden = sound.type !== "graph";
   if (sound.type === "graph") $("gain").value = sound.gain === null ? "" : sound.gain;
+  $("analog-row").hidden = sound.type !== "graph";
+  if (sound.type === "graph") $("analog").value = sound.analog === null ? "" : +(sound.analog * 100).toFixed(3);
   $("graph-edit").hidden = sound.type !== "graph";
   $("fit").title = sound.type === "graph" ? "Set the kick node's knobs to the ones whose hit matches the record's (tatum kick fit)" : "Fit sets a kick() node; this sound is a module";
   buildAudition();
@@ -575,6 +578,11 @@ $("gain").addEventListener("change", () => {
   const v = $("gain").value.trim();
   if (v !== "" && !isFinite(parseFloat(v))) { status(`gain: '${v}' is not a number`, true); return; }
   queue("gain=" + v, "gain");
+});
+$("analog").addEventListener("change", () => {
+  const v = $("analog").value.trim();
+  if (v !== "" && !(parseFloat(v) >= 0 && parseFloat(v) <= 100)) { status(`analog: '${v}' is not a share from 0 to 100`, true); return; }
+  queue("analog=" + (v === "" ? "" : v + "%"), "analog");
 });
 $("save").addEventListener("click", async () => {
   await drain();

@@ -152,6 +152,10 @@ module beats kit { kick_level 1.0 stutter_drum snare }
 
 A typo produces `line 12: module 'acid' (bass): unknown parameter 'cutof'. Did you mean 'cutoff'?`
 
+`keys`, `bass` and `fm` take `analog` (0 to 100%): how far their voices differ from each
+other and wander, as an analog instrument's do. See the recipe *Eight voices, not one voice
+eight times*.
+
 ## Patterns
 
 Sixteen steps per bar by default. Melodic steps are scale degrees (`1.2` = degree 1,
@@ -1310,6 +1314,89 @@ or slows down; a pad, `shoal`, that is five saws at 0, ±9 and ±20 cents with o
 `wander` on the filter of every voice; a bass, `tide`, with `glide=140ms` on its
 oscillator and a cutoff that wanders; and a struck bell, `glass`: six sines on a church
 bell's partials, each with an `adsr` of its own, so the top dies first and the hum rings on.
+
+**Eight voices, not one voice eight times: `analog`.** Two voices struck
+together on one note in this engine are the same samples, and a chord held is eight
+copies of one circuit that is exactly what was written. A polysynth of the seventies is eight
+voice cards built from parts a few percent off their values, that move as they warm:
+no two voices are tuned alike, open their filter at the same place or take as long over
+an attack, and none holds still. That constant small difference is much of why a held
+chord on one of them sounds alive and the same chord here sounds drawn with a ruler.
+`analog` is one setting for all of it, a share from 0 to 100%, written once in an
+`instrument` and in a `keys`, `bass` or `fm` module:
+
+```
+instrument pad {
+  analog 25%
+  osc saw(110) as a
+  osc pulse(110, width=0.45, pitch=0.07) as b
+  a > mix
+  b > mix
+  mix > svf(1400hz, 0.3) as filt
+  filt > adsr(0.4, 0.5, 0.8, 1.2) as amp
+  amp > out
+}
+module keys strings { analog 25%  voice_mode poly  attack 300ms  release 1.5s }
+module bass sub { analog 15% }
+```
+
+At 0, or left out, nothing of it runs and the sound is what it was, sample for sample.
+What it does at 100% is below; every figure scales in a straight line with the
+setting, so 25% is a quarter of each.
+
+| what | at 100% | at 25% | drawn |
+| --- | --- | --- | --- |
+| tuning of a whole voice | ±14 cents | ±3.5 | per voice card |
+| tuning of each oscillator inside it | ±4 cents more (18 at most) | ±1 | per card |
+| filter cutoff | ±8% | ±2% | per card and filter |
+| filter resonance | ±0.04 | ±0.01 | per card and filter |
+| envelope times | ±10% | ±2.5% | per card and envelope |
+| level | ±0.8 dB | ±0.2 dB | per card |
+| attack and decay | ±5% more | ±1.25% | per note |
+| level ("velocity response") | ±0.4 dB more | ±0.1 dB | per note |
+| where each oscillator is in its cycle | anywhere, at any setting over 0 | | per note |
+| the oscillators' own drift | reaches 6 cents instead of 2 | 3 cents | over time |
+| cutoff | wanders ±3% | ±0.75% | over time |
+| pulse width | wanders ±2% of the cycle | ±0.5% | over time |
+| level | wanders ±0.5 dB | ±0.12 dB | over time |
+
+25% is an instrument in good order, just serviced; 60% one that has not been opened in
+years; 100% is loose on purpose -- two voices on one note up to 36 cents apart, a
+honky-tonk. The amount is a matter of taste: start at 20 to 30% on pads and keys, less
+on a bass. The figures are chosen to land where the instruments this imitates are
+usually said to sit (3 to 5 cents and about 2% of cutoff between the voices of one in
+good order, 15 to 20 cents and 8% for a tired one), not copied from a service manual.
+
+*Cards.* An instrument graph plays its notes round eight cards in turn, note `n` on
+card `n mod 8`, so a line of single notes is not always the same voice and a four-note
+chord is four different ones; a `keys` or `fm` voice is its own card. The eight are
+spread over the whole span rather than left to chance, so eight voices never land on
+one tuning. What a card is comes from the instrument's name: two instruments written
+alike are not out of tune the same way, and a song renders the same every time.
+
+*Over time.* The walks are slow -- smooth stretches of 0.6 to 2.4 s, nothing in them
+faster than about once a second -- and each voice takes its own, starting somewhere
+along it, so a short note is already off-centre when it begins.
+
+*What it leaves alone.* A `kick`, `tom`, `hat`, `snare`, `clap`, a `pitch_osc` and a
+`fixosc` keep their pitch and the phase they start on: that is a drum's sound. (Their
+voice's level still differs by the fractions of a dB above; for a hit that changes
+shape from one to the next there is `vary=`.) Oscillators tied by an `fm` or a `sync`
+connection are tuned as one, start together and share one drift, because a ratio a few
+cents off or a phase left to chance there is another timbre, not a detune; an
+oscillator with a `pitch_env` keeps its start too. A `bass` is one voice, so it has no
+other voice to differ from: each of its three oscillators sits up to 4 cents off the note
+(so two of them up to 8 cents apart) and they
+start together as they always did, the cutoff and the level wander, each note has its
+own attack, decay and level. On `fm` it is small by design, an FM instrument being a
+digital one: a voice up to 5 cents off, an operator 1.5 cents off its ratio and 0.3 dB
+off its level, the operators' phases untouched.
+
+*What to expect.* A held chord beats slowly: two voices on A4 beat 0.8 times a second
+at 25%, 2 at 60%, 3.4 at 100%. Two voices on the *same* note beat all the way, as two
+of anything a few cents apart do -- their sum swings 20 dB and more at any setting,
+only slower the lower it is -- so if a part has to be solid (a sub, a kick, a doubled
+unison), leave `analog` off it.
 
 **A deep minimal kick.** The late-90s minimal kick is a sine that lands on the key,
 held round and then cut: the `kick` node writes it in those terms. The first argument

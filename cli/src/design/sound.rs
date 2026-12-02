@@ -53,6 +53,8 @@ impl Wire {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Graph {
     pub gain: Option<f32>,
+    /// `analog 25%`, as 0..1.
+    pub analog: Option<f32>,
     pub nodes: Vec<Node>,
     pub connections: Vec<Wire>,
 }
@@ -160,6 +162,9 @@ impl Sound {
                 if let Some(v) = g.gain {
                     let _ = writeln!(o, "  gain {}", number(v));
                 }
+                if let Some(v) = g.analog {
+                    let _ = writeln!(o, "  analog {}%", number(v * 100.0));
+                }
                 for n in &g.nodes {
                     let _ = writeln!(o, "  {}", node_text(n));
                 }
@@ -210,6 +215,7 @@ impl Sound {
         match (&self.body, &other.body) {
             (Body::Graph(a), Body::Graph(b)) => {
                 a.gain.zip(b.gain).map_or(a.gain.is_none() && b.gain.is_none(), |(x, y)| close(x, y))
+                    && a.analog.zip(b.analog).map_or(a.analog.is_none() && b.analog.is_none(), |(x, y)| close(x, y))
                     && a.connections == b.connections
                     && a.nodes.len() == b.nodes.len()
                     && a.nodes.iter().zip(&b.nodes).all(|(x, y)| {
@@ -329,7 +335,7 @@ fn parse_graph(inst: &InstrumentDef) -> Result<Graph, String> {
         .iter()
         .map(|c| Wire { from: rename(&c.from), to: rename(&c.to), port: c.port.clone() })
         .collect();
-    Ok(Graph { gain: inst.gain, nodes: nodes_out, connections })
+    Ok(Graph { gain: inst.gain, analog: inst.analog, nodes: nodes_out, connections })
 }
 
 fn parse_module(m: &ModuleDef, text: &str) -> Result<Module, String> {
@@ -633,7 +639,8 @@ pub fn finite(v: &str) -> Option<f32> {
 }
 
 /// Apply the page's changes, one a line:
-/// - `description=...`, `name=...`, and on a graph `gain=` (empty unsets);
+/// - `description=...`, `name=...`, and on a graph `gain=` and `analog=`
+///   (a share, `25%` or `0.25`; empty unsets either);
 /// - on a graph: `alias.arg=value` sets a knob, `-alias.arg` unsets it,
 ///   `word alias=saw` sets a node's words, `+node kind alias` adds a node,
 ///   `-node alias` removes one and its connections, `+wire a b` and
@@ -673,12 +680,33 @@ pub fn apply(sound: &mut Sound, body: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// A share as an edit writes it: `25%`, `0.25`, or nothing to unset it.
+fn share(line: &str, written: &str) -> Result<Option<f32>, String> {
+    let written = written.trim();
+    if written.is_empty() {
+        return Ok(None);
+    }
+    let v = match written.strip_suffix('%') {
+        Some(p) => finite(p.trim()).map(|v| v / 100.0),
+        None => finite(written),
+    }
+    .ok_or_else(|| format!("'{line}': '{written}' is not a number"))?;
+    if !(0.0..=1.0).contains(&v) {
+        return Err(format!("'{line}': a share goes from 0% to 100%"));
+    }
+    Ok(Some(v))
+}
+
 fn apply_graph(g: &mut Graph, line: &str) -> Result<(), String> {
     if let Some(rest) = line.strip_prefix("gain=") {
         g.gain = match rest.trim() {
             "" => None,
             v => Some(finite(v).ok_or_else(|| format!("'{line}': '{v}' is not a number"))?.clamp(0.0, 10.0)),
         };
+        return Ok(());
+    }
+    if let Some(rest) = line.strip_prefix("analog=") {
+        g.analog = share(line, rest)?;
         return Ok(());
     }
     if let Some(rest) = line.strip_prefix("+node ") {

@@ -413,6 +413,8 @@ pub struct InstrumentDef {
     /// Where `instrument <name> {` is.
     pub line: Line,
     pub gain: Option<f32>,
+    /// `analog 25%`, as 0..1: how far the voices differ and wander.
+    pub analog: Option<f32>,
     pub nodes: Vec<NodeDef>,
     pub connections: Vec<ConnectionDef>,
 }

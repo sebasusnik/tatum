@@ -331,6 +331,59 @@ fn the_random_sources_never_allocate() {
     assert!(heard, "rendered silence, so the test proved nothing");
 }
 
+/// `analog` on a graph instrument and on each module that takes it: every
+/// note draws its card's tuning, cutoff, times and level and starts its
+/// walks, and the walks step every 0.7 ms, all in place.
+const ANALOG: &str = r#"
+tempo 132
+module keys pad { analog 60%  attack 20ms  release 300ms }
+module bass sub { analog 60% }
+module fm bell { analog 60% }
+instrument lead {
+  analog 60%
+  osc saw(110) as a
+  osc pulse(110, width=0.35, pitch=-0.08) as b
+  lfo(0.3, 0.1) as wob
+  wob > b.width
+  a > mix
+  b > mix
+  mix > lowpass(2400hz, 0.3, edepth=1500, ea=0.01, ed=0.25) as lp
+  lp > svf(5000hz, 0.3) as open
+  open > ladder(3000hz, 0.2) as lad
+  lad > adsr(0.01, 0.2, 0.7, 0.3) as amp
+  amp > out
+}
+pattern chords { [A3 C4 E4] ...  [F3 A3 C4] ...  [A3 C4 E4 G4] ...  [G3 B3 D4] ... }
+pattern line { A1 . A1 A2  . A1 . C2  A1 . A1 A2  . G1 . E1 }
+pattern tune { E5 G5 A5 C6  B5 G5 E5 D5  [E5 A5] G5 A5 C6  B5 G5 E5 D5 }
+track k { play chords using pad level 0.5 }
+track b { play line using sub level 0.6 }
+track f { play tune using bell level 0.4 }
+track l { play tune using lead level 0.3 }
+"#;
+
+#[test]
+fn analog_never_allocates() {
+    let mut engine = SongEngine::from_source(ANALOG).expect("compiles");
+    engine.start();
+    let mut l = [0.0f32; BLOCK_SIZE];
+    let mut r = [0.0f32; BLOCK_SIZE];
+    for _ in 0..64 {
+        engine.process_block_stereo(&mut l, &mut r);
+    }
+    reset();
+    counting(true);
+    let mut heard = false;
+    for _ in 0..4000 {
+        engine.process_block_stereo(&mut l, &mut r);
+        heard |= l.iter().any(|v| *v != 0.0);
+    }
+    counting(false);
+    let n = allocs();
+    assert_eq!(n, 0, "analog allocated {} times over 4000 blocks", n);
+    assert!(heard, "rendered silence, so the test proved nothing");
+}
+
 /// A voice dropped for a NaN is renewed where it is, and so is the note
 /// after it: neither the guard nor what follows touches the allocator.
 #[test]

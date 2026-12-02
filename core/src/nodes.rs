@@ -684,8 +684,39 @@ pub fn markdown() -> String {
         }
     }
     out.push('\n');
+    out.push_str("### instrument settings\n\n");
+    out.push_str("Lines of an `instrument { }` that set the whole instrument rather than a node of it.\n\n");
+    out.push_str("| setting | range | default | what it does |\n");
+    out.push_str("|---------|-------|---------|--------------|\n");
+    for s in INSTRUMENT_SETTINGS {
+        out.push_str(&format!("| `{}` | {} | {} | {} |\n", s.name, s.range, s.default, s.doc));
+    }
+    out.push('\n');
     out
 }
+
+/// A line of an `instrument { }` that sets the instrument itself.
+pub struct InstrumentSetting {
+    pub name: &'static str,
+    pub range: &'static str,
+    pub default: &'static str,
+    pub doc: &'static str,
+}
+
+pub const INSTRUMENT_SETTINGS: &[InstrumentSetting] = &[
+    InstrumentSetting {
+        name: "gain",
+        range: "any number",
+        default: "1",
+        doc: "Linear gain on every voice: `gain 0.5`. How loud the instrument is before the track's `level`. The designer's knob goes from 0 to 10.",
+    },
+    InstrumentSetting {
+        name: "analog",
+        range: "0%..100% (or 0..1)",
+        default: "0",
+        doc: "How far the voices differ from each other and wander, as an analog polysynth's do: `analog 25%`. At 100% a voice sits up to 14 cents off the note and each oscillator 4 more, a filter's cutoff 8% and its resonance 0.04 off what is written, envelope times 10% and level 0.8 dB apart from card to card (a note plays on card `n mod 8`); each note starts its oscillators anywhere in their cycle, with its own attack and decay (5%) and level (0.4 dB); over time the oscillators' drift reaches 6 cents instead of 2 and cutoff (3%), pulse width (2% of the cycle) and level (0.5 dB) wander slowly. All in proportion below 100%: 25% is a well-kept instrument, 60% a tired one. Drum nodes, `pitch_osc` and `fixosc` keep their pitch and phase; oscillators tied by `fm` or `sync` are tuned and started as one. 0 or unset: nothing runs and the render is what it was.",
+    },
+];
 
 /// JSON reference of every node.
 pub fn json() -> String {
@@ -702,7 +733,7 @@ pub fn json() -> String {
         )
     };
     let mut out = String::from("[\n");
-    for (i, n) in NODES.iter().enumerate() {
+    for n in NODES.iter() {
         let pos: Vec<String> = n.positional.iter().map(arg_json).collect();
         let named: Vec<String> = n.named.iter().map(arg_json).collect();
         let aliases: Vec<String> = n.aliases.iter().map(|a| format!("\"{}\"", a)).collect();
@@ -714,7 +745,17 @@ pub fn json() -> String {
             "  {{\"name\": \"{}\", \"aliases\": [{}], \"category\": \"{}\", \"in_chains\": {}, \"waveform\": {}, \"rhythm\": {}, \"positional\": [{}], \"named\": [{}], \"ports\": [{}], \"doc\": \"{}\"}}{}\n",
             n.name, aliases.join(", "), n.category.as_str(), n.in_chains, n.waveform, n.rhythm,
             pos.join(", "), named.join(", "), ports.join(", "), n.doc.replace('"', "\\\""),
-            if i + 1 < NODES.len() { "," } else { "" }
+            ","
+        ));
+    }
+    // The lines that set a whole instrument, as rows of their own kind: a
+    // reader of this list learns they exist, and one that only knows nodes
+    // finds the fields it reads on every row.
+    for (i, s) in INSTRUMENT_SETTINGS.iter().enumerate() {
+        out.push_str(&format!(
+            "  {{\"name\": \"{}\", \"aliases\": [], \"category\": \"instrument setting\", \"in_chains\": false, \"waveform\": false, \"rhythm\": false, \"positional\": [], \"named\": [], \"ports\": [], \"range\": \"{}\", \"default\": \"{}\", \"doc\": \"{}\"}}{}\n",
+            s.name, s.range, s.default, s.doc.replace('"', "\\\""),
+            if i + 1 < INSTRUMENT_SETTINGS.len() { "," } else { "" }
         ));
     }
     out.push_str("]\n");
@@ -741,6 +782,27 @@ mod tests {
         assert!(validate("delay", &[Param::RhythmDiv(1, 8), Param::Float(0.4)]).is_empty());
         let e = validate("reverb", &[Param::RhythmDiv(1, 8)]);
         assert!(e[0].contains("rhythm division"), "{:?}", e);
+    }
+
+    /// The JSON list carries the lines that set a whole instrument, after
+    /// the nodes, and is still one well-formed list.
+    #[test]
+    fn the_json_has_the_instrument_settings() {
+        let j = json();
+        for s in INSTRUMENT_SETTINGS {
+            let row = format!("{{\"name\": \"{}\", \"aliases\": [], \"category\": \"instrument setting\"", s.name);
+            assert!(j.contains(&row), "`{}` is not in the JSON", s.name);
+        }
+        assert!(j.contains("\"name\": \"analog\""));
+        // One row a line between the brackets, a comma after each but the last.
+        let rows: Vec<&str> = j.lines().filter(|l| l.starts_with("  {")).collect();
+        assert_eq!(rows.len(), NODES.len() + INSTRUMENT_SETTINGS.len());
+        assert_eq!(j.lines().count(), rows.len() + 2);
+        for (i, r) in rows.iter().enumerate() {
+            assert_eq!(r.ends_with("},"), i + 1 < rows.len(), "row {i}: {r}");
+            assert_eq!(r.matches('{').count(), r.matches('}').count());
+            assert_eq!(r.matches('[').count(), r.matches(']').count());
+        }
     }
 
     /// An argument that counts takes whole numbers only, and everything that

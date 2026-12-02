@@ -21,6 +21,7 @@ pub mod perform;
 pub mod params;
 pub mod wav;
 pub mod analysis;
+pub mod analog;
 pub mod nodes;
 pub mod output;
 

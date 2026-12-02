@@ -139,8 +139,10 @@ impl Oscillator {
     /// the note, reaching `more` times as far as it does by itself: what a
     /// voice gives each oscillator of each note, so that a short note is not
     /// still at the start of the walk (50 ms in, it had moved 0.015 cents)
-    /// and no two notes bend along the same curve. Nothing happens on an
-    /// oscillator whose drift is off.
+    /// and no two notes bend along the same curve; and what an instrument
+    /// with `analog` gives it again with a seed of the voice's own and more
+    /// reach, so that two voices do not walk the same path. Nothing happens
+    /// on an oscillator whose drift is off.
     pub fn start_drift(&mut self, seed: u32, more: f32) {
         if !self.drift_enabled {
             return;
@@ -160,6 +162,20 @@ impl Oscillator {
         self.drift_value = self.drift_from + (self.drift_to - self.drift_from) * t * t * (3.0 - 2.0 * t);
         self.drift_rng = rng;
         self.update_phase_inc();
+    }
+
+    /// The drift back to its own reach after [`start_drift`](Self::start_drift)
+    /// gave it more. The stretch it is on ends where it was going (under a
+    /// second away), so the pitch does not step; every end after that is
+    /// within the usual reach.
+    pub fn calm_drift(&mut self) {
+        self.drift_reach = DRIFT_REACH;
+    }
+
+    /// How many times its own reach the drift has: 1 unless `start_drift`
+    /// gave it more.
+    pub fn drift_more(&self) -> f32 {
+        self.drift_reach / DRIFT_REACH
     }
 
     fn update_phase_inc(&mut self) {

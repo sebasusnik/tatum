@@ -25,7 +25,8 @@ impl Parser {
             return;
         }
 
-        let mut inst = InstrumentDef { name, line, gain: None, nodes: Vec::new(), connections: Vec::new() };
+        let mut inst =
+            InstrumentDef { name, line, gain: None, analog: None, nodes: Vec::new(), connections: Vec::new() };
 
         loop {
             self.skip_newlines();
@@ -47,6 +48,12 @@ impl Parser {
                 }
             }
 
+            // "analog 25%" (or "analog 0.25"): a setting of the instrument, as `gain`.
+            if let Some(share) = self.instrument_share("analog") {
+                inst.analog = share;
+                continue;
+            }
+
             // Each line inside instrument is either:
             // 1. A node declaration + chain: "osc saw(55) as osc1"
             // 2. A connection chain: "osc1 > mix > lowpass(900) > out"
@@ -56,6 +63,45 @@ impl Parser {
 
         self.expect(&Token::RBrace);
         instruments.push(inst);
+    }
+
+    /// An instrument's setting written as a share, `<word> 25%` or `<word>
+    /// 0.25`: `Some(Some(share))` when the line is one, `Some(None)` when it
+    /// is one and what is written is not a share (the error is recorded), and
+    /// `None` when the line is something else -- a node called `<word>`.
+    fn instrument_share(&mut self, word: &str) -> Option<Option<f32>> {
+        if !matches!(self.peek(), Token::Ident(w) if w == word) {
+            return None;
+        }
+        let (value, percent) = match self.peek_ahead(1).clone() {
+            Token::Number(n) => (n, false),
+            Token::Quantity(n, u) if u == "%" => (n / 100.0, true),
+            Token::Quantity(n, u) => {
+                self.advance();
+                let s = self.span().clone();
+                self.errors.push(ParseError {
+                    line: s.line,
+                    col: s.col,
+                    message: format!("`{word} {n}{u}`: {word} is a share, written `{word} 25%` or `{word} 0.25`"),
+                });
+                self.advance();
+                return Some(None);
+            }
+            _ => return None,
+        };
+        self.advance();
+        let s = self.span().clone();
+        self.advance();
+        if !(0.0..=1.0).contains(&value) {
+            let shown = if percent { format!("{}%", value * 100.0) } else { format!("{value}") };
+            self.errors.push(ParseError {
+                line: s.line,
+                col: s.col,
+                message: format!("`{word} {shown}` is outside 0%..100% (0..1)"),
+            });
+            return Some(None);
+        }
+        Some(Some(value))
     }
 
     fn parse_instrument_line(&mut self, inst: &mut InstrumentDef) {

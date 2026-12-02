@@ -584,6 +584,13 @@ pub const BASS_PARAMS: &[ParamSpec] = &[
         "Vibrato depth, up to half a semitone"
     ),
     spec!("vel_env", ParamId::Bass(BassParam::VelEnv), Range::Unit, 0.0, "Velocity scales filter envelope depth"),
+    spec!(
+        "analog",
+        ParamId::Bass(BassParam::Analog),
+        Range::Unit,
+        0.0,
+        "Analog looseness, 0 none: each of the three oscillators up to 4 cents off the note (so two of them up to 8 apart), their drift reaching up to 6 cents, the cutoff wandering up to 3% and the level 0.5 dB, each note's attack, decay (5%) and level (0.4 dB) its own -- all at 100%, in proportion below. 25% is a well-kept instrument"
+    ),
 ];
 
 // ── FM ──
@@ -710,6 +717,13 @@ pub const FM_PARAMS: &[ParamSpec] = &[
         OP_RATIO,
         "Frequency ratio, linear 0.5..16.0 (ratio = 0.5 + v*15.5: 0.032 = 1.0, 0.097 = 2.0, 0.161 = 3.0)"
     ),
+    spec!(
+        "analog",
+        ParamId::Fm(FmParam::Analog),
+        Range::Unit,
+        0.0,
+        "Analog looseness, 0 none, and small on an FM voice: each of the eight voices up to 5 cents off, each operator 1.5 cents off its ratio and 0.3 dB off its level, envelope times 10% apart voice to voice and 5% note to note, level 0.8 dB apart and wandering 0.5 dB -- all at 100%, in proportion below"
+    ),
 ];
 
 // ── Keys ──
@@ -782,6 +796,13 @@ pub const KEYS_PARAMS: &[ParamSpec] = &[
         Range::Unit,
         0.0,
         "Vibrato depth, up to half a semitone"
+    ),
+    spec!(
+        "analog",
+        ParamId::Keys(KeysParam::Analog),
+        Range::Unit,
+        0.0,
+        "Analog looseness, 0 none: the eight voices up to 18 cents off the note and each other, their cutoff 8% and resonance 0.04 apart, envelope times 10%, level 0.8 dB; oscillators start anywhere in their cycle and drift up to 6 cents; cutoff (3%) and level (0.5 dB) wander; each note's attack, decay (5%) and level (0.4 dB) its own -- all at 100%, in proportion below. 25% is a well-kept polysynth, 60% a tired one"
     ),
 ];
 

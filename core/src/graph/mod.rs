@@ -76,16 +76,28 @@ pub struct GraphTemplate {
     /// the tempo: a `phaser`, `vowel` or `autopan` with `bars=`. 0 for a
     /// graph without them.
     pub tempo_mask: u32,
-    /// One bit per oscillator that stays in step with the others: one that
-    /// modulates another's frequency or syncs it, or is so modulated, where a
-    /// ratio a few cents off is a different timbre and not a detune; and one
-    /// with a pitch envelope, whose attack is its start. These share one
-    /// drift, so the voice drifts and the ratio holds.
-    pub locked_mask: u32,
     /// Samples a note written `~note` takes to slide to its pitch without
     /// starting again; 0, the instrument does not slide and the note starts
     /// anew. From an oscillator's `glide=`.
     pub glide_samples: u32,
+    /// `analog`, 0 to 1: how far the voices differ from each other and move
+    /// over time ([`crate::analog`]). 0, not at all, and none of it runs.
+    pub analog: f32,
+    /// What the instrument's variations are drawn from: its name, so two
+    /// instruments written alike are not out of tune the same way.
+    pub seed: u32,
+    /// One bit per filter node: what `analog` moves the cutoff of.
+    pub filter_mask: u32,
+    /// One bit per oscillator that is a pulse: its width wanders.
+    pub pulse_mask: u32,
+    /// One bit per oscillator `analog` leaves in step with the others: one
+    /// that modulates another's frequency or syncs it, or is so modulated,
+    /// where a ratio a few cents off or a phase left to chance is a different
+    /// timbre and not a detune; and one with a pitch envelope, whose attack
+    /// is its start. These keep their phase and take only the tuning of the
+    /// whole voice. With or without `analog` they share one drift, so the
+    /// voice drifts and the ratio holds.
+    pub locked_mask: u32,
 }
 
 impl GraphTemplate {
@@ -460,9 +472,17 @@ impl GraphBuilder {
             }
         });
 
+        let mut filter_mask = 0u32;
+        let mut pulse_mask = 0u32;
         let mut locked_mask = 0u32;
         for (i, spec) in self.specs[..node_count as usize].iter().enumerate() {
-            if let NodeSpec::Osc { pitch_env, .. } = spec {
+            if spec.is_filter() {
+                filter_mask |= 1 << i;
+            }
+            if let NodeSpec::Osc { waveform, pitch_env, .. } = spec {
+                if matches!(waveform, crate::primitives::oscillator::Waveform::Pulse(_)) {
+                    pulse_mask |= 1 << i;
+                }
                 if *pitch_env != 0.0 {
                     locked_mask |= 1 << i;
                 }
@@ -528,6 +548,10 @@ impl GraphBuilder {
             random_mask,
             tempo_mask,
             glide_samples: 0,
+            analog: 0.0,
+            seed: 0,
+            filter_mask,
+            pulse_mask,
             locked_mask,
         })
     }
