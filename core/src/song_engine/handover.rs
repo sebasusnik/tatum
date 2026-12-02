@@ -201,11 +201,17 @@ impl SongEngine {
             }
         }
         for (i, m) in map.buses.iter().enumerate() {
+            if i >= self.buses.len() {
+                continue;
+            }
             if let Some(j) = *m {
-                if i < self.buses.len() && j < old.buses.len() {
+                if j < old.buses.len() {
                     core::mem::swap(&mut self.buses[i].fx_chain, &mut old.buses[j].fx_chain);
                     self.buses[i].fx_chain.set_bpm(self.tempo);
                 }
+            } else if let Some(j) = (0..old.buses.len()).find(|&j| old.bus_name(j) == self.bus_name(i)) {
+                // An edited bus, as the master below: by its name.
+                self.buses[i].fx_chain.keep(&old.buses[j].fx_chain);
             }
         }
         if map.sends {
@@ -224,6 +230,12 @@ impl SongEngine {
         if map.master {
             core::mem::swap(&mut self.master_fx, &mut old.master_fx);
             self.master_fx.set_bpm(self.tempo);
+        } else {
+            // An edited master chain is a new one. Its `glue` carries on
+            // from the old one's state, so a turn of `glue(40%)` to
+            // `glue(60%)` moves the level over its attack and not at once.
+            // (Its filters start from nothing: see `NodeKind::keep`.)
+            self.master_fx.keep(&old.master_fx);
         }
         // The output stage always carries over: an edit does not re-measure
         // the song, so the level does not move while it is being played, and

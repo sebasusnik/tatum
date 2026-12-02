@@ -14,6 +14,7 @@ use crate::effects::clipper::Clipper;
 use crate::effects::eq::{Band, ParamEq, TiltEq, ThreeBandEq};
 use crate::effects::transient::Transient;
 use crate::effects::delay::Delay;
+use crate::effects::glue::Glue;
 use crate::effects::hall::Hall;
 use crate::effects::reverb::DattorroReverb;
 use crate::effects::capture::Capture;
@@ -411,6 +412,20 @@ pub enum NodeSpec {
         attack_db: f32,
         sustain_db: f32,
     },
+    /// The bus compressor that sets itself against the song's level.
+    Glue {
+        amount: f32,
+        ratio: f32,
+        attack_ms: f32,
+        /// 0: the release that follows the programme.
+        release_ms: f32,
+        /// The detector's highpass, Hz; 0 for none.
+        hp: f32,
+    },
+    /// Everything under `freq` to the middle.
+    BassMono {
+        freq: f32,
+    },
     /// Delay (bus/master chain only, not per-voice).
     Delay {
         sync_div: f32,
@@ -744,6 +759,15 @@ impl NodeSpec {
             NodeSpec::Transient { attack_db, sustain_db } => {
                 NodeKind::Transient(Transient::new(attack_db, sustain_db, SAMPLE_RATE))
             }
+            NodeSpec::Glue { amount, ratio, attack_ms, release_ms, hp } => {
+                let mut g = Glue::new(amount);
+                g.set_ratio(ratio);
+                g.set_attack(attack_ms);
+                g.set_release(release_ms);
+                g.set_hp(hp);
+                NodeKind::Glue(g)
+            }
+            NodeSpec::BassMono { freq } => NodeKind::BassMono(crate::stereo::BassMono::new(freq)),
             NodeSpec::Delay { feedback, wow, flutter, .. } => {
                 let mut d = Delay::new(SAMPLE_RATE, 2.0);
                 d.set_feedback(feedback);
@@ -2180,6 +2204,8 @@ pub enum NodeKind {
     ParamEq(ParamEq),
     Clip(Clipper),
     Transient(Transient),
+    Glue(Glue),
+    BassMono(crate::stereo::BassMono),
     Delay(Delay),
     Reverb(Box<DattorroReverb>),
     Hall(Box<Hall>),
@@ -2282,6 +2308,9 @@ impl NodeKind {
             NodeKind::ParamEq(eq) => eq.process(inputs[0]),
             NodeKind::Clip(c) => c.process(inputs[0]),
             NodeKind::Transient(t) => t.process(inputs[0]),
+            NodeKind::Glue(g) => g.process(inputs[0]),
+            // One channel has no side to take the lows out of.
+            NodeKind::BassMono(_) => inputs[0],
             NodeKind::Delay(d) => d.process(inputs[0]),
             NodeKind::Reverb(r) => r.process(inputs[0]),
             NodeKind::Hall(h) => {
@@ -2350,6 +2379,8 @@ impl NodeKind {
             NodeKind::ParamEq(eq) => eq.process_stereo(l, r),
             NodeKind::Clip(c) => c.process_stereo(l, r),
             NodeKind::Transient(t) => t.process_stereo(l, r),
+            NodeKind::Glue(g) => g.process_stereo(l, r),
+            NodeKind::BassMono(m) => m.process_stereo(l, r),
             NodeKind::Bitcrusher(bc) => bc.process_stereo(l, r),
             NodeKind::Saturator(sat) => sat.process_stereo(l, r),
             NodeKind::Gain(g) => (l * *g, r * *g),
@@ -2502,6 +2533,24 @@ impl NodeKind {
                 (self.process(left, input_count), self.process(right, input_count))
             }
             _ => self.process_stereo(left[0], right[0]),
+        }
+    }
+
+    /// Whether this is a node [`Self::keep`] carries across a live edit.
+    pub fn keeps(&self) -> bool {
+        matches!(self, NodeKind::Glue(_))
+    }
+
+    /// Take over what `old`, the node of this kind in the chain before a
+    /// live edit, holds of the song so far. Only for the nodes that would
+    /// otherwise step the level as they start again: `glue`. (Not a filter
+    /// such as `mono`: the old engine plays on for the crossfade through
+    /// its own chain and rings out what its filters hold, so a new one
+    /// started from nothing adds up with it to the filter that never
+    /// stopped, where a copy of the old one's memory is heard twice.)
+    pub fn keep(&mut self, old: &NodeKind) {
+        if let (NodeKind::Glue(g), NodeKind::Glue(o)) = (self, old) {
+            g.keep(o)
         }
     }
 
@@ -2784,6 +2833,8 @@ impl NodeKind {
             NodeKind::ParamEq(eq) => eq.reset(),
             NodeKind::Clip(c) => c.reset(),
             NodeKind::Transient(t) => t.reset(),
+            NodeKind::Glue(g) => g.reset(),
+            NodeKind::BassMono(m) => m.reset(),
             NodeKind::Delay(d) => d.reset(),
             NodeKind::Reverb(r) => r.reset(),
             NodeKind::Hall(h) => h.reset(),
@@ -2827,6 +2878,8 @@ mod renew_tests {
         renews_like_new(NodeSpec::Clip { drive: 4.0, ceiling: 0.7, exact: false });
         renews_like_new(NodeSpec::Clip { drive: 4.0, ceiling: 0.7, exact: true });
         renews_like_new(NodeSpec::Transient { attack_db: 6.0, sustain_db: -6.0 });
+        renews_like_new(NodeSpec::Glue { amount: 0.8, ratio: 3.0, attack_ms: 10.0, release_ms: 0.0, hp: 120.0 });
+        renews_like_new(NodeSpec::BassMono { freq: 120.0 });
         renews_like_new(NodeSpec::Kick {
             note: 55.0,
             start: 900.0,

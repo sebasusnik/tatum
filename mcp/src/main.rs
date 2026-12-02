@@ -763,7 +763,7 @@ fn tool_render(ctx: &Ctx, args: &Value) -> Result<String, String> {
     }
     if let Some(w) = report.iter().find(|s| s["balance_pct"]["harsh"].as_f64().unwrap_or(0.0) >= 20.0) {
         hints.push(format!(
-            "scene '{}' puts {}% of its energy in 2-5 kHz, where the ear is most sensitive: it will sound fatiguing. Usual causes are distortion with no filter after it, bright hats, or a positive master tilt.",
+            "scene '{}' puts {}% of its energy in 2-5 kHz, where the ear is most sensitive: it will sound fatiguing. Usual causes are distortion with no filter after it, bright hats, or a negative master tilt (a positive `tilt` is the darker one).",
             w["scene"].as_str().unwrap_or(""), w["balance_pct"]["harsh"]
         ));
     }

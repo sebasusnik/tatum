@@ -63,8 +63,13 @@ impl Default for SideFloor {
 
 impl SideFloor {
     pub fn new() -> Self {
+        Self::at(SIDE_FLOOR_HZ)
+    }
+
+    /// The same highpass with its corner at `hz`.
+    pub fn at(hz: f32) -> Self {
         // A state-variable filter, which stays exact this far under the rate.
-        let w = core::f32::consts::PI * SIDE_FLOOR_HZ / SAMPLE_RATE;
+        let w = core::f32::consts::PI * hz / SAMPLE_RATE;
         let g = crate::math::sin(w) / crate::math::cos(w);
         let a1 = 1.0 / (1.0 + g * (g + core::f32::consts::SQRT_2));
         Self { a1, a2: g * a1, a3: g * g * a1, ic1: 0.0, ic2: 0.0 }
@@ -83,6 +88,39 @@ impl SideFloor {
     pub fn reset(&mut self) {
         self.ic1 = 0.0;
         self.ic2 = 0.0;
+    }
+
+    /// Go on from where `old` is: what it holds of the sound so far.
+    pub fn keep(&mut self, old: &SideFloor) {
+        self.ic1 = old.ic1;
+        self.ic2 = old.ic2;
+    }
+}
+
+/// `mono(freq)`: what is under `freq` goes to the middle. The sound is taken
+/// as its middle and its side, the side goes through the highpass and the
+/// middle is not touched, so the mono sum of what comes out is the mono sum
+/// of what went in. A sub or a kick's body that a chorus, a reverb or a pan
+/// had spread plays from both speakers alike, which is what a club's subs
+/// and a record's groove ask for.
+pub struct BassMono {
+    floor: SideFloor,
+}
+
+impl BassMono {
+    pub fn new(hz: f32) -> Self {
+        Self { floor: SideFloor::at(crate::math::clamp(hz, 20.0, 1000.0)) }
+    }
+
+    #[inline]
+    pub fn process_stereo(&mut self, l: f32, r: f32) -> (f32, f32) {
+        let mid = 0.5 * (l + r);
+        let side = self.floor.process(0.5 * (l - r));
+        (mid + side, mid - side)
+    }
+
+    pub fn reset(&mut self) {
+        self.floor.reset();
     }
 }
 

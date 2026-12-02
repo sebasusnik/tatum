@@ -1620,6 +1620,41 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    /// `glue` and `mono` come from the node table like any other node: added
+    /// from the page, their arguments turned and checked against their
+    /// ranges, written back as the language writes them.
+    #[test]
+    fn a_glue_and_a_mono_node_open_turn_and_save() {
+        let d = temp("glue");
+        let path = d.join("sounds/keys/held.synth");
+        let text = "instrument held {\n  osc saw(110) as a\n  a > adsr(0.01, 0.2, 0.8, 0.3) as amp\n  amp > glue(0.4, attack=10) as hold\n  hold > mono(100) as centre\n  centre > out\n}\n";
+        let mut state = state_of(text, &path, Library::find(&path, None));
+        let r = sound_json(&state);
+        assert!(r.contains("\"kind\":\"glue\"") && r.contains("\"kind\":\"mono\""), "{r}");
+        for arg in ["amount", "ratio", "attack", "release", "hp", "freq"] {
+            assert!(r.contains(&format!("\"name\":\"{arg}\"")), "{arg} in {r}");
+        }
+        let r = post(&mut state, "/api/set", "hold.amount=0.7\nhold.ratio=4\nhold.hp=80\ncentre.freq=150");
+        assert!(r.starts_with("{\"ok\":true"), "{}", &r[..r.len().min(400)]);
+        assert!(post(&mut state, "/api/save", "").starts_with("{\"ok\":true"));
+        let saved = std::fs::read_to_string(&path).expect("saved");
+        assert!(saved.contains("glue(0.7") && saved.contains("ratio=4") && saved.contains("hp=80hz"), "{saved}");
+        assert!(saved.contains("mono(150hz) as centre"), "{saved}");
+        tatum_core::dsl::compiler::compile(
+            &tatum_core::dsl::parse(&format!(
+                "tempo 120\n{saved}pattern p {{ C3 }}\ntrack t {{ play p using held }}\n"
+            ))
+            .expect("parses"),
+        )
+        .expect("compiles");
+        // A value past an argument's range does not reach the text.
+        for (bad, never) in [("hold.amount=3", "glue(3"), ("hold.ratio=50", "ratio=50"), ("centre.freq=5", "mono(5")] {
+            let r = post(&mut state, "/api/set", bad);
+            assert!(!r.contains(never), "{bad}: {}", &r[..r.len().min(200)]);
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     /// What makes a voice stereo opens, turns and saves: the instrument's
     /// `spread`, a `pan` node with its position and its port, and `pan=` on
     /// a source.
