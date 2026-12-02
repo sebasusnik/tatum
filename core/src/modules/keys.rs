@@ -449,7 +449,10 @@ impl KeysModule {
             let mut amp_mod = 1.0;
 
             // Cutoff modulation: apply every 4 samples to reduce overhead
-            if self.lfo_router.target == LfoTarget::Cutoff && self.lfo_router.enabled && i.is_multiple_of(4) {
+            if self.lfo_router.target == LfoTarget::Cutoff
+                && self.lfo_router.enabled
+                && i.is_multiple_of(crate::every(4) as usize)
+            {
                 // Relative (octaves), like the bass: see LFO_CUTOFF_OCTAVES.
                 let ratio = crate::math::pow2(lfo_val * crate::modules::bass::LFO_CUTOFF_OCTAVES);
                 for voice in &mut self.voices {

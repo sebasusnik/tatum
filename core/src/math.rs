@@ -4,6 +4,20 @@ pub const HALF_PI: f32 = core::f32::consts::FRAC_PI_2;
 pub const LN2: f32 = core::f32::consts::LN_2;
 pub const INV_LN2: f32 = core::f32::consts::LOG2_E;
 
+/// A filter's state with what is too small to matter taken to zero. A state
+/// left to decay in silence shrinks into denormal numbers and stays there,
+/// and a denormal costs many times a normal sample on x86 and in wasm, on
+/// every bus and return that keeps running when the song goes quiet. 1e-20
+/// is 400 dB down: nothing that is heard, or written to a file, moves.
+#[inline(always)]
+pub fn flush(x: f32) -> f32 {
+    if abs(x) < 1e-20 {
+        0.0
+    } else {
+        x
+    }
+}
+
 #[inline]
 pub fn abs(x: f32) -> f32 {
     if x < 0.0 {

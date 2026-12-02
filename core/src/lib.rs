@@ -92,6 +92,15 @@ pub const fn at_rate(samples_at_44k: usize) -> usize {
         n
     }
 }
+/// A count of samples between two retunes of something that moves (a filter
+/// under its LFO, a phaser's stages), written at 44.1 kHz, as the same time
+/// at the engine's rate: counted in samples, a sweep stepped twice as coarse
+/// in time at 22.05 kHz (its zipper 10 dB up) and everything timed off the
+/// count ran at half speed.
+pub const fn every(samples_at_44k: usize) -> u32 {
+    at_rate(samples_at_44k) as u32
+}
+
 pub const BLOCK_SIZE: usize = 128;
 pub const MAX_VOICES: usize = 8;
 

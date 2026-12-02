@@ -692,7 +692,7 @@ impl FmModule {
             const DC_R: f32 = crate::per_sample(0.99929);
             let blocked = sum - self.dc_x1 + DC_R * self.dc_y1;
             self.dc_x1 = sum;
-            self.dc_y1 = blocked;
+            self.dc_y1 = math::flush(blocked);
 
             *sample = blocked;
         }

@@ -764,6 +764,23 @@ impl NodeSpec {
         matches!(self, NodeSpec::Rand { .. } | NodeSpec::Wander { .. } | NodeSpec::Dust { .. })
     }
 
+    /// The nodes whose sweep is written in bars (`bars=`): they have to be
+    /// told the tempo, by every note, since a note makes them anew. See
+    /// [`NodeKind::set_bpm`].
+    ///
+    /// A filter's `lfo_bars=` is not among them, though inside an instrument
+    /// it has the same fault (it sweeps at 0.25 Hz whatever the tempo): the
+    /// songs that write one there were tuned by ear with that sweep, and
+    /// following the tempo changes how they sound.
+    pub fn follows_tempo(&self) -> bool {
+        match self {
+            NodeSpec::Phaser { bars, .. } | NodeSpec::Vowel { bars, .. } | NodeSpec::AutoPan { bars, .. } => {
+                *bars > 0.0
+            }
+            _ => false,
+        }
+    }
+
     /// A node the voice waits on: it ends when every one of these is idle.
     /// A kick carries its own level, so it is one, though it brings no VCA;
     /// so do a hat, a snare and a clap.
@@ -918,7 +935,7 @@ fn next_cutoff(
     if let Some(octaves) = cut_mod {
         if gliding {
             *tick = tick.wrapping_add(1);
-            if tick.is_multiple_of(8) {
+            if tick.is_multiple_of(RETUNE) {
                 glide_cutoff(base, glide_to);
             }
         }
@@ -936,10 +953,10 @@ fn next_cutoff(
     }
     if gliding {
         *tick = tick.wrapping_add(if has_lfo { 0 } else { 1 });
-        if !has_lfo && !has_env && !tick.is_multiple_of(8) {
+        if !has_lfo && !has_env && !tick.is_multiple_of(RETUNE) {
             return None;
         }
-        if tick.is_multiple_of(8) {
+        if tick.is_multiple_of(RETUNE) {
             glide_cutoff(base, glide_to);
         }
     }
@@ -951,7 +968,7 @@ fn next_cutoff(
         // Cheap: advance the LFO every sample, retune the filter every 8.
         let v = lfo.next_sample();
         *tick = tick.wrapping_add(1);
-        if !tick.is_multiple_of(8) && !has_env {
+        if !tick.is_multiple_of(RETUNE) && !has_env {
             return None;
         }
         cutoff += v * lfo_depth;
@@ -959,8 +976,12 @@ fn next_cutoff(
     Some(cutoff)
 }
 
-/// How far a gliding cutoff moves every 8 samples: a 10 ms time constant.
-const CUTOFF_GLIDE: f32 = 8.0 / (0.010 * SAMPLE_RATE);
+/// Samples between two retunes of a filter that is swept: 8 at 44.1 kHz, the
+/// same 0.18 ms at any rate.
+const RETUNE: u32 = crate::every(8);
+
+/// How far a gliding cutoff moves every retune: a 10 ms time constant.
+const CUTOFF_GLIDE: f32 = RETUNE as f32 / (0.010 * SAMPLE_RATE);
 
 /// Move `base` a step towards `to`, along the octaves rather than the Hz, and
 /// stop there. A knob sends a few dozen values across a sweep; set straight,
@@ -1269,7 +1290,7 @@ impl NoteOsc {
         const R: f32 = crate::per_sample(0.99929);
         let y = out - self.mods.dc_x1 + R * self.mods.dc_y1;
         self.mods.dc_x1 = out;
-        self.mods.dc_y1 = y;
+        self.mods.dc_y1 = crate::math::flush(y);
         y
     }
 
@@ -2275,7 +2296,7 @@ impl NodeKind {
                 // Q 18 whose coefficients jump is a zipper: the ring is what we
                 // want, the grit on the way is not.
                 *tick = tick.wrapping_add(1);
-                if *tick % 8 == 0 {
+                if (*tick).is_multiple_of(RETUNE) {
                     let norm = (*env * *peak).min(1.0);
                     let mut target = if *down { *base + *range * (1.0 - norm) } else { *base + *range * norm };
                     // Bending a sheet and letting go does not move the resonance
@@ -2283,7 +2304,7 @@ impl NodeKind {
                     // rides on the envelope, so a fresh hit swings wide and the
                     // swing dies with the note.
                     if *wobble > 0.0 {
-                        *wob_phase += *wob_inc * 8.0;
+                        *wob_phase += *wob_inc * RETUNE as f32;
                         if *wob_phase >= 1.0 {
                             *wob_phase -= 1.0;
                         }

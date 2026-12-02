@@ -89,8 +89,50 @@ impl SongEngine {
         }
     }
 
+    /// Where in the coming `len` samples the arrangement moves to its next
+    /// scene, if it does, and not on the first of them: the sample the first
+    /// step of that scene fires on.
+    fn scene_change_within(&self, len: usize) -> Option<usize> {
+        if !self.running || self.arrangement_idx >= self.arrangement.len() || self.steps_per_bar == 0 {
+            return None;
+        }
+        // The step fires on the first sample where the clock reaches its length.
+        let left = self.current_step_duration - self.sample_counter;
+        let at = (-math::floor(-left) - 1.0).max(0.0) as usize;
+        if at == 0 || at >= len || self.global_step / self.steps_per_bar <= self.current_bar {
+            return None;
+        }
+        let (_, repeat) = self.arrangement[self.arrangement_idx];
+        (self.arrangement_bar_count + 1 >= repeat).then_some(at)
+    }
+
     /// Process one stereo block.
+    ///
+    /// A block the arrangement changes scene in is rendered as two, up to
+    /// the bar line and from it. Notes always started on their own sample,
+    /// but everything a scene sets in the mix -- a track's level, pan and
+    /// sends gliding to their new values, a dropped track's fade, the sends'
+    /// levels -- is worked out for a whole block, so it took hold at the top
+    /// of the block the bar line fell in: up to 127 samples (2.9 ms) before
+    /// the bar, by an amount that depended on where the blocks happened to
+    /// fall, which is to say on the tempo and on the sample rate.
     pub fn process_block_stereo(&mut self, output_l: &mut [f32], output_r: &mut [f32]) {
+        let len = output_l.len().min(BLOCK_SIZE);
+        let Some(at) = self.scene_change_within(len) else {
+            return self.process_part(output_l, output_r);
+        };
+        self.process_part(&mut output_l[..at], &mut output_r[..at]);
+        if let (Some(t), Some(first)) = (self.taps.as_deref(), self.taps_first.as_deref_mut()) {
+            first.copy_from(t, at);
+        }
+        self.process_part(&mut output_l[at..len], &mut output_r[at..len]);
+        if let (Some(t), Some(first)) = (self.taps.as_deref_mut(), self.taps_first.as_deref()) {
+            t.put_before(first, at, len - at);
+        }
+    }
+
+    /// One block, or the part of one either side of a scene change.
+    fn process_part(&mut self, output_l: &mut [f32], output_r: &mut [f32]) {
         let len = output_l.len().min(BLOCK_SIZE);
 
         // Clear output

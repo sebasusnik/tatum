@@ -505,40 +505,15 @@ pub(crate) fn is_drum_node(word: &str) -> bool {
     matches!(word, "kick" | "tom" | "hat" | "snare" | "clap")
 }
 
-/// Check if a word is a DSP keyword (node type that can be instantiated).
+/// Check if a word is a DSP keyword (node type that can be instantiated):
+/// any node of the table (`crate::nodes::NODES`), by its name or an alias,
+/// but for the ones that need their parentheses (see `needs_parens`). `mix`
+/// is a token of its own. This was a list kept by hand, and `phaser`,
+/// `vowel`, `autopan`, `autowah`, `panenv` and `capture` were missing from
+/// it: the graph compiler built them and the reference listed them, and
+/// inside an `instrument { }` they did not parse.
 fn is_dsp_keyword(word: &str) -> bool {
-    matches!(
-        word,
-        "osc"
-            | "fixosc"
-            | "pitch_osc"
-            | "noise"
-            | "lfo"
-            | "adsr"
-            | "perc"
-            | "lowpass"
-            | "highpass"
-            | "bandpass"
-            | "ladder"
-            | "svf"
-            | "gain"
-            | "saturate"
-            | "drive"
-            | "chorus"
-            | "bitcrush"
-            | "tapestop"
-            | "delay"
-            | "reverb"
-            | "compressor"
-            | "limiter"
-            | "tilt"
-            | "eq"
-            | "bell"
-            | "lowshelf"
-            | "highshelf"
-            | "clip"
-            | "transient"
-    )
+    !needs_parens(word) && crate::nodes::lookup(word).is_some()
 }
 
 /// The nodes that are one only when written with their parentheses, so that

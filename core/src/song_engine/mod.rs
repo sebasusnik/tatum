@@ -195,6 +195,7 @@ pub struct SongEngine {
     /// What `tatum debug` listens to: every part of the last block on its own.
     /// `None` unless asked for; see [`Taps`].
     taps: Option<Box<Taps>>,
+    taps_first: Option<Box<Taps>>,
 
     running: bool,
 }

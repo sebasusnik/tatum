@@ -1043,6 +1043,17 @@ its own signal takes none: `osc`, `fixosc`, `pitch_osc`, `noise`, `lfo`, `kick()
 rather than a connection that is never heard. To hear the two together wire each into
 `mix`; to move an oscillator, wire into one of its ports, below.
 
+Any effect of the table can be written in a graph as well as in a chain: `src >
+phaser(0.5, bars=4) as ph`, `vowel(a, o, bars=2)`, `capture`, beside the filters,
+`saturate`, `chorus` and the rest. Inside an instrument it is one per voice, it starts
+again with each note, and it has one channel, as a voice has: the stereo ones play their
+left side. A sweep written in bars (`phaser(0.5, bars=4)`) follows the song's tempo there
+as in a chain, starting from the top with each note; a filter's `lfo_bars=` does not yet
+inside an instrument, where it sweeps at 0.25 Hz at any tempo (write `lfo_hz=`). So `autopan` and `panenv`, which only move a sound between left and right,
+pass it through untouched there, and `autowah` holds its filter where it starts instead
+of following the level; those three belong after the track's `out`, where an effect is
+one for the whole track, in stereo.
+
 **A dark Oberheim bass: cross-mod, sync, PWM and the SEM filter.** Inside an
 `instrument` a connection can land on a node's *port* instead of its input:
 `lfo(0.25, 0.2) > b.width` does not feed `b` a signal to play, it moves `b`'s pulse
@@ -1390,12 +1401,17 @@ plays the whole snare however short the note and the voice ends with it, an enve
 that only moves a port does not hold that voice any longer, and a drum that only drives
 a port is still waited for until it has rung out.
 
-An instrument has 8 voices (`MAX_VOICES`), and a hit that finds none free takes the
-oldest, which stops where it is, with no fade. So a tail longer than eight hits apart is
-cut by the ninth: `hat(decay=...)` over 960 ms on sixteenths at 125 BPM, `tom(release=5000ms)`
-or `snare(wires=3000ms)` on quarter notes. On a hat the new hit covers it; on a long tom
-or snare tail it is a step, up to 8 dB under the tail's own level in what was measured.
-There is no choke either: an open hat is not cut by the closed one after it.
+An instrument has 8 voices (`MAX_VOICES`), and a note that finds none free takes one:
+of the voices already releasing the quietest, and with none releasing the oldest. The
+voice it takes is not cut: it fades out over 4 ms while the new note starts at once in a
+spare voice, so the ninth note is on time and nothing clicks. There are as many spare
+voices as voices, so a whole chord struck on a full instrument fades the voices it takes;
+only more than eight steals inside one 4 ms fade cut one, the quietest. A tail longer than eight
+notes apart still ends early: `hat(decay=...)` over 960 ms on sixteenths at 125 BPM,
+`tom(release=5000ms)` or `snare(wires=3000ms)` on quarter notes, a pad with a 2 s release
+under a run of sixteenths; it ends in a fade instead of a step. (A drum node is never
+"releasing", so there the oldest hit goes.) There is no choke: an open hat is not cut by
+the closed one after it.
 
 A note struck again while its last strike is still releasing takes a new voice, and the
 old one keeps releasing under it, as a key struck again does: `C3 C3 C3 C3 - - - -` on a
@@ -1488,6 +1504,13 @@ Put it on a bus fed by the tracks you want to capture. On a track's own insert
 chain it captures that track alone, which is the freeze gesture rather than the
 resample one. The buffer is sized at compile time from the song's slowest tempo
 and allocated when the chain is built, so nothing is allocated while audio runs.
+
+Inside an `instrument { }` it is one window per voice, and an instrument holds
+sixteen voices (eight that play and eight for a stolen voice to fade out in), each
+with its window from the start: `capture(2)` at 120 BPM is 22.6 MB for that one
+instrument (1.4 MB a voice: four seconds, two channels), and each note starts by
+clearing its own. In a chain or on a bus it is one window, 1.4 MB. Unless each note
+has to hold its own loop, put it after the instrument, on the track.
 
 ## Sidechain
 

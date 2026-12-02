@@ -11,7 +11,7 @@ use super::track::{make_arp, pan_gains};
 use super::SongEngine;
 
 /// How long a track the new scene drops takes to fade out: 10 ms.
-pub(super) const SCENE_FADE: u32 = 441;
+pub(super) const SCENE_FADE: u32 = crate::at_rate(441) as u32;
 
 impl SongEngine {
     /// Apply a scene's track configuration.

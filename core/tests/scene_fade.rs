@@ -43,7 +43,9 @@ fn a_dropped_track_fades_instead_of_stopping_dead() {
     assert!(l[end].abs() < playing * 0.02, "the pad was cut at {:.3} of its level", l[end].abs() / playing);
     // Over about ten milliseconds, starting on the bar line.
     let bar = l.len() / 2;
-    assert!(end > bar + 300 && end < bar + 600, "faded from {bar} to {end}");
+    // (300 to 600 samples at 44.1 kHz, said as time so it holds at any rate.)
+    let samples = |at_44k: f32| (at_44k * tatum_core::SAMPLE_RATE / 44100.0) as usize;
+    assert!(end > bar + samples(300.0) && end < bar + samples(600.0), "faded from {bar} to {end}");
 }
 
 const REBALANCED: &str = r#"
@@ -78,4 +80,31 @@ fn a_kept_track_glides_to_its_new_level() {
     assert!(start > 0.8, "the level fell to {start:.2} on the first samples of the new scene");
     let later = against(&l, &reference, bar + 2000, bar + 4000);
     assert!((later - 0.2).abs() < 0.01, "the level arrived at {later:.3}, not 0.2");
+}
+
+/// A scene's mix starts on its bar line, whichever sample of a block that is.
+///
+/// The level a scene gives a track was worked out for a whole block, so the
+/// glide to it began at the top of the block the bar line fell in: 7 samples
+/// before the bar at 120 BPM and 44.1 kHz, 127 at 32 kHz, where the test
+/// above then found the level a third of the way down already. Now the block
+/// is rendered in two parts, up to the bar line and from it.
+#[test]
+fn a_scene_changes_the_mix_on_its_bar_line_at_any_tempo() {
+    use tatum_core::output::OUTPUT_DELAY;
+    use tatum_core::SAMPLE_RATE;
+    for tempo in [120, 97, 133, 150] {
+        let song = REBALANCED.replace("tempo 120", &format!("tempo {tempo}"));
+        let (l, _) = SongEngine::from_source(&song).unwrap().render(2);
+        let (reference, _) = SongEngine::from_source(&song.replace("level 0.2", "level 1.0")).unwrap().render(2);
+        // The first step of the second bar: sixteen steps of a quarter of a
+        // beat, the first of them on sample 0 and the clock one sample ahead.
+        let bar = (16.0 * SAMPLE_RATE as f64 * 60.0 / tempo as f64 / 4.0).ceil() as usize - 1;
+        let first = l.iter().zip(&reference).position(|(a, b)| a != b).expect("the level changes");
+        let want = bar + OUTPUT_DELAY;
+        assert!(
+            first >= want && first <= want + 2,
+            "tempo {tempo}: the level starts to move on sample {first}, the bar line comes out on {want}"
+        );
+    }
 }

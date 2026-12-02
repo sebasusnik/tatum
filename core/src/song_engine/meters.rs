@@ -52,6 +52,40 @@ pub struct Taps {
     pub held: Vec<bool>,
 }
 
+impl Taps {
+    fn blocks(&mut self) -> impl Iterator<Item = &mut TapBlock> {
+        self.tracks
+            .iter_mut()
+            .chain(self.dry.iter_mut())
+            .chain(self.buses.iter_mut())
+            .chain([&mut self.delay, &mut self.reverb])
+    }
+
+    /// Keep the first `n` samples of every part of `other`.
+    pub(super) fn copy_from(&mut self, other: &Taps, n: usize) {
+        let from =
+            other.tracks.iter().chain(other.dry.iter()).chain(other.buses.iter()).chain([&other.delay, &other.reverb]);
+        for (to, from) in self.blocks().zip(from) {
+            to.l[..n].copy_from_slice(&from.l[..n]);
+            to.r[..n].copy_from_slice(&from.r[..n]);
+        }
+    }
+
+    /// These `len` samples are the second part of a block whose first `n`
+    /// are in `first`: move them along and put the first part before them.
+    pub(super) fn put_before(&mut self, first: &Taps, n: usize, len: usize) {
+        let from =
+            first.tracks.iter().chain(first.dry.iter()).chain(first.buses.iter()).chain([&first.delay, &first.reverb]);
+        for (to, from) in self.blocks().zip(from) {
+            to.l.copy_within(..len, n);
+            to.r.copy_within(..len, n);
+            to.l[..n].copy_from_slice(&from.l[..n]);
+            to.r[..n].copy_from_slice(&from.r[..n]);
+        }
+        self.len = n + len;
+    }
+}
+
 impl SongEngine {
     // ── Metering (for mix reports) ──
 
@@ -92,17 +126,21 @@ impl SongEngine {
 
     /// Keep every part of each block apart, for `tatum debug`. See [`Taps`].
     pub fn set_taps(&mut self, on: bool) {
-        self.taps = on.then(|| {
+        let make = |e: &Self| {
             Box::new(Taps {
                 len: 0,
-                tracks: vec![TapBlock::SILENT; self.tracks.len()],
-                dry: vec![TapBlock::SILENT; self.tracks.len()],
-                buses: vec![TapBlock::SILENT; self.buses.len()],
+                tracks: vec![TapBlock::SILENT; e.tracks.len()],
+                dry: vec![TapBlock::SILENT; e.tracks.len()],
+                buses: vec![TapBlock::SILENT; e.buses.len()],
                 delay: TapBlock::SILENT,
                 reverb: TapBlock::SILENT,
-                held: vec![false; self.tracks.len()],
+                held: vec![false; e.tracks.len()],
             })
-        });
+        };
+        self.taps = on.then(|| make(self));
+        // Where the first part of a block is kept when a scene change
+        // splits it in two.
+        self.taps_first = on.then(|| make(self));
     }
 
     /// The parts of the last block, if [`set_taps`](Self::set_taps) is on.
