@@ -156,6 +156,9 @@ A typo produces `line 12: module 'acid' (bass): unknown parameter 'cutof'. Did y
 other and wander, as an analog instrument's do. See the recipe *Eight voices, not one voice
 eight times*.
 
+`keys` and `fm` take `spread` (0 to 100%): how far across the field the notes of a chord
+sit. See the recipe *Width born in the voice*.
+
 ## Patterns
 
 Sixteen steps per bar by default. Melodic steps are scale degrees (`1.2` = degree 1,
@@ -1117,6 +1120,13 @@ pass it through untouched there, and `autowah` holds its filter where it starts 
 of following the level; those three belong after the track's `out`, where an effect is
 one for the whole track, in stereo.
 
+That is an instrument as it is unless told otherwise, one with only a `spread` too. One
+with a `pan` node or a `pan=` on a source runs its nodes after that on two channels
+(the recipe *Width born in the voice*), and its `autopan`, `panenv`, `chorus`, `phaser`,
+`delay` and `reverb` on two channels wherever they stand in it, before the pan or on a
+branch it never reaches as well: there `autopan` and `panenv` move each voice by itself,
+and `chorus`, `phaser`, `delay` and `reverb` keep their two sides.
+
 **A dark Oberheim bass: cross-mod, sync, PWM and the SEM filter.** Inside an
 `instrument` a connection can land on a node's *port* instead of its input:
 `lfo(0.25, 0.2) > b.width` does not feed `b` a signal to play, it moves `b`'s pulse
@@ -1397,6 +1407,100 @@ at 25%, 2 at 60%, 3.4 at 100%. Two voices on the *same* note beat all the way, a
 of anything a few cents apart do -- their sum swings 20 dB and more at any setting,
 only slower the lower it is -- so if a part has to be solid (a sub, a kick, a doubled
 unison), leave `analog` off it.
+
+**Width born in the voice: `spread`, `pan`, `pan=`.** An instrument is mono: every note
+of a chord comes out of both speakers alike, and what width a part has is added after
+it, by a chorus, an `autopan` or the reverb. Three things put the width inside the
+instrument instead, each of them opt-in -- without one the instrument is the mono one
+it was, sample for sample.
+
+```
+instrument pad {
+  spread 60%                                  # the notes of a chord sit apart
+  osc saw(110) as a
+  osc saw(110, pitch=0.09, pan=0.7) as b      # a detuned partner on the right
+  osc saw(110, pitch=-0.09, pan=-0.7) as c    # and one on the left
+  a > mix
+  b > mix
+  c > mix
+  mix > svf(1400hz, 0.3) as filt
+  filt > adsr(0.4, 0.5, 0.8, 1.2) as amp
+  amp > out
+}
+instrument pluck {
+  osc triangle(220) as a
+  rand(0.8) as where
+  a > adsr(0.002, 0.15, 0, 0.1) as amp
+  amp > pan(0) as place                       # one place for what flows through
+  where > place.pan                           # ...and every note somewhere of its own
+  place > out
+}
+module keys strings { spread 50%  voice_mode poly  attack 300ms  release 1.5s }
+module fm bell { spread 70% }
+```
+
+- `spread <share>`, a line of the instrument like `gain` and `analog`: the notes held
+  together take places in the order they are struck -- the first in the middle, the
+  next ones left and right, each pair further out (at 100%: the middle, 40% left, 40%
+  right, 70%, 70%, all the way, all the way; in proportion below). One note alone is
+  centred, a triad is centre-left-right, and a note keeps its place until it ends. A
+  line of single notes that do not overlap therefore stays in the middle: `spread`
+  widens chords, not melodies (for those, a `rand` into a `pan` node).
+- `pan(position)`, a node: what flows through it is put at -1 (left) to 1 (right). Its
+  `pan` port adds to the position: a `rand` places each note, an `lfo` or a `wander`
+  moves it. Write it with its parentheses (`pan` alone is a track's own word).
+  Whatever comes after it in the graph runs both channels, at up to twice the cost of
+  those nodes: put it last unless the filter after it is meant to be two.
+- `pan=` on `osc`, `fixosc` and `noise`: where that source sits. Two detuned
+  oscillators left and right of the one in tune is the classic wide pad.
+- `spread` in a `keys` or `fm` module does to its eight voices what it does to an
+  instrument's, before the module's own chorus. `keys` in `voice_mode unison` already
+  pans its voices and ignores it. That chorus is then fed the two sides, so with
+  `chorus_mix` over 0 the mono sum moves a little: at `keys`' default `chorus_mix 0.3`
+  +0.05 dB at `spread 100%` (0.00 at 30%), at `chorus_mix 0.5` up to +0.25 dB on `keys`
+  and +0.47 dB on `fm`. At `chorus_mix 0` it is exact, as below.
+  Edited while the song plays, it is for the notes to come: a note that sounds keeps
+  the place it was struck at until it ends, so the side does not step. (An
+  instrument is rebuilt by such an edit, as by any other.)
+
+*The mono sum is untouched.* A sound `x` at position `p` is `x*(1-p)` on the left and
+`x*(1+p)` on the right: placing it only adds a side signal and never takes from the
+middle. `spread` places the voices and changes nothing else: left plus right of an
+instrument with `spread` (or of a `keys` or `fm` at `chorus_mix 0`) is the instrument
+without it (measured: 0.0000 dB of level,
+the difference 155 dB under the signal, which is rounding), whatever the instrument
+holds -- a `chorus`, `autopan`, `panenv`, `phaser`, `delay` or `reverb` inside it stays
+the mono node it is under `spread` alone. The two channels of one sound never have
+opposite signs, so nothing combs on a phone speaker or a club's mono sub. What this
+law costs: a sound all the way to one side is 6 dB up in that speaker, 3 more than a
+track's `pan` (equal power) would make it, and in the other speaker it is not silent
+but what the 120 Hz floor below leaves of it (7 dB under at 220 Hz, 14 dB at 440 Hz,
+26 dB at 1760 Hz); a wide instrument can peak a little higher on one side, never in
+the middle.
+
+What does change the mono sum is a `pan` node or a `pan=`, in two cases. The effects
+that are stereo by nature (`chorus`, `autopan`, `panenv`, `phaser`, `delay`, `reverb`)
+run both their channels in an instrument that has one, anywhere in it -- before the
+`pan`, after it, or on a path the panned sound never takes (a `pan=0.001` on one
+oscillator turns a `chorus` on another one's path stereo) -- and the middle of that is
+theirs, not the mono node's. And a node that is not
+linear (a `ladder`, a `saturator`) after a panned sound is driven up to 6 dB harder on
+the louder side. Through linear nodes the middle of a panned sound is the unpanned
+sound. A port reads the middle of what is wired into it, `(L + R) / 2`, so a source
+with `pan=` modulates as much wherever it sits.
+
+*The bass stays in the middle.* The side signal of an instrument leaves through a
+highpass at 120 Hz (12 dB an octave): a spread chord's low notes, a panned drone or a
+sub are not put to a side, whatever is written. Under the corner what little side is
+left is turned in phase by the highpass, so between about 40 and 110 Hz a sound
+panned all the way leans the *other* way by up to 3.3 dB (1.4 dB at 40%); from 120 Hz
+up it leans where it was put, 7 dB at 220 Hz and 14 dB at 440 Hz for one panned all
+the way.
+
+*What to expect.* A five-note chord at `spread 60%` has its side 10 dB under its
+middle and a left-right correlation of 0.82; at 100%, 5.5 dB and 0.56. That is width
+without a hole in the middle; it does not replace a reverb. A track's own `pan` and
+`width` still apply after it.
 
 **A deep minimal kick.** The late-90s minimal kick is a sine that lands on the key,
 held round and then cut: the `kick` node writes it in those terms. The first argument

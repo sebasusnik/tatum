@@ -155,9 +155,10 @@ fn sound_json(state: &State) -> String {
                 })
                 .collect();
             format!(
-                "\"gain\":{},\"analog\":{},\"nodes\":[{}],\"connections\":[{}]",
+                "\"gain\":{},\"analog\":{},\"spread\":{},\"nodes\":[{}],\"connections\":[{}]",
                 g.gain.map_or("null".into(), json_num),
                 g.analog.map_or("null".into(), json_num),
+                g.spread.map_or("null".into(), json_num),
                 nodes_json.join(","),
                 wires.join(",")
             )
@@ -1580,6 +1581,67 @@ mod tests {
         assert!(r.starts_with("{\"ok\":false"), "{}", &r[..r.len().min(300)]);
         assert!(post(&mut state, "/api/save", "").contains("not saved"));
         assert_eq!(std::fs::read_to_string(&path).expect("still there"), saved);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// What makes a voice stereo opens, turns and saves: the instrument's
+    /// `spread`, a `pan` node with its position and its port, and `pan=` on
+    /// a source.
+    #[test]
+    fn spread_a_pan_node_and_a_panned_source_reach_the_page_and_the_saved_file() {
+        let d = temp("stereo");
+        let path = d.join("sounds/keys/wide.synth");
+        let text = "instrument wide {\n  osc saw(110) as a\n  osc saw(110, pitch=0.1, pan=-0.5) as b\n  rand(0.6) as where\n  a > mix\n  b > mix\n  mix > adsr(0.01, 0.2, 0.8, 0.3) as amp\n  amp > out\n}\n";
+        let mut state = state_of(text, &path, Library::find(&path, None));
+        let r = sound_json(&state);
+        assert!(r.contains("\"spread\":null"), "{r}");
+        assert!(
+            r.contains("\"name\":\"pan\",\"min\":-1,\"max\":1") && r.contains("\"value\":-0.5"),
+            "pan= on the oscillator: {r}"
+        );
+        // Set from the page: the spread, a pan node wired in before `out`
+        // with the `rand` on its port, and the other oscillator moved.
+        let r = post(
+            &mut state,
+            "/api/set",
+            "spread=60%\n+node pan place\n-wire amp out\n+wire amp place\n+wire place out\n+wire where place.pan\nplace.position=0.2\na.pan=0.5",
+        );
+        assert!(r.starts_with("{\"ok\":true"), "{}", &r[..r.len().min(400)]);
+        assert!(
+            r.contains("\"spread\":0.6") && r.contains("[\"where\",\"place\",\"pan\"]"),
+            "{}",
+            &r[..r.len().min(900)]
+        );
+        assert!(r.contains("\"ports\":[\"pan\"]"), "the pan node's port");
+        assert!(post(&mut state, "/api/save", "").starts_with("{\"ok\":true"));
+        let saved = std::fs::read_to_string(&path).expect("saved");
+        for line in [
+            "  spread 60%\n",
+            "pan(0.2) as place",
+            "  where > place.pan\n",
+            "  amp > place\n",
+            "  place > out\n",
+            "pan=0.5) as a",
+            "pan=-0.5) as b",
+        ] {
+            assert!(saved.contains(line), "{line:?} in\n{saved}");
+        }
+        // And it is a stereo instrument when a song plays it.
+        let song = tatum_core::dsl::compiler::compile(
+            &tatum_core::dsl::parse(&format!(
+                "tempo 120\n{saved}pattern p {{ C3 }}\ntrack t {{ play p using wide }}\n"
+            ))
+            .expect("parses"),
+        )
+        .expect("compiles");
+        let t = song.instruments[0].as_graph().expect("a graph");
+        assert!(t.stereo && t.runs_stereo() && t.spread == 0.6);
+        for bad in ["spread=130%", "spread=wide", "place.position=3"] {
+            let r = post(&mut state, "/api/set", bad);
+            assert!(!r.contains("\"spread\":1.3") && !saved.contains("pan(3)"), "{bad}: {}", &r[..r.len().min(200)]);
+        }
+        post(&mut state, "/api/set", "spread=");
+        assert!(sound_json(&state).contains("\"spread\":null"));
         let _ = std::fs::remove_dir_all(&d);
     }
 

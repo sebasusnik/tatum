@@ -58,9 +58,13 @@ pub mod port {
     /// A `gain`'s amount, as a share on top of it: 0.1 is 10% more, -1 is
     /// silence. Tremolo, or a level that differs from note to note.
     pub const AMOUNT: u8 = 9;
-    pub const COUNT: usize = 10;
+    /// A `pan` node's position, added to the one it is written with: -1 is
+    /// all the way left, 1 right. A `rand` in here puts each note somewhere
+    /// of its own, an `lfo` or a `wander` moves it.
+    pub const PAN: u8 = 10;
+    pub const COUNT: usize = 11;
 
-    pub const NAMES: [(&str, u8); 9] = [
+    pub const NAMES: [(&str, u8); 10] = [
         ("fm", FM),
         ("pitch", PITCH),
         ("sync", SYNC),
@@ -70,6 +74,7 @@ pub mod port {
         ("rate", RATE),
         ("draw", DRAW),
         ("amount", AMOUNT),
+        ("pan", PAN),
     ];
 
     pub fn from_name(name: &str) -> Option<u8> {
@@ -352,6 +357,12 @@ pub enum NodeSpec {
         amount: f32,
     },
     Vca,
+    /// Puts what goes through it somewhere between the speakers
+    /// ([`crate::stereo`]): what makes an instrument's voice stereo.
+    Pan {
+        /// -1 left to 1 right.
+        pos: f32,
+    },
     Saturator {
         drive: f32,
     },
@@ -672,6 +683,7 @@ impl NodeSpec {
             NodeSpec::Mix => NodeKind::Mix,
             NodeSpec::Gain { amount } => NodeKind::Gain(amount),
             NodeSpec::Vca => NodeKind::Vca,
+            NodeSpec::Pan { pos } => NodeKind::Pan { pos, by: 0.0 },
             NodeSpec::Saturator { drive } => NodeKind::Saturator(Saturator::new(drive)),
             NodeSpec::Chorus { mix } => {
                 let mut c = Box::new(Chorus::new());
@@ -812,6 +824,23 @@ impl NodeSpec {
             NodeSpec::Hat { vary, .. } | NodeSpec::Snare { vary, .. } | NodeSpec::Clap { vary, .. } => vary > 0.0,
             _ => false,
         }
+    }
+
+    /// A node whose two channels differ whatever goes in: a `pan`, and the
+    /// effects that are stereo by nature. In an instrument a `pan` node or a
+    /// `pan=` made stereo these run both their channels; in any other, one
+    /// with `spread` alone too, they are the mono nodes they always were.
+    pub fn makes_stereo(&self) -> bool {
+        matches!(
+            self,
+            NodeSpec::Pan { .. }
+                | NodeSpec::AutoPan { .. }
+                | NodeSpec::PanEnv { .. }
+                | NodeSpec::Chorus { .. }
+                | NodeSpec::Phaser { .. }
+                | NodeSpec::Delay { .. }
+                | NodeSpec::Reverb { .. }
+        )
     }
 
     pub fn is_filter(&self) -> bool {
@@ -2071,6 +2100,11 @@ pub enum NodeKind {
         by: f32,
     },
     Vca,
+    /// `pos` as written and what its `pan` port adds this sample.
+    Pan {
+        pos: f32,
+        by: f32,
+    },
 
     // ── Effects ──
     AutoPan {
@@ -2198,6 +2232,8 @@ impl NodeKind {
             NodeKind::Gain(g) => inputs[0] * *g,
             NodeKind::SwungGain { amount, by } => inputs[0] * *amount * (1.0 + *by).max(0.0),
             NodeKind::Vca => inputs[0] * inputs[1],
+            // A place between two speakers; with one channel the sound passes.
+            NodeKind::Pan { .. } => inputs[0],
 
             NodeKind::Saturator(sat) => sat.process(inputs[0]),
             NodeKind::Chorus(chorus) => chorus.process(inputs[0]),
@@ -2264,6 +2300,7 @@ impl NodeKind {
             NodeKind::Rand(r) => r.trigger(mods[port::DRAW as usize]),
             NodeKind::Gain(g) => *self = NodeKind::SwungGain { amount: *g, by: mods[port::AMOUNT as usize] },
             NodeKind::SwungGain { by, .. } => *by = mods[port::AMOUNT as usize],
+            NodeKind::Pan { by, .. } => *by = mods[port::PAN as usize],
             NodeKind::Ladder(m) => m.cut_mod = cut,
             NodeKind::Svf(m) => {
                 m.cut_mod = cut;
@@ -2294,6 +2331,7 @@ impl NodeKind {
                 let g = *amount * (1.0 + *by).max(0.0);
                 (l * g, r * g)
             }
+            NodeKind::Pan { pos, by } => crate::stereo::place(l, r, crate::math::clamp(*pos + *by, -1.0, 1.0)),
             NodeKind::Phaser(p) => p.process_stereo(l, r),
             // Filters and the chorus each hold a delay line or state registers.
             // The dual-mono fallback below clocks them twice per stereo frame
@@ -2417,6 +2455,26 @@ impl NodeKind {
                 let or = self.process(&inp, 1);
                 (ol, or)
             }
+        }
+    }
+
+    /// One frame of a node whose inputs are stereo, in a stereo instrument:
+    /// what arrives on the left and on the right, each already added up.
+    /// The nodes that only combine their inputs do so a channel at a time
+    /// (a VCA's envelope is the same on both); everything else has its own
+    /// state per channel behind [`Self::process_stereo`].
+    #[inline]
+    pub fn process_pair(
+        &mut self,
+        left: &[f32; MAX_NODE_INPUTS],
+        right: &[f32; MAX_NODE_INPUTS],
+        input_count: u8,
+    ) -> (f32, f32) {
+        match self {
+            NodeKind::Mix | NodeKind::Vca | NodeKind::Output => {
+                (self.process(left, input_count), self.process(right, input_count))
+            }
+            _ => self.process_stereo(left[0], right[0]),
         }
     }
 
@@ -2675,7 +2733,12 @@ impl NodeKind {
             NodeKind::Biquad(m) => m.reset(),
             NodeKind::Ladder(m) => m.reset(),
             NodeKind::Svf(m) => m.reset(),
-            NodeKind::Mix | NodeKind::Gain(_) | NodeKind::SwungGain { .. } | NodeKind::Vca | NodeKind::Output => {}
+            NodeKind::Mix
+            | NodeKind::Gain(_)
+            | NodeKind::SwungGain { .. }
+            | NodeKind::Vca
+            | NodeKind::Pan { .. }
+            | NodeKind::Output => {}
             NodeKind::Saturator(s) => s.reset(),
             NodeKind::Chorus(c) => c.reset(),
             NodeKind::Bitcrusher(bc) => bc.reset(),

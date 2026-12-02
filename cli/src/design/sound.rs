@@ -55,6 +55,8 @@ pub struct Graph {
     pub gain: Option<f32>,
     /// `analog 25%`, as 0..1.
     pub analog: Option<f32>,
+    /// `spread 60%`, as 0..1.
+    pub spread: Option<f32>,
     pub nodes: Vec<Node>,
     pub connections: Vec<Wire>,
 }
@@ -165,6 +167,9 @@ impl Sound {
                 if let Some(v) = g.analog {
                     let _ = writeln!(o, "  analog {}%", number(v * 100.0));
                 }
+                if let Some(v) = g.spread {
+                    let _ = writeln!(o, "  spread {}%", number(v * 100.0));
+                }
                 for n in &g.nodes {
                     let _ = writeln!(o, "  {}", node_text(n));
                 }
@@ -216,6 +221,7 @@ impl Sound {
             (Body::Graph(a), Body::Graph(b)) => {
                 a.gain.zip(b.gain).map_or(a.gain.is_none() && b.gain.is_none(), |(x, y)| close(x, y))
                     && a.analog.zip(b.analog).map_or(a.analog.is_none() && b.analog.is_none(), |(x, y)| close(x, y))
+                    && a.spread.zip(b.spread).map_or(a.spread.is_none() && b.spread.is_none(), |(x, y)| close(x, y))
                     && a.connections == b.connections
                     && a.nodes.len() == b.nodes.len()
                     && a.nodes.iter().zip(&b.nodes).all(|(x, y)| {
@@ -335,7 +341,7 @@ fn parse_graph(inst: &InstrumentDef) -> Result<Graph, String> {
         .iter()
         .map(|c| Wire { from: rename(&c.from), to: rename(&c.to), port: c.port.clone() })
         .collect();
-    Ok(Graph { gain: inst.gain, analog: inst.analog, nodes: nodes_out, connections })
+    Ok(Graph { gain: inst.gain, analog: inst.analog, spread: inst.spread, nodes: nodes_out, connections })
 }
 
 fn parse_module(m: &ModuleDef, text: &str) -> Result<Module, String> {
@@ -639,8 +645,8 @@ pub fn finite(v: &str) -> Option<f32> {
 }
 
 /// Apply the page's changes, one a line:
-/// - `description=...`, `name=...`, and on a graph `gain=` and `analog=`
-///   (a share, `25%` or `0.25`; empty unsets either);
+/// - `description=...`, `name=...`, and on a graph `gain=`, `analog=` and
+///   `spread=` (the last two a share, `25%` or `0.25`; empty unsets any);
 /// - on a graph: `alias.arg=value` sets a knob, `-alias.arg` unsets it,
 ///   `word alias=saw` sets a node's words, `+node kind alias` adds a node,
 ///   `-node alias` removes one and its connections, `+wire a b` and
@@ -707,6 +713,10 @@ fn apply_graph(g: &mut Graph, line: &str) -> Result<(), String> {
     }
     if let Some(rest) = line.strip_prefix("analog=") {
         g.analog = share(line, rest)?;
+        return Ok(());
+    }
+    if let Some(rest) = line.strip_prefix("spread=") {
+        g.spread = share(line, rest)?;
         return Ok(());
     }
     if let Some(rest) = line.strip_prefix("+node ") {

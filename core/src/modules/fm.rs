@@ -27,6 +27,8 @@ struct FmVoice {
     amp: f32,
     amp_step: f32,
     loud_walk: Walk,
+    /// Where the voice sits with `spread`, -1 left to 1 right.
+    pos: f32,
 }
 
 impl FmVoice {
@@ -45,6 +47,7 @@ impl FmVoice {
             amp: 1.0,
             amp_step: 0.0,
             loud_walk: Walk::new(),
+            pos: 0.0,
         }
     }
 
@@ -209,6 +212,7 @@ pub enum FmParam {
     Op3Ratio,
     Level,
     Analog,
+    Spread,
 }
 
 pub struct FmModule {
@@ -241,6 +245,14 @@ pub struct FmModule {
     analog: f32,
     analog_count: u32,
     analog_hits: u32,
+    /// `spread`, 0 to 1 ([`crate::stereo`]): the side signal of the block
+    /// being made and the highpass it leaves through.
+    spread: f32,
+    /// Whether there is a side to put out: `spread` is over 0, or was and
+    /// a note placed with it still sounds.
+    wide: bool,
+    side: [f32; crate::BLOCK_SIZE],
+    side_floor: crate::stereo::SideFloor,
 }
 
 impl Default for FmModule {
@@ -279,6 +291,10 @@ impl FmModule {
             analog: 0.0,
             analog_count: 0,
             analog_hits: 0,
+            spread: 0.0,
+            wide: false,
+            side: [0.0; crate::BLOCK_SIZE],
+            side_floor: crate::stereo::SideFloor::new(),
         }
     }
 
@@ -309,6 +325,15 @@ impl FmModule {
                     op.env.stretch(1.0, 1.0, 1.0);
                 }
             }
+        }
+    }
+
+    /// `spread` taken back to 0 while notes placed with it sounded: once
+    /// the last of them has ended there is no side any more.
+    fn narrow(&mut self) {
+        if self.wide && self.spread <= 0.0 && !self.voices.iter().any(|v| v.active && v.pos != 0.0) {
+            self.wide = false;
+            self.side_floor.reset();
         }
     }
 
@@ -464,6 +489,14 @@ impl FmModule {
             }
             FmParam::Level => self.level = value,
             FmParam::Analog => self.set_analog(math::clamp(value, 0.0, 1.0)),
+            FmParam::Spread => {
+                // For the notes to come: one that sounds keeps its place
+                // until it ends (set as it is struck), so the side does not step.
+                self.spread = math::clamp(value, 0.0, 1.0);
+                if self.spread > 0.0 {
+                    self.wide = true;
+                }
+            }
             FmParam::ChorusMix => {
                 self.chorus_mix = value;
                 self.chorus.set_mix(value);
@@ -686,6 +719,7 @@ impl Module for FmModule {
         if self.analog > 0.0 {
             self.loosen(idx);
         }
+        self.voices[idx].pos = crate::stereo::PLACES[idx] * self.spread;
         self.voices[idx].note_on(note, velocity);
     }
 
@@ -715,13 +749,15 @@ impl Module for FmModule {
         self.vibrato_onset = 0.0;
         self.analog_count = 0;
         self.analog_hits = 0;
+        self.side_floor.reset();
+        self.wide = self.spread > 0.0;
     }
 }
 
 impl FmModule {
     /// Every voice summed, modulated and DC-blocked, before the chorus.
     fn render_dry(&mut self, output: &mut [f32]) {
-        for sample in output.iter_mut() {
+        for (i, sample) in output.iter_mut().enumerate() {
             if self.analog > 0.0 {
                 self.analog_count += 1;
                 if self.analog_count >= analog::TICK {
@@ -775,9 +811,12 @@ impl FmModule {
             }
 
             let mut sum = 0.0;
+            let mut side = 0.0;
             for voice in &mut self.voices {
                 voice.amp += voice.amp_step;
-                sum += voice.next_sample() * voice.amp;
+                let v = voice.next_sample() * voice.amp;
+                sum += v;
+                side += v * voice.pos;
             }
 
             // Apply LFO amplitude modulation
@@ -788,6 +827,9 @@ impl FmModule {
             };
 
             sum *= amp_mod * self.level;
+            if i < crate::BLOCK_SIZE {
+                self.side[i] = side * amp_mod * self.level;
+            }
 
             // The rectified operator waveforms are rectifiers, so they carry a
             // DC offset by construction: measured at 32% of peak on half_sine,
@@ -809,7 +851,20 @@ impl FmModule {
     /// width budget, and one delay line shared by both channels made it a
     /// comb filter instead of width.
     pub fn process_block_stereo(&mut self, out_l: &mut [f32], out_r: &mut [f32]) {
+        self.narrow();
         self.render_dry(out_l);
+        if self.wide {
+            // Each voice at its place: the middle as it is, and a side
+            // beside it that has nothing under 120 Hz (nor any of the offset
+            // the rectified waveforms carry).
+            let chorus = self.chorus_mix > 0.001;
+            for i in 0..out_l.len().min(crate::BLOCK_SIZE) {
+                let side = self.side_floor.process(self.side[i]);
+                let (l, r) = (out_l[i] - side, out_l[i] + side);
+                (out_l[i], out_r[i]) = if chorus { self.chorus.process_stereo(l, r) } else { (l, r) };
+            }
+            return;
+        }
         if self.chorus_mix > 0.001 {
             for i in 0..out_l.len() {
                 let (l, r) = self.chorus.process_stereo(out_l[i], out_l[i]);

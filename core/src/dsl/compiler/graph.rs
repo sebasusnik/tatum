@@ -192,6 +192,17 @@ pub(super) fn compile_instrument(inst: &InstrumentDef, samples_per_bar: f32) -> 
     template.output_gain = inst.gain.unwrap_or(1.0);
     template.analog = inst.analog.unwrap_or(0.0);
     template.seed = name_seed;
+    // `pan=` on a source puts that source somewhere; with one, a `pan` node
+    // or a `spread`, the instrument is stereo.
+    let mut pans = [0.0f32; crate::graph::MAX_GRAPH_NODES];
+    for node in &inst.nodes {
+        if let (Some(pos), Some(alias)) = (named_param(&node.params, "pan"), node.alias.as_deref()) {
+            if let Some(idx) = find_node(&name_to_idx, alias) {
+                pans[idx as usize] = pos;
+            }
+        }
+    }
+    template.set_stereo(inst.spread.unwrap_or(0.0), pans);
     // `glide=` on any oscillator slides the whole voice: the oscillators of
     // a note move together. The longest written is the one.
     let glide_ms = inst
@@ -663,6 +674,7 @@ pub(super) fn node_def_to_spec(
             })
         }
         "mix" => Ok(NodeSpec::Mix),
+        "pan" => Ok(NodeSpec::Pan { pos: float_param_at(&node.params, 0).unwrap_or(0.0) }),
         "gain" => {
             let amount = float_param_at(&node.params, 0).unwrap_or(1.0);
             Ok(NodeSpec::Gain { amount })
