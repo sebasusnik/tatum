@@ -178,7 +178,13 @@ const FILTER_POS: &[Arg] = &[
     // 0.01 is flat, 0.1 is already a 2.5 dB bump, 0.3 is a clear whistle. The
     // default used to be 0.5, which is a Q of 10 -- a resonant filter for
     // anyone who just wrote `lowpass(2000)`.
-    arg!("resonance", 0.0, 1.0, 0.01, "0.01 is flat, 0.1 a bump, 0.3 a whistle, 1 a Q of 20 (Q = 0.5 + n*19.5); it does not sing: `svf` and `ladder` do"),
+    arg!(
+        "resonance",
+        0.0,
+        1.0,
+        0.01,
+        "0.01 is flat, 0.1 a bump, 0.3 a whistle, 1 a Q of 20 (Q = 0.5 + n*19.5); it does not sing: `ladder` does"
+    ),
 ];
 const LADDER_POS: &[Arg] = &[
     arg!("cutoff", 20.0, 20000.0, 1000.0, "Hz: where it resonates, and 12 dB down with no resonance; from 10 kHz up it opens faster than written, and 20 kHz is wide open (1 dB down at 6.6 kHz, 4.7 dB at 15 kHz)"),
@@ -192,8 +198,8 @@ const LADDER_POS: &[Arg] = &[
 ];
 const SVF_POS: &[Arg] = &[
     arg!("cutoff", 20.0, 20000.0, 1000.0, "Hz"),
-    // As the biquads' up to 1; the svf alone goes on from there.
-    arg!("resonance", 0.0, crate::primitives::filter::SVF_RESONANCE_TOP, 0.01, "0.01 is flat, 0.1 a bump, 0.3 a whistle, 1 a Q of 20 (Q = 0.5 + n*19.5 up to there); past 1 the ring grows much longer (Q 37 at 1.05, 133 at 1.1) and from 1.12 to 1.2 it sings at the cutoff by itself"),
+    // As the biquads': 1 is the top, and it does not sing there.
+    arg!("resonance", 0.0, crate::primitives::filter::SVF_RESONANCE_TOP, 0.01, "0.01 is flat, 0.1 a bump, 0.3 a whistle, 1 a Q of 20 (Q = 0.5 + n*19.5); it rings and dies with the sound, it does not sing by itself: `ladder` does"),
 ];
 /// `pan=` on a source: where it sits, for two detuned oscillators to sit
 /// left and right of each other.

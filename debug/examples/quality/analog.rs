@@ -68,7 +68,7 @@ pub fn run_section(r: &mut Report) {
 
         // A filter rung by a click: where each card's rings.
         let ring = format!(
-            "{line}  noise as n\n  n > adsr(0.001, 0.003, 0.0, 0.003) as click\n  click > svf(1000hz, 1.12) as f\n  f > out"
+            "{line}  noise as n\n  n > adsr(0.001, 0.003, 0.0, 0.003) as click\n  click > svf(1000hz, 1.0) as f\n  f > out"
         );
         let at: Vec<f64> = eight(&ring, 0.4)
             .iter()
