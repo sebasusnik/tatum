@@ -8,6 +8,7 @@ use alloc::format;
 use crate::dsl::ast::*;
 use crate::dsl::error::ParseError;
 use crate::dsl::lexer::Token;
+use crate::effects::reverb::ReverbType;
 
 use super::{Parser, describe_token};
 
@@ -199,6 +200,9 @@ impl Parser {
     /// Top-level `delay sync=dotted_eighth feedback=0.45 filter=0.5 time=0.3
     /// wow=30% flutter=0.1` or `reverb size=0.7 damp=0.4 predelay=20`.
     pub(super) fn parse_send_fx_globals(&mut self, which: &str, globals: &mut Globals) {
+        // Where `low=` or `mod=` was written, to say so if the line turns
+        // out not to be a hall's.
+        let mut hall_only: Option<(usize, usize, String)> = None;
         loop {
             let key = match self.peek().clone() {
                 Token::Ident(ref k) => k.clone(),
@@ -213,7 +217,8 @@ impl Parser {
             }
             // `wow` and `flutter` are shares, 0..1, and may be written as a
             // percentage. Read here, so a stray unit elsewhere stays an error.
-            if which == "delay" && (key == "wow" || key == "flutter") {
+            let share = matches!((which, key.as_str()), ("delay", "wow" | "flutter") | ("reverb", "low" | "mod"));
+            if share {
                 let (vline, vcol) = (self.span().line, self.span().col);
                 let value = match self.peek().clone() {
                     Token::Quantity(n, ref suffix) if suffix == "%" => {
@@ -223,17 +228,22 @@ impl Parser {
                     _ => self.expect_number(),
                 };
                 match value {
-                    Some(v) if (0.0..=1.0).contains(&v) => {
-                        if key == "wow" {
-                            globals.send_delay.wow = Some(v);
-                        } else {
-                            globals.send_delay.flutter = Some(v);
+                    Some(v) if (0.0..=1.0).contains(&v) => match key.as_str() {
+                        "wow" => globals.send_delay.wow = Some(v),
+                        "flutter" => globals.send_delay.flutter = Some(v),
+                        "low" => {
+                            globals.send_reverb.low = Some(v);
+                            hall_only.get_or_insert((line, col, key.clone()));
                         }
-                    }
+                        _ => {
+                            globals.send_reverb.modulation = Some(v);
+                            hall_only.get_or_insert((line, col, key.clone()));
+                        }
+                    },
                     Some(v) => self.errors.push(ParseError {
                         line: vline,
                         col: vcol,
-                        message: format!("delay {} {} is outside 0..1 (0..100%)", key, v),
+                        message: format!("{} {} {} is outside 0..1 (0..100%)", which, key, v),
                     }),
                     None => {}
                 }
@@ -262,16 +272,36 @@ impl Parser {
                 ("delay", "filter") => globals.send_delay.filter = num_value,
                 ("delay", "sidechain") => globals.send_delay.sidechain = num_value,
                 ("reverb", "sidechain") => globals.send_reverb.sidechain = num_value,
-                ("reverb", "size") => globals.send_reverb.size = num_value,
-                ("reverb", "damp") => globals.send_reverb.damp = num_value,
+                ("reverb", "size") => {
+                    globals.send_reverb.size = num_value;
+                    self.reverb_ranged[0] = num_value.map(|v| (line, col, "size", v));
+                }
+                ("reverb", "damp") => {
+                    globals.send_reverb.damp = num_value;
+                    self.reverb_ranged[1] = num_value.map(|v| (line, col, "damp", v));
+                }
                 ("reverb", "predelay") => globals.send_reverb.predelay = num_value,
+                ("reverb", "type") => match ident_value.as_deref() {
+                    Some("classic") => globals.send_reverb.kind = Some(ReverbType::Classic),
+                    Some("hall") => globals.send_reverb.kind = Some(ReverbType::Hall),
+                    _ => bad = Some(String::from("reverb type: expected classic | hall")),
+                },
                 _ => bad = Some(format!(
-                    "{}: unknown option '{}' (delay: sync, time, feedback, filter, sidechain, wow, flutter; reverb: size, damp, predelay, sidechain)",
+                    "{}: unknown option '{}' (delay: sync, time, feedback, filter, sidechain, wow, flutter; reverb: type, size, damp, predelay, sidechain, and low, mod with type=hall)",
                     which, key
                 )),
             }
             if let Some(message) = bad {
                 self.errors.push(ParseError { line, col, message });
+            }
+        }
+        if let Some((line, col, key)) = hall_only {
+            if globals.send_reverb.kind != Some(ReverbType::Hall) {
+                self.errors.push(ParseError {
+                    line,
+                    col,
+                    message: format!("reverb {key}: only the hall has it; write `type=hall` on this line"),
+                });
             }
         }
     }

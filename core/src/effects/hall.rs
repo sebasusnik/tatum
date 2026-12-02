@@ -1,0 +1,579 @@
+//! A hall: the second reverb of the send bus, `reverb type=hall`.
+//!
+//! The first one (`Reverb`, eight combs and four allpasses a side) starts
+//! 75 ms after the sound, rings on a few notes and stands still. This one is
+//! built the way reverbs have been built since the nineties:
+//!
+//! - **A diffuser** in front: four steps of eight short delays, each step
+//!   mixed by a Hadamard matrix, so one click becomes 8, 64, 512, 4096
+//!   echoes inside 70 ms. There is no feedback in it, so it has no notes of
+//!   its own: every step is delays and an orthogonal mix, flat at every
+//!   frequency. The first echoes leave it under 2 ms after the sound.
+//! - **A tank** behind it: eight delay lines of 46 to 144 ms fed back into
+//!   each other through another Hadamard mix (a feedback delay network).
+//!   Every line loses, on each pass, exactly what its length owes to the
+//!   decay time asked for, so the tail falls 60 dB in that time whatever the
+//!   line, and through two shelves of its own the lows and the highs fall
+//!   faster by the ratios `low` and `damp` ask for.
+//! - **Movement**: four of the lines breathe in length, slowly and each at
+//!   its own rate, so the tank's resonances never stay on a note.
+//!   They are read between samples by a cubic, which costs the highs far
+//!   less on every pass than a straight line would.
+//! - **Two outputs that share nothing**: each side reads every line at two
+//!   places of its own along it, sixteen a side and no place read by both,
+//!   plus half of the diffuser's channels for the first milliseconds.
+//!
+//! Nothing in it can grow: the mix is orthogonal and every line's loss is at
+//! most 1 at every frequency. The high shelf is a blend of the signal and a
+//! one-pole lowpass of it with weights that add up to one; the low shelf is
+//! the signal less a share `c` (0 to under 1) of a one-pole lowpass of it,
+//! `x - c*LP(x)`, which is not such a blend but is also at most 1 everywhere
+//! (for a pole `1 - a`: `|num|^2 - |den|^2 <= c*a*a*(c - 2) < 0`). Frozen, the
+//! lines lose nothing and stop moving, and the tail stands.
+//!
+//! Lengths are written in samples at 44.1 kHz and scaled by `at_rate`;
+//! losses and shelves are computed from the lengths the lines really have,
+//! so the decay time is the same at every rate.
+
+extern crate alloc;
+use crate::math;
+use crate::SAMPLE_RATE;
+use alloc::vec;
+use alloc::vec::Vec;
+
+/// Channels of the diffuser and lines of the tank.
+const N: usize = 8;
+const STEPS: usize = 4;
+
+/// The diffuser's delays, a row a step, in samples at 44.1 kHz. Each row
+/// covers its span (6, 11, 19 and 31 ms) evenly, one delay in each eighth of
+/// it, so the echoes of a step fill the time between those of the step
+/// before.
+const DIFFUSER: [[usize; N]; STEPS] = [
+    [13, 47, 83, 113, 151, 179, 223, 251],
+    [29, 97, 139, 211, 263, 331, 389, 461],
+    [61, 173, 251, 367, 463, 577, 683, 797],
+    [101, 277, 433, 599, 757, 941, 1109, 1301],
+];
+
+/// Which channels leave each step upside down, so the all-alike first row of
+/// the mix is not always fed the same way.
+const FLIPS: [[f32; N]; STEPS] = [
+    [1.0, -1.0, 1.0, 1.0, -1.0, 1.0, -1.0, -1.0],
+    [-1.0, 1.0, 1.0, -1.0, 1.0, -1.0, -1.0, 1.0],
+    [1.0, 1.0, -1.0, -1.0, -1.0, 1.0, 1.0, -1.0],
+    [-1.0, -1.0, 1.0, -1.0, 1.0, 1.0, -1.0, 1.0],
+];
+
+/// The tank's lines, in samples at 44.1 kHz: 46 to 144 ms, 733 ms together.
+const TANK: [usize; N] = [2053, 2551, 3067, 3613, 4217, 4877, 5591, 6353];
+
+/// The lines that breathe (two of each side's four) and how fast, in Hz.
+const MOVING: [usize; 4] = [1, 2, 5, 6];
+const MOVE_HZ: [f32; 4] = [0.37, 0.53, 0.71, 0.89];
+/// How far a line's length moves either way at `mod` 1, in samples at
+/// 44.1 kHz (0.8 ms).
+const MOVE_REACH: usize = 35;
+
+/// Each side reads every line at two places along it, sixteen places a
+/// side spread evenly from the line's start to its end and no two alike:
+/// the sound that has just left the diffuser is heard through them as a
+/// tail that has already begun, and what the lines give back arrives under
+/// it. A place is this many sixteenths (and a bit) of the line's length
+/// back from where it is written.
+const fn tap_place(side: usize, line: usize, which: usize) -> f32 {
+    let slot = (3 * line + 8 * which + 5 * side) % 16;
+    (slot as f32 + 0.25 + 0.5 * side as f32) / 16.5
+}
+/// The signs the places are summed with.
+const TAP_SIGNS: [[f32; 2 * N]; 2] = [
+    [1.0, -1.0, 1.0, 1.0, -1.0, 1.0, -1.0, -1.0, -1.0, 1.0, 1.0, -1.0, -1.0, -1.0, 1.0, 1.0],
+    [1.0, 1.0, -1.0, 1.0, -1.0, -1.0, 1.0, -1.0, 1.0, -1.0, -1.0, -1.0, 1.0, 1.0, -1.0, 1.0],
+];
+/// The signs the diffuser's second and third steps are summed with for the
+/// first few milliseconds: even channels left, odd ones right.
+const OUT_SIGNS: [f32; N] = [1.0, 1.0, 1.0, 1.0, 1.0, -1.0, -1.0, 1.0];
+
+/// Where the two shelves turn.
+const LOW_HZ: f32 = 200.0;
+const HIGH_HZ: f32 = 3000.0;
+
+/// The diffuser's second and third steps (64 echoes inside 17 ms, 512
+/// inside 36) straight to the output: the first milliseconds of the sound,
+/// before the lines' places have any of it.
+const EARLY: [f32; 2] = [0.5, 0.7];
+/// Output level, set so the wet signal is as loud as the classic reverb's at
+/// the same `size`.
+const LEVEL: f32 = 0.39;
+
+/// Setting glides are computed this often (0.7 ms).
+const TICK: u32 = crate::every(32);
+/// And reach their target with this time constant, in seconds.
+const GLIDE: f32 = 0.05;
+
+pub const DEFAULT_LOW: f32 = 0.0;
+pub const DEFAULT_MOD: f32 = 0.3;
+
+/// Seconds for the tail to fall 60 dB at `size`. The same law the classic
+/// reverb follows (its combs' feedback is `0.7 + 0.285 size` around 31.7 ms),
+/// so a song keeps its decay time when it changes `type`: 0.6 s at 0,
+/// 0.9 at 0.3, 1.8 at 0.65, 4.4 at 0.88, 14.5 at 1.
+pub fn decay_seconds(size: f32) -> f32 {
+    let size = math::clamp(size, 0.0, 1.0);
+    -0.0951 / math::log10(0.7 + 0.285 * size)
+}
+
+/// How long the highs last against the middle at `damp`: 0.9 at 0, 0.24 at
+/// 0.6, 0.1 at 1.
+fn high_ratio(damp: f32) -> f32 {
+    0.9 * math::pow(0.1 / 0.9, math::clamp(damp, 0.0, 1.0))
+}
+
+/// How long the lows last against the middle at `low`: 1 at 0, 0.25 at 1.
+fn low_ratio(low: f32) -> f32 {
+    1.0 - 0.75 * math::clamp(low, 0.0, 1.0)
+}
+
+struct Line {
+    buf: Vec<f32>,
+    pos: usize,
+}
+
+impl Line {
+    fn new(len: usize) -> Self {
+        Self { buf: vec![0.0; len.max(1)], pos: 0 }
+    }
+
+    /// What was written `delay` writes ago, 1 to the line's length.
+    #[inline(always)]
+    fn read(&self, delay: usize) -> f32 {
+        let len = self.buf.len();
+        let mut i = self.pos + len - delay;
+        if i >= len {
+            i -= len;
+        }
+        self.buf[i]
+    }
+
+    #[inline(always)]
+    fn write(&mut self, x: f32) {
+        self.buf[self.pos] = x;
+        self.pos += 1;
+        if self.pos >= self.buf.len() {
+            self.pos = 0;
+        }
+    }
+
+    fn reset(&mut self) {
+        self.buf.fill(0.0);
+        self.pos = 0;
+    }
+}
+
+/// The `f32` just under 1 / sqrt(8) (the nearest one is above it).
+const HADAMARD_SCALE: f32 = 0.353_553_38;
+
+/// The 8 by 8 Hadamard mix, orthogonal and scaled by the `f32` just under
+/// 1 / sqrt(8): what goes in comes out with the same energy to 4 parts in
+/// 10^8 and never with more, spread evenly over every channel. (The `f32`
+/// nearest to 1 / sqrt(8) is above it, and the mix then gained a hair on
+/// every pass.)
+#[inline(always)]
+fn hadamard(v: &mut [f32; N]) {
+    let mut h = 1;
+    while h < N {
+        let mut i = 0;
+        while i < N {
+            for j in i..i + h {
+                let (a, b) = (v[j], v[j + h]);
+                v[j] = a + b;
+                v[j + h] = a - b;
+            }
+            i += 2 * h;
+        }
+        h *= 2;
+    }
+    for x in v.iter_mut() {
+        *x *= HADAMARD_SCALE;
+    }
+}
+
+/// A pre-delay line: up to 100 ms, as the classic reverb's.
+struct Wait {
+    line: Line,
+    delay: usize,
+}
+
+impl Wait {
+    fn new() -> Self {
+        Self { line: Line::new(crate::at_rate(4411)), delay: 0 }
+    }
+
+    #[inline(always)]
+    fn process(&mut self, x: f32) -> f32 {
+        if self.delay == 0 {
+            return x;
+        }
+        let out = self.line.read(self.delay);
+        self.line.write(x);
+        out
+    }
+}
+
+/// What a tank line loses on a pass.
+#[derive(Clone, Copy)]
+struct Loss {
+    /// Gain of the middle of the spectrum.
+    mid: f32,
+    /// Gain of the highs against the middle, at most 1.
+    high: f32,
+    /// Gain of the lows against the middle, less one.
+    low_less_one: f32,
+}
+
+impl Loss {
+    /// A line that gives back all it was given.
+    const NONE: Loss = Loss { mid: 1.0, high: 1.0, low_less_one: 0.0 };
+}
+
+pub struct Hall {
+    wait: [Wait; 2],
+    diffuser: [[Line; N]; STEPS],
+    diffuser_len: [[usize; N]; STEPS],
+    tank: [Line; N],
+    tank_len: [usize; N],
+    taps: [[usize; 2 * N]; 2],
+    loss: [Loss; N],
+    /// Where the losses are going, and their step a sample on the way: a
+    /// loss is a gain on what goes round, and a gain that jumps is heard.
+    goal: [Loss; N],
+    step: [Loss; N],
+    ramping: bool,
+    /// Something other than a gliding setting changed the goal (freeze).
+    dirty: bool,
+    /// One-pole lowpass states of the two shelves of each line.
+    high_lp: [f32; N],
+    low_lp: [f32; N],
+    high_a: f32,
+    low_a: f32,
+
+    /// Where each moving line is off its length, in samples, and its step a
+    /// sample until the next tick.
+    moved: [f32; 4],
+    moving: [f32; 4],
+    phase: [f32; 4],
+
+    /// The settings as asked for and as they are now, gliding: size, damp,
+    /// low, mod.
+    asked: [f32; 4],
+    now: [f32; 4],
+    glide: f32,
+    until_tick: u32,
+    /// Nothing has been processed since it was made or reset: a setting
+    /// lands at once instead of gliding.
+    fresh: bool,
+    frozen: bool,
+}
+
+const SIZE: usize = 0;
+const DAMP: usize = 1;
+const LOW: usize = 2;
+const MOD: usize = 3;
+
+impl Hall {
+    pub fn new() -> Self {
+        let diffuser_len: [[usize; N]; STEPS] =
+            core::array::from_fn(|s| core::array::from_fn(|i| crate::at_rate(DIFFUSER[s][i])));
+        let tank_len: [usize; N] = core::array::from_fn(|i| crate::at_rate(TANK[i]));
+        let reach = crate::at_rate(MOVE_REACH);
+        let one_pole = |hz: f32| 1.0 - math::exp(-math::TWO_PI * hz / SAMPLE_RATE);
+        let mut hall = Self {
+            wait: [Wait::new(), Wait::new()],
+            diffuser: core::array::from_fn(|s| core::array::from_fn(|i| Line::new(diffuser_len[s][i]))),
+            diffuser_len,
+            // Room for the furthest a moving line reaches and the two
+            // samples after it the interpolation reads.
+            tank: core::array::from_fn(|i| Line::new(tank_len[i] + reach + 3)),
+            tank_len,
+            taps: core::array::from_fn(|side| {
+                core::array::from_fn(|k| {
+                    let at = (tap_place(side, k / 2, k % 2) * tank_len[k / 2] as f32) as usize;
+                    at.clamp(1, tank_len[k / 2])
+                })
+            }),
+            loss: [Loss::NONE; N],
+            goal: [Loss::NONE; N],
+            step: [Loss::NONE; N],
+            ramping: false,
+            dirty: false,
+            high_lp: [0.0; N],
+            low_lp: [0.0; N],
+            high_a: one_pole(HIGH_HZ),
+            low_a: one_pole(LOW_HZ),
+            moved: [0.0; 4],
+            moving: [0.0; 4],
+            phase: [0.0, 0.25, 0.5, 0.75],
+            asked: [0.3, 0.6, DEFAULT_LOW, DEFAULT_MOD],
+            now: [0.3, 0.6, DEFAULT_LOW, DEFAULT_MOD],
+            glide: 1.0 - math::exp(-(TICK as f32) / (GLIDE * SAMPLE_RATE)),
+            until_tick: 0,
+            fresh: true,
+            frozen: false,
+        };
+        hall.settle();
+        hall
+    }
+
+    fn ask(&mut self, which: usize, value: f32) {
+        self.asked[which] = math::clamp(value, 0.0, 1.0);
+        if self.fresh {
+            self.now[which] = self.asked[which];
+            self.settle();
+        }
+    }
+
+    /// Decay time: see [`decay_seconds`].
+    pub fn set_room_size(&mut self, size: f32) {
+        self.ask(SIZE, size);
+    }
+
+    /// How much sooner the highs die than the middle.
+    pub fn set_damping(&mut self, damp: f32) {
+        self.ask(DAMP, damp);
+    }
+
+    /// How much sooner the lows die than the middle.
+    pub fn set_low(&mut self, low: f32) {
+        self.ask(LOW, low);
+    }
+
+    /// How far the lines breathe.
+    pub fn set_mod(&mut self, depth: f32) {
+        self.ask(MOD, depth);
+    }
+
+    pub fn set_pre_delay(&mut self, ms: f32) {
+        let longest = self.wait[0].line.buf.len();
+        let samples = ((ms.max(0.0) * (SAMPLE_RATE / 1000.0)) as usize).min(longest);
+        for w in &mut self.wait {
+            w.delay = samples;
+        }
+    }
+
+    /// Hold the tail: the lines lose nothing, stop moving and take no new
+    /// sound.
+    pub fn set_freeze(&mut self, frozen: bool) {
+        if self.frozen != frozen {
+            self.frozen = frozen;
+            if self.fresh {
+                self.settle();
+            } else {
+                self.dirty = true;
+            }
+        }
+    }
+
+    pub fn is_frozen(&self) -> bool {
+        self.frozen
+    }
+
+    /// Every line's loss a pass, from the settings as they are now.
+    fn losses(&self) -> [Loss; N] {
+        if self.frozen {
+            return [Loss::NONE; N];
+        }
+        let seconds = decay_seconds(self.now[SIZE]);
+        let (high, low) = (high_ratio(self.now[DAMP]), low_ratio(self.now[LOW]));
+        core::array::from_fn(|i| {
+            // 60 dB in `seconds` is e^-6.9078 over that time.
+            let passes = -6.907_755 * self.tank_len[i] as f32 / SAMPLE_RATE / seconds;
+            Loss {
+                mid: math::exp(passes),
+                high: math::exp(passes * (1.0 / high - 1.0)),
+                low_less_one: math::exp(passes * (1.0 / low - 1.0)) - 1.0,
+            }
+        })
+    }
+
+    /// The losses where the settings put them, at once.
+    fn settle(&mut self) {
+        self.goal = self.losses();
+        self.loss = self.goal;
+        self.ramping = false;
+        self.dirty = false;
+    }
+
+    /// Once a tick: the settings glide towards what was asked, and the
+    /// moving lines get their next stretch.
+    fn tick(&mut self) {
+        let mut changed = false;
+        for k in 0..4 {
+            let to = if k == MOD && self.frozen { 0.0 } else { self.asked[k] };
+            let gap = to - self.now[k];
+            if gap != 0.0 {
+                self.now[k] = if math::abs(gap) < 1e-4 { to } else { self.now[k] + gap * self.glide };
+                changed |= k != MOD;
+            }
+        }
+        if changed || self.dirty {
+            // A tick's worth of straight line to the new losses. Between two
+            // sets of losses that cannot grow, neither can any mix of them.
+            self.goal = self.losses();
+            let per = 1.0 / TICK as f32;
+            for i in 0..N {
+                let (at, to) = (self.loss[i], self.goal[i]);
+                self.step[i] = Loss {
+                    mid: (to.mid - at.mid) * per,
+                    high: (to.high - at.high) * per,
+                    low_less_one: (to.low_less_one - at.low_less_one) * per,
+                };
+            }
+            self.ramping = true;
+            self.dirty = false;
+        } else if self.ramping {
+            self.loss = self.goal;
+            self.ramping = false;
+        }
+        let reach = self.now[MOD] * crate::at_rate(MOVE_REACH) as f32;
+        for k in 0..4 {
+            self.phase[k] += MOVE_HZ[k] * TICK as f32 / SAMPLE_RATE;
+            if self.phase[k] >= 1.0 {
+                self.phase[k] -= 1.0;
+            }
+            let to = reach * math::sin(self.phase[k] * math::TWO_PI);
+            self.moving[k] = (to - self.moved[k]) / TICK as f32;
+        }
+    }
+
+    /// One sample in, the wet sound out: left and right.
+    pub fn process(&mut self, in_l: f32, in_r: f32) -> (f32, f32) {
+        self.fresh = false;
+        if self.until_tick == 0 {
+            self.until_tick = TICK;
+            self.tick();
+        }
+        self.until_tick -= 1;
+
+        let (in_l, in_r) = if self.frozen { (0.0, 0.0) } else { (in_l, in_r) };
+        let (l, r) = (self.wait[0].process(in_l) * 0.5, self.wait[1].process(in_r) * 0.5);
+
+        // The diffuser: left into the even channels, right into the odd.
+        let mut v = [l, r, l, r, l, r, l, r];
+        let mut early = (0.0, 0.0);
+        for s in 0..STEPS {
+            for i in 0..N {
+                let line = &mut self.diffuser[s][i];
+                let out = line.read(self.diffuser_len[s][i]);
+                line.write(v[i]);
+                v[i] = out * FLIPS[s][i];
+            }
+            hadamard(&mut v);
+            if s == 1 || s == 2 {
+                let level = if s == 1 { EARLY[0] } else { EARLY[1] };
+                early.0 +=
+                    level * (v[0] * OUT_SIGNS[0] + v[2] * OUT_SIGNS[2] + v[4] * OUT_SIGNS[4] + v[6] * OUT_SIGNS[6]);
+                early.1 +=
+                    level * (v[1] * OUT_SIGNS[1] + v[3] * OUT_SIGNS[3] + v[5] * OUT_SIGNS[5] + v[7] * OUT_SIGNS[7]);
+            }
+        }
+
+        // The tank: what each line gives back, less what it loses.
+        let mut y: [f32; N] = core::array::from_fn(|i| self.tank[i].read(self.tank_len[i]));
+        for k in 0..4 {
+            let i = MOVING[k];
+            self.moved[k] += self.moving[k];
+            // The line's length is the middle of its travel; `moved` is
+            // within the reach either side of it.
+            let at = self.tank_len[i] as f32 + self.moved[k];
+            let whole = at as usize;
+            let t = at - whole as f32;
+            // Between samples by a cubic through the four around the place
+            // (Catmull-Rom). A straight line between two would do, and
+            // would take 0.8 dB off 6 kHz on a bad pass (3.6 dB at
+            // 22050 Hz): a loss the tail pays on every pass, at every rate
+            // differently, on top of what `damp` asks for.
+            let line = &self.tank[i];
+            let (a, b, c, d) = (line.read(whole - 1), line.read(whole), line.read(whole + 1), line.read(whole + 2));
+            y[i] = b + 0.5 * t * (c - a + t * (2.0 * a - 5.0 * b + 4.0 * c - d + t * (3.0 * (b - c) + d - a)));
+        }
+        if self.ramping {
+            for i in 0..N {
+                self.loss[i].mid += self.step[i].mid;
+                self.loss[i].high += self.step[i].high;
+                self.loss[i].low_less_one += self.step[i].low_less_one;
+            }
+        }
+        for i in 0..N {
+            let loss = self.loss[i];
+            let x = y[i];
+            self.high_lp[i] = math::flush(self.high_lp[i] + self.high_a * (x - self.high_lp[i]));
+            let x = loss.high * x + (1.0 - loss.high) * self.high_lp[i];
+            self.low_lp[i] = math::flush(self.low_lp[i] + self.low_a * (x - self.low_lp[i]));
+            y[i] = (x + loss.low_less_one * self.low_lp[i]) * loss.mid;
+        }
+
+        // Back into the lines through the mix, with the diffuser's sound.
+        hadamard(&mut y);
+        for i in 0..N {
+            y[i] = math::flush(y[i] + v[i]);
+            self.tank[i].write(y[i]);
+        }
+
+        // Out: each side reads every line, at its own place along it.
+        let (mut l, mut r) = (0.0, 0.0);
+        for k in 0..2 * N {
+            l += self.tank[k / 2].read(self.taps[0][k]) * TAP_SIGNS[0][k];
+            r += self.tank[k / 2].read(self.taps[1][k]) * TAP_SIGNS[1][k];
+        }
+        ((l + early.0) * LEVEL, (r + early.1) * LEVEL)
+    }
+
+    /// Empty and as new, the settings kept.
+    pub fn reset(&mut self) {
+        for w in &mut self.wait {
+            w.line.reset();
+        }
+        for step in &mut self.diffuser {
+            for line in step {
+                line.reset();
+            }
+        }
+        for line in &mut self.tank {
+            line.reset();
+        }
+        self.high_lp = [0.0; N];
+        self.low_lp = [0.0; N];
+        self.moved = [0.0; 4];
+        self.moving = [0.0; 4];
+        self.phase = [0.0, 0.25, 0.5, 0.75];
+        self.until_tick = 0;
+        self.now = self.asked;
+        self.fresh = true;
+        self.settle();
+    }
+}
+
+impl Default for Hall {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The mix never gives back more than it was given: its scale, squared
+    /// eight times over, is at most 1 (and within a part in a million of it).
+    #[test]
+    fn the_mix_never_adds_energy() {
+        let c = HADAMARD_SCALE as f64;
+        assert!(8.0 * c * c <= 1.0, "8 c^2 = 1 + {:e}", 8.0 * c * c - 1.0);
+        assert!(8.0 * c * c > 1.0 - 1e-6);
+        let mut v = [0.0f32; N];
+        v[3] = 1.0;
+        hadamard(&mut v);
+        let out: f64 = v.iter().map(|x| (*x as f64) * (*x as f64)).sum();
+        assert!(out <= 1.0 && out > 1.0 - 1e-6, "energy out of the mix for 1 in: {out}");
+    }
+}

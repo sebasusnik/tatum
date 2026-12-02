@@ -447,6 +447,13 @@ pub const NODES: &[NodeDefSpec] = &[
     NodeDefSpec { name: "reverb", aliases: &[], category: Category::Effect,
         positional: &[arg!("size", 0.0, 1.0, 0.5, "room size / decay")], named: &[],
         waveform: false, rhythm: false, in_chains: true, doc: "Plate reverb, wet only; use it on a bus." },
+    NodeDefSpec { name: "hall", aliases: &[], category: Category::Effect,
+        positional: &[arg!("size", 0.0, 1.0, 0.5, "decay time: 0.6 s at 0, 1.3 at 0.5, 4.4 at 0.88, 14.5 at 1")],
+        named: &[arg!("damp", 0.0, 1.0, 0.6, "share by which the highs die sooner than the middle: they last 0.9 of its time at 0, a quarter at 0.6, a tenth at 1"),
+                 arg!("low", 0.0, 1.0, 0.0, "share by which the lows (under 200 Hz) die sooner than the middle: as long at 0, a quarter of its time at 1"),
+                 arg!("mod", 0.0, 1.0, 0.3, "share of the slow breathing of the tank's lines (0.8 ms at 1) that keeps the tail from standing on a note; 0 stands still"),
+                 arg!("predelay", 0.0, 100.0, 0.0, "ms of silence before the reverb starts")],
+        waveform: false, rhythm: false, in_chains: true, doc: "Hall reverb, wet only; use it on a bus or a track's chain: `hall(0.6, damp=40%, predelay=20ms)`. Inside an instrument it is one reverb for every voice (3.4 MB per instrument) and its tail is cut when the note's envelope ends. Starts on the sound (1 ms), a dense, moving tail with nothing in common between left and right. The same reverb as the send's `reverb type=hall`." },
 ];
 
 /// A modulation input on a node inside an `instrument` graph: `src > a.fm`.
@@ -713,6 +720,15 @@ pub fn markdown() -> String {
         out.push_str(&format!("| `{}` | {} | {} | {} |\n", s.name, s.range, s.default, s.doc));
     }
     out.push('\n');
+    out.push_str("### the send reverb\n\n");
+    out.push_str("The top-level `reverb` line sets the reverb every track's `reverb_send` feeds:\n");
+    out.push_str("`reverb type=hall size=0.65 damp=0.5 predelay=15 low=20% mod=30%`.\n\n");
+    out.push_str("| option | range | default | what it does |\n");
+    out.push_str("|--------|-------|---------|--------------|\n");
+    for s in SEND_REVERB {
+        out.push_str(&format!("| `{}` | {} | {} | {} |\n", s.name, s.range, s.default, s.doc));
+    }
+    out.push('\n');
     out
 }
 
@@ -723,6 +739,52 @@ pub struct InstrumentSetting {
     pub default: &'static str,
     pub doc: &'static str,
 }
+
+/// The options of the top-level `reverb` line.
+pub const SEND_REVERB: &[InstrumentSetting] = &[
+    InstrumentSetting {
+        name: "type",
+        range: "`classic` or `hall`",
+        default: "`classic`",
+        doc: "Which reverb. `classic`: eight combs and four allpasses a side, the reverb every song without `type` plays; its first sound comes 75 ms after the note and its tail rings on a few fixed notes. `hall`: a diffuser into a feedback delay network; it starts 1 ms after the note, is as dense as noise from 30 ms on, its tail has no notes of its own and moves, and left and right share nothing. Both take the same `size` for the same decay time and return at the same level, so one word changes the reverb and nothing else.",
+    },
+    InstrumentSetting {
+        name: "size",
+        range: "0..1",
+        default: "0.3",
+        doc: "Decay time, for both types: about 0.6 s at 0, 0.9 at 0.3, 1.3 at 0.5, 2.1 at 0.7, 4.4 at 0.88, 14.5 at 1.",
+    },
+    InstrumentSetting {
+        name: "damp",
+        range: "0..1",
+        default: "0.6",
+        doc: "How much sooner the highs die. `classic`: a fixed loss a pass, so long tails are always dark (at 0.88 the middle lasts 4.3 s and 8 kHz 0.75). `hall`: the highs (over 3 kHz) last a share of the middle's time, 0.9 of it at 0, a quarter at 0.6, a tenth at 1, whatever the size.",
+    },
+    InstrumentSetting {
+        name: "predelay",
+        range: "0..100 (ms)",
+        default: "0",
+        doc: "Silence before the reverb starts, in milliseconds, on top of the type's own (75 ms for `classic`, 1 for `hall`): `hall` with `predelay=75` starts where `classic` does.",
+    },
+    InstrumentSetting {
+        name: "sidechain",
+        range: "0..1",
+        default: "0",
+        doc: "How far the return ducks against the kick.",
+    },
+    InstrumentSetting {
+        name: "low",
+        range: "0%..100% (or 0..1), `hall` only",
+        default: "0",
+        doc: "How much sooner the lows (under 200 Hz) die than the middle: as long at 0, half its time at 67%, a quarter at 100%. Keeps a long tail from filling the bass.",
+    },
+    InstrumentSetting {
+        name: "mod",
+        range: "0%..100% (or 0..1), `hall` only",
+        default: "30%",
+        doc: "How far four of the tank's lines breathe in length (0.8 ms at 100%, each at its own rate under 1 Hz), so no resonance stays on a note. 0 stands still. A pass through a breathing line bends the pitch by up to 2 cents at 30% and 8 at 100%: high settings waver like a chorus.",
+    },
+];
 
 pub const INSTRUMENT_SETTINGS: &[InstrumentSetting] = &[
     InstrumentSetting {

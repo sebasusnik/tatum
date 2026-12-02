@@ -1584,6 +1584,42 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    /// The `hall` node comes from the node table like any other: it can be
+    /// added from the page, its arguments turned and checked against their
+    /// ranges, and it is written back as the language writes it.
+    #[test]
+    fn a_hall_node_opens_turns_and_saves() {
+        let d = temp("hall");
+        let path = d.join("sounds/keys/roomy.synth");
+        let text = "instrument roomy {\n  osc saw(110) as a\n  a > adsr(0.01, 0.2, 0.8, 0.3) as amp\n  amp > hall(0.4, damp=0.3) as room\n  room > out\n}\n";
+        let mut state = state_of(text, &path, Library::find(&path, None));
+        let r = sound_json(&state);
+        assert!(r.contains("\"kind\":\"hall\""), "{r}");
+        for arg in ["size", "damp", "low", "mod", "predelay"] {
+            assert!(r.contains(&format!("\"name\":\"{arg}\"")), "{arg} in {r}");
+        }
+        let r = post(&mut state, "/api/set", "room.size=0.7\nroom.mod=0.5\nroom.predelay=20");
+        assert!(r.starts_with("{\"ok\":true"), "{}", &r[..r.len().min(400)]);
+        assert!(post(&mut state, "/api/save", "").starts_with("{\"ok\":true"));
+        let saved = std::fs::read_to_string(&path).expect("saved");
+        assert!(saved.contains("hall(0.7, damp=0.3, mod=0.5, predelay=20ms) as room"), "{saved}");
+        tatum_core::dsl::compiler::compile(
+            &tatum_core::dsl::parse(&format!(
+                "tempo 120\n{saved}pattern p {{ C3 }}\ntrack t {{ play p using roomy }}\n"
+            ))
+            .expect("parses"),
+        )
+        .expect("compiles");
+        // A value past an argument's range does not reach the text.
+        for (bad, never) in
+            [("room.size=3", "hall(3"), ("room.predelay=500", "predelay=500"), ("room.mod=-1", "mod=-1")]
+        {
+            let r = post(&mut state, "/api/set", bad);
+            assert!(!r.contains(never), "{bad}: {}", &r[..r.len().min(200)]);
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     /// What makes a voice stereo opens, turns and saves: the instrument's
     /// `spread`, a `pan` node with its position and its port, and `pan=` on
     /// a source.

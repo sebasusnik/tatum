@@ -1,6 +1,8 @@
 extern crate alloc;
+use alloc::boxed::Box;
 use alloc::vec;
 use alloc::vec::Vec;
+use crate::effects::hall::Hall;
 use crate::math;
 
 // ─── Freeverb Implementation (Stereo) ───
@@ -431,6 +433,110 @@ impl Reverb {
         }
         for ap in &mut self.allpasses_r {
             ap.reset();
+        }
+    }
+}
+
+// ─── The send's reverb: one of two ───
+
+/// Which reverb the send bus runs: `reverb type=classic` (the default) or
+/// `reverb type=hall`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ReverbType {
+    /// Combs and allpasses: the reverb every song before `type` was written for.
+    #[default]
+    Classic,
+    /// A diffuser into a feedback delay network: [`Hall`].
+    Hall,
+}
+
+/// The global send's reverb, whichever the song asks for.
+// The classic one is the common case and has always lived inline in the
+// engine; boxing it to match the hall would move every existing song's
+// reverb to the heap for nothing.
+#[allow(clippy::large_enum_variant)]
+pub enum SendReverb {
+    Classic(Reverb),
+    Hall(Box<Hall>),
+}
+
+impl SendReverb {
+    pub fn new(kind: ReverbType) -> Self {
+        match kind {
+            ReverbType::Classic => SendReverb::Classic(Reverb::new(crate::SAMPLE_RATE)),
+            ReverbType::Hall => SendReverb::Hall(Box::default()),
+        }
+    }
+
+    pub fn kind(&self) -> ReverbType {
+        match self {
+            SendReverb::Classic(_) => ReverbType::Classic,
+            SendReverb::Hall(_) => ReverbType::Hall,
+        }
+    }
+
+    pub fn set_room_size(&mut self, size: f32) {
+        match self {
+            SendReverb::Classic(r) => r.set_room_size(size),
+            SendReverb::Hall(h) => h.set_room_size(size),
+        }
+    }
+
+    pub fn set_damping(&mut self, damp: f32) {
+        match self {
+            SendReverb::Classic(r) => r.set_damping(damp),
+            SendReverb::Hall(h) => h.set_damping(damp),
+        }
+    }
+
+    pub fn set_pre_delay(&mut self, ms: f32) {
+        match self {
+            SendReverb::Classic(r) => r.set_pre_delay(ms),
+            SendReverb::Hall(h) => h.set_pre_delay(ms),
+        }
+    }
+
+    /// The hall's `low`; the classic reverb has no such setting.
+    pub fn set_low(&mut self, low: f32) {
+        if let SendReverb::Hall(h) = self {
+            h.set_low(low);
+        }
+    }
+
+    /// The hall's `mod`; the classic reverb's movement is fixed.
+    pub fn set_mod(&mut self, depth: f32) {
+        if let SendReverb::Hall(h) = self {
+            h.set_mod(depth);
+        }
+    }
+
+    pub fn set_freeze(&mut self, frozen: bool) {
+        match self {
+            SendReverb::Classic(r) => r.set_freeze(frozen),
+            SendReverb::Hall(h) => h.set_freeze(frozen),
+        }
+    }
+
+    pub fn is_frozen(&self) -> bool {
+        match self {
+            SendReverb::Classic(r) => r.is_frozen(),
+            SendReverb::Hall(h) => h.is_frozen(),
+        }
+    }
+
+    /// The wet signal alone, for the return.
+    #[inline]
+    pub fn process_stereo_in_wet(&mut self, input_l: f32, input_r: f32) -> (f32, f32) {
+        match self {
+            SendReverb::Classic(r) => r.process_stereo_in_wet(input_l, input_r),
+            SendReverb::Hall(h) => h.process(input_l, input_r),
+        }
+    }
+
+    pub fn reset(&mut self) {
+        match self {
+            SendReverb::Classic(r) => r.reset(),
+            SendReverb::Hall(h) => h.reset(),
         }
     }
 }

@@ -373,6 +373,12 @@ pub struct SendReverbDef {
     pub damp: Option<f32>,
     pub predelay: Option<f32>,  // milliseconds
     pub sidechain: Option<f32>, // duck the reverb return against the kick
+    /// `type=hall`: which reverb. Unset is the classic one.
+    pub kind: Option<crate::effects::reverb::ReverbType>,
+    /// `low=30%`, hall only: how much sooner the lows die than the middle, 0..1.
+    pub low: Option<f32>,
+    /// `mod=30%`, hall only: how far its lines breathe, 0..1.
+    pub modulation: Option<f32>,
 }
 
 impl Default for Globals {
