@@ -525,7 +525,7 @@ impl Parser {
                 self.errors.push(ParseError {
                     line,
                     col,
-                    message: format!("reverb {key} {v} is outside 0..1 (write {key}=0.4, not 40)"),
+                    message: format!("reverb {key} {v} is outside 0..1 (write {key}=0.4 or {key}=40%, not 40)"),
                 });
             }
         }

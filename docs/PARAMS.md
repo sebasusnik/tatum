@@ -279,8 +279,8 @@ is still read and changes nothing; `type=classic` is an error, that reverb is go
 
 | option | range | default | what it does |
 |--------|-------|---------|--------------|
-| `size` | 0..1 | 0.3 | Decay time: about 0.6 s at 0, 0.9 at 0.3, 1.3 at 0.5, 2.1 at 0.7, 4.4 at 0.88, 14.5 at 1. |
-| `damp` | 0..1 | 0.6 | How much sooner the highs die: over 3 kHz they last a share of the middle's time, 0.9 of it at 0, a quarter at 0.6, a tenth at 1, whatever the size. |
+| `size` | 0..1 (or 0%..100%) | 0.3 | Decay time: about 0.6 s at 0, 0.9 at 0.3, 1.3 at 0.5, 2.1 at 0.7, 4.4 at 0.88, 14.5 at 1. |
+| `damp` | 0..1 (or 0%..100%) | 0.6 | How much sooner the highs die: over 3 kHz they last a share of the middle's time, 0.9 of it at 0, a quarter at 0.6, a tenth at 1, whatever the size. |
 | `predelay` | 0..100 (ms) | 0 | Silence before the reverb starts, in milliseconds. At 0 it starts on the sound (1 ms after it). |
 | `sidechain` | 0..1 | 0 | How far the return ducks against the kick. |
 | `low` | 0%..100% (or 0..1) | 0 | How much sooner the lows (under 200 Hz) die than the middle: as long at 0, half its time at 67%, a quarter at 100%. Keeps a long tail from filling the bass. |

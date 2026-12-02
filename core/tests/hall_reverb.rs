@@ -320,16 +320,41 @@ fn moving_the_predelay_does_not_click() {
     );
     assert!(adopted.0 < still.0 * 1.5, "sharpest corner: {} standing still, {} adopting", still.0, adopted.0);
     assert!(adopted.1 > still.1 * 0.2, "adopting settings emptied the hall: {} against {}", adopted.1, still.1);
+}
 
-    // A pre-delay asked for after the sound began finds what came before
-    // it: a click, then 20 ms of pre-delay asked for, and nothing that was
-    // already in the hall is lost or heard twice out of an old line.
-    let mut h = hall(0.5, 0.5, 0.0, 0.0);
-    h.set_pre_delay(0.0);
-    let _ = h.process(1.0, 1.0);
-    h.set_pre_delay(20.0);
-    let later: Vec<f32> = (0..secs(1.0)).map(|_| h.process(0.0, 0.0).0).collect();
-    assert!(later.iter().all(|v| v.is_finite()) && rms(&later) > 1e-4);
+/// A pre-delay moved under a sound gives every sample that went in once:
+/// raised, the sound the old place had already given is not given again by
+/// the new one (it was, and a burst 1 ms before a move from 0 to 90 ms came
+/// out with twice its energy); lowered, what the new place is already past
+/// still comes from the old one (dropped, half of this test's energy would
+/// be gone). Two noise bursts in, the pre-delay moved 1 ms after the first.
+/// The energy that comes out is never more than that of not moving it, and
+/// not much less: the sound the 30 ms fade falls on is shared between the
+/// two places, weights adding to one, and two halves a moment apart carry
+/// less than the whole (down to 0.75 of it here).
+#[test]
+fn a_moved_predelay_gives_every_sample_once() {
+    let run = |from: f32, to: f32, moved: bool| {
+        let mut h = hall(0.3, 0.5, 0.0, 0.0);
+        h.set_pre_delay(from);
+        let mut noise = Noise(5);
+        let mut energy = 0.0f64;
+        for i in 0..secs(4.0) {
+            if moved && i == secs(0.110) {
+                h.set_pre_delay(to);
+            }
+            // A burst that ends 1 ms before the move, and one after it.
+            let on = (secs(0.104)..secs(0.109)).contains(&i) || (secs(1.0)..secs(1.005)).contains(&i);
+            let x = if on { noise.next() } else { 0.0 };
+            let (l, r) = h.process(x, x);
+            energy += (l * l + r * r) as f64;
+        }
+        energy
+    };
+    for (from, to) in [(0.0, 20.0), (0.0, 90.0), (10.0, 60.0), (90.0, 0.0), (60.0, 10.0), (20.0, 0.0)] {
+        let ratio = run(from, to, true) / run(from, to, false);
+        assert!((0.72..1.05).contains(&ratio), "predelay {from} to {to} ms: {ratio} of the energy of not moving");
+    }
 }
 
 /// A setting given before any sound lands at once; the same hall made twice
@@ -478,7 +503,7 @@ fn the_reverb_line_reads_its_words() {
     }
     for (line, says) in [
         ("reverb type=classic", "the classic reverb is gone"),
-        ("reverb type=classic", "add 75 to `predelay`"),
+        ("reverb type=classic", "add 75 to `predelay` to keep that gap (it stops at 100)"),
         ("reverb size=0.5 type=classic damp=0.4", "delete `type=classic`"),
         ("reverb type=plate", "the send has one reverb"),
         ("reverb type=0.5", "the send has one reverb"),
@@ -491,6 +516,13 @@ fn the_reverb_line_reads_its_words() {
         let errs = dsl::parse(&format!("tempo 120\n{line}\n")).expect_err(line);
         assert!(errs.iter().any(|e| e.message.contains(says) && e.line == 2), "{line}: {:?}", errs);
     }
+    // `size` and `damp` are shares like `low` and `mod`, and take a
+    // percentage as they do; out of range it is one error, about the range.
+    let pct = dsl::parse("tempo 120\nreverb size=80% damp=35%\n").expect("percentages").globals.send_reverb;
+    assert_eq!((pct.size, pct.damp), (Some(0.8), Some(0.35)));
+    let errs = dsl::parse("tempo 120\nreverb size=180%\n").expect_err("180%");
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert!(errs[0].message.contains("size 1.8 is outside 0..1"), "{errs:?}");
     // The ends of the span are inside it.
     dsl::parse("tempo 120\nreverb size=0 damp=1\nreverb size=1 damp=0\n").expect("0 and 1");
 }

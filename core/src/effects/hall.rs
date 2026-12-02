@@ -198,22 +198,45 @@ fn hadamard(v: &mut [f32; N]) {
 }
 
 /// A pre-delay line: up to 100 ms.
+///
+/// Moved under a sound it crosses from one place of the line to the other
+/// so that every sample that went in comes out once: with a weight of one,
+/// shared between the two places for the 30 ms of sound the crossing falls
+/// on. A longer delay lets the old place fade and brings the new one in
+/// only when the sound the old one was on reaches it, so the gap the new
+/// delay asks for opens and nothing is heard twice. A shorter one brings
+/// the new place in at once and holds the old one until it has given what
+/// the new one is already past, so nothing is lost.
 struct Wait {
     line: Line,
     delay: usize,
-    /// The delay it is leaving, and how much of it is still heard (1 to 0):
-    /// a pre-delay moved under a sound crosses from one place of the line to
-    /// the other instead of jumping there.
+    /// The delay it is leaving, the samples since it began to, and how many
+    /// each place waits before its fade starts. `crossing` is 0 at rest.
     from: usize,
-    leaving: f32,
+    crossing: u32,
+    since: u32,
+    old_holds: u32,
+    new_holds: u32,
+    /// A delay asked for while another crossing was on its way: taken when
+    /// that one ends.
+    next: Option<usize>,
 }
 
-/// How long a moved pre-delay takes to cross, in seconds.
+/// How long the fade of a moved pre-delay takes, in seconds.
 const WAIT_CROSS: f32 = 0.03;
 
 impl Wait {
     fn new() -> Self {
-        Self { line: Line::new(crate::at_rate(4411)), delay: 0, from: 0, leaving: 0.0 }
+        Self {
+            line: Line::new(crate::at_rate(4411)),
+            delay: 0,
+            from: 0,
+            crossing: 0,
+            since: 0,
+            old_holds: 0,
+            new_holds: 0,
+            next: None,
+        }
     }
 
     #[inline(always)]
@@ -225,13 +248,44 @@ impl Wait {
         }
     }
 
+    /// Ask for `samples` of delay: at once before any sound (`fresh`),
+    /// crossing under one.
+    fn set(&mut self, samples: usize, fresh: bool) {
+        if fresh {
+            self.delay = samples;
+            self.crossing = 0;
+            self.next = None;
+        } else if self.crossing > 0 {
+            self.next = Some(samples);
+        } else if samples != self.delay {
+            let fade = ((WAIT_CROSS * SAMPLE_RATE) as u32).max(1);
+            let gap = samples.abs_diff(self.delay) as u32;
+            (self.old_holds, self.new_holds) = if samples > self.delay { (0, gap) } else { (gap, 0) };
+            self.from = self.delay;
+            self.delay = samples;
+            self.since = 0;
+            self.crossing = fade;
+        }
+    }
+
     #[inline(always)]
     fn process(&mut self, x: f32) -> f32 {
-        let mut out = self.at(self.delay, x);
-        if self.leaving > 0.0 {
-            out += (self.at(self.from, x) - out) * self.leaving;
-            self.leaving -= 1.0 / (WAIT_CROSS * SAMPLE_RATE);
-        }
+        let out = if self.crossing == 0 {
+            self.at(self.delay, x)
+        } else {
+            let fade = self.crossing as f32;
+            let risen = |held: u32| (self.since.saturating_sub(held) as f32 / fade).min(1.0);
+            let (new, old) = (risen(self.new_holds), 1.0 - risen(self.old_holds));
+            let out = self.at(self.delay, x) * new + self.at(self.from, x) * old;
+            self.since += 1;
+            if self.since >= self.old_holds.max(self.new_holds) + self.crossing {
+                self.crossing = 0;
+                if let Some(next) = self.next.take() {
+                    self.set(next, false);
+                }
+            }
+            out
+        };
         // Written whatever the delay, so a pre-delay asked for later finds
         // the sound that came before it.
         self.line.write(x);
@@ -240,7 +294,8 @@ impl Wait {
 
     fn reset(&mut self) {
         self.line.reset();
-        self.leaving = 0.0;
+        self.crossing = 0;
+        self.next = None;
     }
 }
 
@@ -377,7 +432,7 @@ impl Hall {
     }
 
     /// Silence before the reverb, in milliseconds, up to 100. Given before
-    /// any sound it lands at once; under a sound it crosses over 30 ms.
+    /// any sound it lands at once; under a sound it crosses (see `Wait`).
     pub fn set_pre_delay(&mut self, ms: f32) {
         let longest = self.wait[0].line.buf.len();
         self.set_wait(((ms.max(0.0) * (SAMPLE_RATE / 1000.0)) as usize).min(longest));
@@ -386,13 +441,7 @@ impl Hall {
     fn set_wait(&mut self, samples: usize) {
         let fresh = self.fresh;
         for w in &mut self.wait {
-            if w.delay != samples {
-                // A second move before the first has crossed starts from
-                // where the first was going.
-                w.from = w.delay;
-                w.leaving = if fresh { 0.0 } else { 1.0 };
-                w.delay = samples;
-            }
+            w.set(samples, fresh);
         }
     }
 

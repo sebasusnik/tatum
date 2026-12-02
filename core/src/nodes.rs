@@ -758,13 +758,13 @@ pub struct InstrumentSetting {
 pub const SEND_REVERB: &[InstrumentSetting] = &[
     InstrumentSetting {
         name: "size",
-        range: "0..1",
+        range: "0..1 (or 0%..100%)",
         default: "0.3",
         doc: "Decay time: about 0.6 s at 0, 0.9 at 0.3, 1.3 at 0.5, 2.1 at 0.7, 4.4 at 0.88, 14.5 at 1.",
     },
     InstrumentSetting {
         name: "damp",
-        range: "0..1",
+        range: "0..1 (or 0%..100%)",
         default: "0.6",
         doc: "How much sooner the highs die: over 3 kHz they last a share of the middle's time, 0.9 of it at 0, a quarter at 0.6, a tenth at 1, whatever the size.",
     },

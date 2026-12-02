@@ -47,15 +47,17 @@ reverb size=0.65 damp=0.5 predelay=15 low=20% mod=30%
 
 | option | span | default | what it does |
 |---|---|---|---|
-| `size` | 0..1 | 0.3 | decay time: 0.6 s at 0, 0.9 at 0.3, 1.3 at 0.5, 2.1 at 0.7, 4.4 at 0.88, 14.5 at 1. The room itself does not change: a small `size` is a short tail in the same room |
-| `damp` | 0..1 | 0.6 | how much sooner the highs (over 3 kHz) die: they last a share of the middle's time, 0.9 at 0, a quarter at 0.6, a tenth at 1 |
+| `size` | 0..1 or 0..100% | 0.3 | decay time: 0.6 s at 0, 0.9 at 0.3, 1.3 at 0.5, 2.1 at 0.7, 4.4 at 0.88, 14.5 at 1. The room itself does not change: a small `size` is a short tail in the same room |
+| `damp` | 0..1 or 0..100% | 0.6 | how much sooner the highs (over 3 kHz) die: they last a share of the middle's time, 0.9 at 0, a quarter at 0.6, a tenth at 1 |
 | `predelay` | 0..100 ms | 0 | silence before the reverb starts. At 0 the tail is on the hit; 20-40 ms lets a drum or a voice stand clear of it |
 | `low` | 0..100% | 0 | how much sooner the lows (under 200 Hz) die than the middle: 0 as long, 100% a quarter of the time. Keeps a long tail out of the bass |
 | `mod` | 0..100% | 30% | how far the tank breathes: 0 stands still; a pass through a breathing line bends pitch by up to 2 cents at 30% and 8 at 100%, so high settings waver like a chorus |
 | `sidechain` | 0..1 | 0 | how far the return ducks against the kick |
 
-`size` and `damp` outside 0..1 are an error at their number (`damp=40` is not 40%; write
-`damp=0.4`), judged on what the song ends up with when several `reverb` lines write them.
+`size` and `damp` are shares like `low` and `mod`, and take a percentage too: `size=65%`
+is `size=0.65`. Outside 0..1 they are an error at their number (`damp=40` is not 40%;
+write `damp=0.4` or `damp=40%`), judged on what the song ends up with when several
+`reverb` lines write them.
 
 **Songs written for the reverb before this one.** The send used to have a second reverb,
 `type=classic` (combs and allpasses), and it was the default. It is gone. `type=hall` is
@@ -592,11 +594,27 @@ When the source is re-evaluated while playing (`tatum watch`, or the browser):
   definitions, scenes) takes over on the next bar line. What did not change in the text
   keeps its state: instruments keep their voices, the global reverb and delay keep their
   tails, buses and master keep their chains, unchanged tracks keep their place in the
-  pattern and their held notes. An edit to the `reverb` line keeps the tail too: the
-  reverb that is sounding takes the new `size`, `damp`, `low` and `mod`, gliding there in
-  a tenth of a second, and a new `predelay` crosses over 30 ms. (An edit to the `delay`
-  line or to a return's chain still starts that one empty.) Only what disappeared from
-  the text fades out, over 12 ms. A swap to a song that sounds the same is sample-identical to not swapping.
+  pattern and their held notes. Only what disappeared from the text fades out, over
+  12 ms. A swap to a song that sounds the same is sample-identical to not swapping.
+- The sends are four texts, and each keeps what it holds when its own text is the same:
+  the `reverb` line, the `delay` line, the `reverb_return` chain and the `delay_return`
+  chain. An edit to one leaves the other three alone: a new `reverb size=` does not stop
+  the delay's echoes.
+  - An edit to the `reverb` line keeps the tail too: the reverb that is sounding takes
+    the new `size`, `damp`, `low` and `mod`, gliding there in a tenth of a second. A new
+    `predelay` crosses over 30 ms with every sound given once: a longer one opens its gap,
+    a shorter one lets the old place finish what the new one is already past.
+  - An edit to the `delay` line starts the delay empty: its echoes stop at the bar.
+  - An edited return chain is a new chain with its filters at rest, and what feeds it
+    starts with it: an edit to `reverb_return` starts the reverb empty, an edit to
+    `delay_return` the delay. (A tail arriving at full level in a filter at rest is a
+    step.)
+  - A scene that starts frozen (`reverb_freeze = 1`) on the bar of the swap holds the
+    tail it is given only when the `reverb` line is the same. Under a different
+    `reverb` line it starts from its own reverb, which has heard next to nothing yet: the
+    freeze holds what its own settings make, not the tail of the ones before. In a
+    set, that is a step whose rig has another `reverb` line and whose first scene is
+    frozen.
 - Two saves inside one bar are fine: a value edit made while a swap is queued lands on
   the engine that takes over.
 

@@ -167,8 +167,13 @@ pub enum FastOp {
 /// instrument `j`. Built from the two ASTs by name and definition equality.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Inherit {
-    /// Global delay and reverb, with their return chains.
-    pub sends: bool,
+    /// The global sends, a piece at a time: each is the same text as it
+    /// was, and keeps what it holds. The `reverb` line, the `delay` line,
+    /// and the two return chains.
+    pub reverb: bool,
+    pub delay: bool,
+    pub reverb_return: bool,
+    pub delay_return: bool,
     pub master: bool,
     pub buses: Vec<Option<usize>>,
     pub instruments: Vec<Option<usize>>,
@@ -182,7 +187,10 @@ impl Inherit {
     /// Nothing carries over: the state of the swap before this module existed.
     pub fn none(compiled: &CompiledSong) -> Self {
         Self {
-            sends: false,
+            reverb: false,
+            delay: false,
+            reverb_return: false,
+            delay_return: false,
             master: false,
             buses: vec![None; compiled.buses.len()],
             instruments: vec![None; compiled.instruments.len()],
@@ -192,7 +200,10 @@ impl Inherit {
     }
 
     pub fn is_complete(&self) -> bool {
-        self.sends
+        self.reverb
+            && self.delay
+            && self.reverb_return
+            && self.delay_return
             && self.lanes
             && self.master
             && self.buses.iter().all(|m| m.is_some())
@@ -2013,10 +2024,10 @@ fn inherit_map(old: &Known, known: &Known, restart_lanes: bool) -> Inherit {
             moved_modules.push(name);
         }
     }
-    let sends = o.globals.send_delay == new.globals.send_delay
-        && o.globals.send_reverb == new.globals.send_reverb
-        && chain_of(o, "reverb_return") == chain_of(new, "reverb_return")
-        && chain_of(o, "delay_return") == chain_of(new, "delay_return");
+    let reverb = o.globals.send_reverb == new.globals.send_reverb;
+    let delay = o.globals.send_delay == new.globals.send_delay;
+    let reverb_return = chain_of(o, "reverb_return") == chain_of(new, "reverb_return");
+    let delay_return = chain_of(o, "delay_return") == chain_of(new, "delay_return");
     let master = o.master == new.master && !master_moved;
 
     let buses = known
@@ -2073,7 +2084,7 @@ fn inherit_map(old: &Known, known: &Known, restart_lanes: bool) -> Inherit {
         .collect::<Vec<_>>();
 
     let lanes = !restart_lanes && o.automations == new.automations;
-    Inherit { sends, master, buses, instruments, tracks, lanes }
+    Inherit { reverb, delay, reverb_return, delay_return, master, buses, instruments, tracks, lanes }
 }
 
 /// What `LivePlayer::apply` did with a plan.

@@ -213,7 +213,10 @@ impl Parser {
             }
             // `wow` and `flutter` are shares, 0..1, and may be written as a
             // percentage. Read here, so a stray unit elsewhere stays an error.
-            let share = matches!((which, key.as_str()), ("delay", "wow" | "flutter") | ("reverb", "low" | "mod"));
+            let share = matches!(
+                (which, key.as_str()),
+                ("delay", "wow" | "flutter") | ("reverb", "low" | "mod" | "size" | "damp")
+            );
             if share {
                 let (vline, vcol) = (self.span().line, self.span().col);
                 let value = match self.peek().clone() {
@@ -223,6 +226,19 @@ impl Parser {
                     }
                     _ => self.expect_number(),
                 };
+                // `size` and `damp` are judged once every `reverb` line is
+                // read: a later line may write the number again.
+                if matches!(key.as_str(), "size" | "damp") {
+                    let name = if key == "size" { "size" } else { "damp" };
+                    let slot = usize::from(name == "damp");
+                    if name == "size" {
+                        globals.send_reverb.size = value;
+                    } else {
+                        globals.send_reverb.damp = value;
+                    }
+                    self.reverb_ranged[slot] = value.map(|v| (line, col, name, v));
+                    continue;
+                }
                 match value {
                     Some(v) if (0.0..=1.0).contains(&v) => match key.as_str() {
                         "wow" => globals.send_delay.wow = Some(v),
@@ -262,14 +278,6 @@ impl Parser {
                 ("delay", "filter") => globals.send_delay.filter = num_value,
                 ("delay", "sidechain") => globals.send_delay.sidechain = num_value,
                 ("reverb", "sidechain") => globals.send_reverb.sidechain = num_value,
-                ("reverb", "size") => {
-                    globals.send_reverb.size = num_value;
-                    self.reverb_ranged[0] = num_value.map(|v| (line, col, "size", v));
-                }
-                ("reverb", "damp") => {
-                    globals.send_reverb.damp = num_value;
-                    self.reverb_ranged[1] = num_value.map(|v| (line, col, "damp", v));
-                }
                 ("reverb", "predelay") => globals.send_reverb.predelay = num_value,
                 // The send has one reverb. `type=hall` chose it when there
                 // were two, and files that wrote it still read; the other
@@ -278,7 +286,7 @@ impl Parser {
                 ("reverb", "type") => match ident_value.as_deref() {
                     Some("hall") => {}
                     Some("classic") => bad = Some(String::from(
-                        "reverb type=classic: the classic reverb is gone, the send's reverb is the hall; delete `type=classic`. The hall starts on the sound where the classic one waited 75 ms: add 75 to `predelay` to keep that gap",
+                        "reverb type=classic: the classic reverb is gone, the send's reverb is the hall; delete `type=classic`. The hall starts on the sound where the classic one waited 75 ms: add 75 to `predelay` to keep that gap (it stops at 100)",
                     )),
                     _ => bad = Some(String::from(
                         "reverb type: the send has one reverb, the hall, and needs no `type`; `type=hall` is still read and changes nothing",
