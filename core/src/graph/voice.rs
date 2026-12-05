@@ -6,6 +6,7 @@ use crate::graph::node::{NodeKind, NodeSpec};
 use crate::analog::{self, Walk};
 use crate::primitives::oscillator::Waveform;
 use crate::math;
+use crate::rng::stir;
 use crate::{BLOCK_SIZE, MAX_VOICES};
 
 /// Voices kept beyond the ones that play, for a stolen voice to fade out in
@@ -236,14 +237,16 @@ impl Voice {
         for i in 0..template.osc_count as usize {
             let idx = template.osc_nodes[i] as usize;
             let locked = template.locked_mask & (1 << idx) != 0;
-            let own =
-                if locked { 0.0 } else { analog::bi(seed, 0x100 + idx as u32 * 8 + card) * analog::TUNE_OSC_CENTS };
+            // The node's own number, not its place in the graph: a node
+            // declared before this one leaves its differences alone.
+            let key = template.keys[idx];
+            let own = if locked { 0.0 } else { analog::bi(stir(seed, key), 0x100 + card) * analog::TUNE_OSC_CENTS };
             self.loose.tune[i] = analog::cents((voice_cents + own) * a);
             if let Some(NodeKind::Osc(osc)) = self.nodes[idx].as_deref_mut() {
-                let phase = (!locked).then(|| crate::rng::stir_unit(note, 0x200 + idx as u32));
+                let phase = (!locked).then(|| crate::rng::stir_unit(stir(note, key), 0x200));
                 // Those in step share one drift, and so keep their ratio.
-                let walk = if locked { 0x2ff } else { 0x300 + idx as u32 };
-                osc.loosen(crate::rng::stir(note, walk), 1.0 + analog::DRIFT_MORE * a, phase);
+                let walk = if locked { stir(note, 0x2ff) } else { stir(stir(note, key), 0x300) };
+                osc.loosen(walk, 1.0 + analog::DRIFT_MORE * a, phase);
             }
         }
         self.tune(template, self.freq);
@@ -267,10 +270,11 @@ impl Voice {
                 }
             }
             // How long this card's envelopes take, and this note's attack and decay.
+            let (own, own_note) = (stir(seed, template.keys[idx]), stir(note, template.keys[idx]));
             let times = || {
-                let k = 1.0 + analog::spread(seed, 0x400 + idx as u32, card) * analog::ENV_VOICE * a;
-                let attack = k * (1.0 + analog::bi(note, 0x500 + idx as u32) * analog::ENV_NOTE * a);
-                let decay = k * (1.0 + analog::bi(note, 0x600 + idx as u32) * analog::ENV_NOTE * a);
+                let k = 1.0 + analog::spread(own, 0x400, card) * analog::ENV_VOICE * a;
+                let attack = k * (1.0 + analog::bi(own_note, 0x500) * analog::ENV_NOTE * a);
+                let decay = k * (1.0 + analog::bi(own_note, 0x600) * analog::ENV_NOTE * a);
                 (attack, decay, k)
             };
             if let Some(NodeKind::Env(env)) = self.nodes[idx].as_deref_mut() {
@@ -280,9 +284,9 @@ impl Voice {
             if template.filter_mask & bit == 0 {
                 continue;
             }
-            let off = math::pow2(analog::spread(seed, 0x700 + idx as u32, card) * analog::CUTOFF_OCTAVES * a);
+            let off = math::pow2(analog::spread(own, 0x700, card) * analog::CUTOFF_OCTAVES * a);
             let k = off * walk;
-            let more = analog::bi(seed, 0x800 + idx as u32 * 8 + card) * analog::RESONANCE * a;
+            let more = analog::bi(own, 0x800 + card) * analog::RESONANCE * a;
             // A step's lock reaches the filters it reaches without `analog`:
             // those with an envelope of their own. The others keep what
             // they were written with.
