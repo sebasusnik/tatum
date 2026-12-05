@@ -307,7 +307,8 @@ fn kurtosis(x: &[f32]) -> f32 {
     (m4 / (m2 * m2)) as f32
 }
 
-/// `grain` feeds the tank few echoes: the first 150 ms of a click are
+/// `grain` feeds the tank the sound itself and hears it through few places:
+/// the first 150 ms of a click are
 /// separate echoes, where the plain hall's are as even as noise.
 #[test]
 fn grain_starts_in_separate_echoes() {

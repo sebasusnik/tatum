@@ -54,9 +54,9 @@ reverb size=0.65 damp=0.5 predelay=15 low=20% mod=30%
 | `low` | 0..100% | 0 | how much sooner the lows (under 200 Hz) die than the middle: 0 as long, 100% a quarter of the time. Keeps a long tail out of the bass |
 | `mod` | 0..100% | 30% | how far the tank breathes: 0 stands still; a pass through a breathing line bends pitch by up to 2 cents at 30% and 8 at 100%, so high settings waver like a chorus |
 | `sidechain` | 0..1 | 0 | how far the return ducks against the kick |
-| `attack` | 0..300 ms | 0 | the tail builds up over this time instead of standing whole 40 ms after the sound: the sound enters the reverb as eight copies spread over the time, each stronger than the last. A hit then stands clear of its reverb without the gap a `predelay` opens (at `attack=200` a noise hit's reverb is 19 dB under it 40 ms on and loudest 220 ms on; without, 7 dB under from the start) |
-| `air` | 0..100% | 0 | how far the highs outlast the middle. `damp` alone can only shorten them (0.9 of the middle's time at best); at `air=100%` they last 1.5 times the middle's time at 4-8 kHz (2.25 times at the very top) whatever `damp` says, at 50% halfway there. The shelf turns at 3 kHz and is gentle, so 2-3 kHz lengthen too, by less |
-| `grain` | 0..100% | 0 | how much of an early digital reverb it is, four things at once: the output stops at 14 kHz falling to 9 kHz at 100% (24 dB an octave); what goes round the tank keeps few bits (7 at 100%), a grit about 50 dB under the sound that rides the tail and ends with it; the tank is fed with 8 echoes instead of 4096, so the first 150 ms after a click are separate echoes; and its lines breathe up to three times as far and twice as fast, read coarsely, so high notes waver |
+| `attack` | 0..300 ms | 0 | the tail builds up over this time instead of standing whole 40 ms after the sound: the sound enters the reverb as eight copies spread over the time, each stronger than the last. A hit then stands clear of its reverb without the gap a `predelay` opens (at `attack=200` a noise hit's reverb is 19 dB under it 40 ms on and loudest 220 ms on; without, 7 dB under from the start). The decay is the same |
+| `air` | 0..100% | 0 | how far the highs outlast the middle. `damp` alone can only shorten them (0.9 of the middle's time at best); at `air=100%` they last 1.5 times the middle's time at 6 kHz (more above it, 2.3 times at the very top) whatever `damp` says, and part of the way below 100%. The shelf turns at 3 kHz and is gentle, so 2-3 kHz lengthen too, by less |
+| `grain` | 0..100% | 0 | how much of an early digital reverb it is, four things at once: the output stops at 14 kHz falling to 9 kHz at 100% (24 dB an octave); what goes round the tank keeps few bits (7 at 100%), a grit some 60 dB under the sound that rides the tail and ends with it, in zeros; the tank is fed the sound itself instead of the diffuser's 4096 echoes and heard through 4 places a side instead of 16, so a click's first 150 ms come back as separate echoes (on a hit of a few ms that is slight); and its lines breathe up to three times as far and twice as fast, read coarsely, so high notes waver and the highs die a little sooner |
 
 `attack`, `air` and `grain` change nothing unless they are written: a song without them
 renders the samples it did. They cost no memory, except `attack`, whose line (103 KB) is
@@ -70,9 +70,9 @@ and slow to speak:
 reverb size=0.88 damp=20% predelay=20 attack=120 grain=60%
 ```
 
-`grain` gives the low top (10.7 kHz at 60%) and the grit, `attack` the tail that blooms
-behind the hit; add `air=50%` for a tail whose highs hang on, or raise `damp` for a
-darker box. On a bus: `hall(0.88, damp=20%, attack=120ms, grain=60%)`.
+`grain` gives the low top (10.7 kHz at 60%), the grit and the wavering, `attack` the tail
+that blooms behind the hit; add `air=50%` for a tail whose highs hang on (`grain` alone
+shortens them a little), or raise `damp` for a darker box. On a bus: `hall(0.88, damp=20%, attack=120ms, grain=60%)`.
 
 `size` and `damp` are shares like `low` and `mod`, and take a percentage too: `size=65%`
 is `size=0.65`. Outside 0..1 they are an error at their number (`damp=40` is not 40%;
