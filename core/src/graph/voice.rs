@@ -1060,7 +1060,7 @@ impl Instrument {
         self.hits = 0;
         self.struck = false;
         self.clock = 0;
-        self.beat = BarClock::from_top(if self.bpm > 0.0 { self.bpm } else { 120.0 });
+        self.beat = BarClock::from_top(if self.bpm > 0.0 { self.bpm } else { 120.0 }, self.beat.beats());
         self.side_floor.reset();
     }
 }

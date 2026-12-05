@@ -130,6 +130,7 @@ impl SongEngine {
     pub fn keep_clock_of(&mut self, old: &SongEngine) {
         self.set_song_clock(old.song_clock);
         self.beat = old.beat;
+        self.beat.set_beats(self.steps_per_bar as f32 / 4.0, self.song_now);
         self.beat.set_bpm(self.tempo, self.song_now);
         for inst in self.instruments.iter_mut() {
             inst.set_beat(self.beat);

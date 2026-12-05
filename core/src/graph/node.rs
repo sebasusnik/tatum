@@ -1721,6 +1721,8 @@ pub struct BarClock {
     bars: f64,
     from: u32,
     per_sample: f64,
+    /// Beats in the song's bar: 4 in 4/4, 3 in 3/4.
+    beats: f32,
 }
 
 impl Default for BarClock {
@@ -1732,17 +1734,43 @@ impl Default for BarClock {
 impl BarClock {
     /// At the top of the song, at 120 BPM until somebody says.
     pub fn new() -> Self {
-        Self::from_top(120.0)
+        Self::from_top(120.0, 4.0)
     }
 
-    /// A song at `bpm` whose clock counts its samples from the top.
-    pub fn from_top(bpm: f32) -> Self {
-        Self { bars: 0.0, from: 0, per_sample: Self::rate(bpm) }
+    /// A song at `bpm`, `beats` to the bar, whose clock counts its samples
+    /// from the top.
+    pub fn from_top(bpm: f32, beats: f32) -> Self {
+        let beats = Self::sane(beats);
+        Self { bars: 0.0, from: 0, per_sample: Self::rate(bpm, beats), beats }
     }
 
-    /// Bars a sample, four beats to the bar.
-    fn rate(bpm: f32) -> f64 {
-        bpm as f64 / (240.0 * SAMPLE_RATE as f64)
+    fn sane(beats: f32) -> f32 {
+        if beats.is_finite() && beats > 0.0 {
+            beats
+        } else {
+            4.0
+        }
+    }
+
+    /// Bars a sample: the song's bar is `beats` beats long, as the
+    /// sequencer's (`steps_per_bar / 4`).
+    fn rate(bpm: f32, beats: f32) -> f64 {
+        bpm as f64 / (60.0 * beats as f64 * SAMPLE_RATE as f64)
+    }
+
+    /// Beats in the bar.
+    pub fn beats(&self) -> f32 {
+        self.beats
+    }
+
+    /// The bar is `beats` beats from sample `clock` on (a swap into a song
+    /// of another meter keeps the count of bars and goes on from it).
+    pub fn set_beats(&mut self, beats: f32, clock: u32) {
+        let beats = Self::sane(beats);
+        if beats != self.beats {
+            let bpm = self.per_sample * 60.0 * self.beats as f64 * SAMPLE_RATE as f64;
+            *self = Self { bars: self.at(clock), from: clock, per_sample: Self::rate(bpm as f32, beats), beats };
+        }
     }
 
     /// The song's position at sample `clock`, in bars.
@@ -1754,9 +1782,9 @@ impl BarClock {
     /// The tempo is `bpm` from sample `clock` on. The same tempo again moves
     /// nothing, so the position stays the one sum it was.
     pub fn set_bpm(&mut self, bpm: f32, clock: u32) {
-        let per_sample = Self::rate(bpm);
+        let per_sample = Self::rate(bpm, self.beats);
         if per_sample != self.per_sample && bpm > 0.0 {
-            *self = Self { bars: self.at(clock), from: clock, per_sample };
+            *self = Self { bars: self.at(clock), from: clock, per_sample, beats: self.beats };
         }
     }
 }

@@ -391,7 +391,7 @@ impl SongEngine {
             sample_counter: 0.0,
             song_clock: 0,
             song_now: 0,
-            beat: crate::graph::node::BarClock::from_top(tempo),
+            beat: crate::graph::node::BarClock::from_top(tempo, steps_per_bar as f32 / 4.0),
             current_step_duration: samples_per_step,
             steps_per_bar,
             swing,

@@ -132,6 +132,8 @@ impl SongEngine {
             inst.reset();
         }
         self.song_clock = 0;
+        self.song_now = 0;
+        self.beat = crate::graph::node::BarClock::from_top(self.tempo, self.steps_per_bar as f32 / 4.0);
         for bus in self.buses.iter_mut() {
             bus.reset();
         }
@@ -157,7 +159,7 @@ impl SongEngine {
     pub(super) fn set_song_clock(&mut self, samples: u32) {
         self.song_clock = samples;
         self.song_now = samples;
-        self.beat = crate::graph::node::BarClock::from_top(self.tempo);
+        self.beat = crate::graph::node::BarClock::from_top(self.tempo, self.steps_per_bar as f32 / 4.0);
         for inst in self.instruments.iter_mut() {
             inst.set_clock(samples);
             inst.set_beat(self.beat);
@@ -276,5 +278,22 @@ impl SongEngine {
             track.current_notes_count = 0;
             track.gate_samples_remaining = 0.0;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reset_puts_the_bars_back_at_the_top() {
+        let mut e = SongEngine::from_source("tempo 120\nmeter 3/4\ninstrument i { osc sine as s\n s > out }\npattern p { C4 }\ntrack t { play p using i out > master }\n").unwrap();
+        e.start();
+        let _ = e.render_steps(48);
+        assert!(e.song_now > 0 && e.beat.at(e.song_now) > 1.0);
+        e.reset();
+        assert_eq!(e.song_now, 0);
+        assert_eq!(e.beat.at(0), 0.0);
+        assert_eq!(e.beat.beats(), 3.0);
     }
 }

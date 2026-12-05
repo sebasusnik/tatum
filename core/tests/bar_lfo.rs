@@ -111,6 +111,51 @@ fn phase_is_where_a_bar_line_falls_in_the_cycle() {
     }
 }
 
+/// A song in `beats`/4 at 120 BPM, a bar of `beats / 2` seconds, with the
+/// bar lfo `len` bars to the cycle, over `bars` bars: every eighth note's
+/// pitch against where the cycle is on the song's own bar lines.
+fn cycle_in_meter(beats: usize, len: u32, bars: usize) {
+    let src = format!("meter {beats}/4\n{}", song(&format!("lfo(1, 0.5, bars={len})"), TRACK));
+    let bar = beats as f64 / 2.0;
+    let buf = straight(&src, (bars as f64 * bar) as f32);
+    let mut span = (0.0f32, 0.0f32);
+    for (t, got) in notes(&buf, 0.0, 0.25, bars * beats * 2 - 2) {
+        let want = cycle(0.5, t as f64 / bar, len as f64, 0.0);
+        assert!((got - want).abs() < 0.008, "{beats}/4, bars={len}, {t} s: {got} octaves, the cycle is at {want}");
+        span = (span.0.min(got), span.1.max(got));
+    }
+    assert!(span.0 < -0.45 && span.1 > 0.45, "the sweep goes {span:?}");
+}
+
+#[test]
+fn a_bar_is_the_songs_bar_in_three_four() {
+    cycle_in_meter(3, 1, 16);
+    cycle_in_meter(3, 2, 16);
+}
+
+#[test]
+fn a_bar_is_the_songs_bar_in_five_four() {
+    cycle_in_meter(5, 1, 16);
+    cycle_in_meter(5, 2, 16);
+}
+
+#[test]
+fn a_bar_lfo_in_three_four_is_on_the_bar_line_from_a_later_bar_and_after_a_tempo_change() {
+    let src = format!("meter 3/4\n{}", song("lfo(1, 0.5, bars=1)", TRACK));
+    let mut e = SongEngine::from_source(&src).unwrap_or_else(|e| panic!("{e}"));
+    e.start_from_bar(5);
+    let mut buf = Vec::new();
+    while buf.len() < (3.0 * SAMPLE_RATE) as usize {
+        let (mut l, mut r) = ([0.0f32; BLOCK_SIZE], [0.0f32; BLOCK_SIZE]);
+        e.process_block_stereo(&mut l, &mut r);
+        buf.extend_from_slice(&l);
+    }
+    for (t, got) in notes(&buf, 0.0, 0.25, 10) {
+        let want = cycle(0.5, 5.0 + t as f64 / 1.5, 1.0, 0.0);
+        assert!((got - want).abs() < 0.008, "{t} s after bar 5: {got} octaves, the cycle is at {want}");
+    }
+}
+
 /// Scene `a` at 120 BPM for two bars (four seconds), `b` at 90 (a bar is
 /// 2.667 s) for three, `a` again; the track sits `b` out when `away`.
 fn scenes(away: bool) -> String {

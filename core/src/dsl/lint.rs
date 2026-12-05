@@ -10,6 +10,10 @@ use alloc::format;
 
 use super::ast::{Song, Step, TrackDef, ModuleDef, NoteRef};
 
+/// `ring=` on a filter that is not the bandpass: the peak gain, in dB, from
+/// which `check` says so.
+const SVF_RING_WARN_DB: f32 = 24.0;
+
 /// One design warning with a stable code, what was found and what to do.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Lint {
@@ -591,6 +595,117 @@ pub fn lint_song(song: &Song) -> Vec<Lint> {
             ),
             "Filter locks reach `bass`, `keys` (cutoff and res, not edepth: it has no filter envelope) and instrument graphs; `fm` and `beats` drop them without a sound. `gate=` works everywhere. On `fm` the note's velocity already sets its brightness; for a sweep use `auto <module> mod_index a > b`, or play the part on a `bass` or `keys` module.",
         ));
+    }
+
+    // ── svf_ring_gain: `ring=` on a filter that is not the bandpass ──
+    //
+    // `ring=` makes the damping what gives that ring wherever the cutoff is,
+    // so the peak stands Q = 1 / k over the passband: about 0.45 * cutoff Hz
+    // * ring in seconds, up to 64 dB near a quarter of the sample rate at
+    // 500 ms. Only the bandpass stays at unity on its peak. The figure is
+    // read at the cutoff as written; an envelope or LFO on it moves it.
+    {
+        let fs = crate::SAMPLE_RATE;
+        let mut owners: Vec<(String, &[super::ast::Param])> = Vec::new();
+        for inst in &song.instruments {
+            for n in inst.nodes.iter().filter(|n| n.kind == "svf") {
+                owners.push((format!("instrument '{}'", inst.name), &n.params));
+            }
+        }
+        for t in &all_tracks {
+            for r in t.routing.iter().filter(|r| r.kind == "svf") {
+                owners.push((format!("track '{}'", t.name), &r.params));
+            }
+        }
+        for b in &song.bus_chains {
+            for n in b.chain.iter().filter(|n| n.kind == "svf") {
+                owners.push((format!("'{}'", b.bus_name), &n.params));
+            }
+        }
+        for n in song.master.iter().flat_map(|m| m.chain.iter()).filter(|n| n.kind == "svf") {
+            owners.push((String::from("the master"), &n.params));
+        }
+        let mut told: Vec<String> = Vec::new();
+        for (owner, params) in owners {
+            let ring = chain_arg(params, "ring").unwrap_or(0.0);
+            let bandpass = params.iter().any(
+                |p| matches!(p, super::ast::Param::Waveform(w) if crate::nodes::SVF_BANDPASS.contains(&w.as_str())),
+            );
+            if ring <= 0.0 || bandpass {
+                continue;
+            }
+            let cutoff = params
+                .iter()
+                .filter_map(|p| match p {
+                    super::ast::Param::Float(v) => Some(*v),
+                    _ => None,
+                })
+                .next()
+                .unwrap_or(1000.0)
+                .clamp(20.0, fs * 0.49);
+            let w = crate::math::PI * cutoff / fs;
+            let n = ring.min(500.0) * 0.001 * fs;
+            let q = crate::math::sin(w) * crate::math::cos(w) / crate::math::tanh(crate::math::ln(1000.0) / n);
+            let db = 20.0 * crate::math::log10(q.max(1e-3));
+            if db <= SVF_RING_WARN_DB {
+                continue;
+            }
+            let message = format!(
+                "{owner}: svf({cutoff:.0}hz, ring={ring:.0}ms) is not the bandpass, so what sits at its cutoff comes out {q:.0} times louder (+{db:.0} dB)"
+            );
+            if !told.contains(&message) {
+                told.push(message.clone());
+                out.push(lint(
+                    "svf_ring_gain",
+                    message,
+                    "Past the cutoff the peak stands Q = 0.45 * cutoff in Hz * ring in seconds over the passband (up to +64 dB at 500 ms near a quarter of the sample rate), and nothing limits it before the master. Use the word `bandpass`, which stays at unity on its peak, shorten `ring=`, lower the cutoff, or keep what goes in very quiet.",
+                ));
+            }
+        }
+    }
+
+    // ── svf_ring_beats_res: a `res=` lock on a filter that rings by itself ──
+    //
+    // With `ring=` the damping comes from the ring and `resonance` is not
+    // read, so a step lock `res=` on a pattern that plays such an instrument
+    // is dropped without a word.
+    {
+        let mut told: Vec<&str> = Vec::new();
+        for t in &all_tracks {
+            let rings = song.instruments.iter().filter(|i| i.name == t.using_instrument).any(|i| {
+                i.nodes.iter().any(|n| n.kind == "svf" && chain_arg(&n.params, "ring").is_some_and(|r| r > 0.0))
+            });
+            if !rings || told.contains(&t.name.as_str()) {
+                continue;
+            }
+            let Some(pat) = song.patterns.iter().find(|p| p.name == t.play) else { continue };
+            let mut locks = 0usize;
+            let mut note = |p: &super::ast::PLock| locks += p.resonance.is_some() as usize;
+            for step in pat.rows.iter().flatten() {
+                match step {
+                    Step::Note(n) => note(&n.plock),
+                    Step::Chord(c) => note(&c.plock),
+                    Step::DrumHit(d) => note(&d.plock),
+                    Step::Subdiv(ns) => ns.iter().for_each(|n| note(&n.plock)),
+                    Step::DrumSub(_) | Step::Rest | Step::Tie => {}
+                }
+            }
+            if locks > 0 {
+                told.push(&t.name);
+                out.push(lint(
+                    "svf_ring_beats_res",
+                    format!(
+                        "track '{}' has {} `res=` lock{} in '{}', and instrument '{}' has an svf with `ring=`, which is used in place of the resonance",
+                        t.name,
+                        locks,
+                        if locks == 1 { "" } else { "s" },
+                        t.play,
+                        t.using_instrument
+                    ),
+                    "`ring=` wins: the lock is dropped. Lock `cutoff=` instead, or take `ring=` off that svf if the pattern is to set the resonance.",
+                ));
+            }
+        }
     }
 
     // ── mono_mix: everything in the same place in the stereo field ──

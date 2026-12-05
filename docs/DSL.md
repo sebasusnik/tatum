@@ -1808,9 +1808,17 @@ and 64 dB at 500 ms, the same at any cutoff (resonance 1 at 1 kHz: 43 dB), and n
 comes out as a quiet whistle. So strike it harder: a `dust`'s `level=` goes to 40 dB,
 and a `gain` after the filter (not before a `ladder`, whose input saturates) makes up
 the rest; a longer ring wants more of both. As the lowpass, the highpass or the notch
-(no `bandpass`) the passband is at unity and the peak stands Q over it, 36 dB for
-145 ms at 1 kHz: sound that has anything at the cutoff comes out that much louder
-there, so keep what goes in well down, or use the bandpass. A filter this narrow whose
+(no `bandpass`) the passband is at unity and the peak stands Q over it, and Q is
+about 0.45 x the cutoff in Hz x the ring in seconds: 36 dB for 145 ms at 1 kHz, 47 dB
+at 500 ms and 1 kHz, 60 dB at 5 kHz, and the worst, +64 dB near a quarter of the
+sample rate (+58 dB at 22.05 kHz), with nothing to limit it ahead of the master. A
+harmonic of a saw sitting on the cutoff then gains that over half a second. So use the
+`bandpass`, or keep what goes in far down, or keep the cutoff low or the ring short;
+`tatum check` warns (`svf_ring_gain`) when a `ring=` on an svf that is not the bandpass
+implies more than +24 dB at the cutoff as written (an envelope or LFO on the cutoff
+can take it higher). A step lock `res=` on a pattern that plays an instrument whose svf
+has `ring=` is not read either, since the ring is in charge (`tatum check` says so:
+`svf_ring_beats_res`); lock `cutoff=` instead. A filter this narrow whose
 cutoff is thrown about at audio rate stays finite and dies when the sound stops, and
 is louder for it, as the `svf` always is there.
 
@@ -1839,6 +1847,13 @@ it is the same played live, from any bar, as in a render. `phase=` is where a ba
 falls in the cycle: 0 rises through the middle there, `25%` is at the top, `75%` at
 the bottom. It has no `rate` port (wiring one is an error). This is not a filter's own
 `lfo_bars=`, which keeps the tempo but starts with each note in an instrument.
+
+A bar here is the song's own: `meter 3/4` makes it three beats (1.5 s at 120 BPM),
+`meter 5/4` five, so `bars=1` is one cycle per bar and stays on the bar line in any
+meter (a swap into a song of another meter goes on counting from the bar it was in).
+With `humanize ... timing` the sequencer's notes drift against it: each step is moved
+a little and the moves add up (about 0.7 of a sixteenth, one sigma, after 64 bars at
+timing 1), while the lfo stays on the true bar line, never on the nudged one.
 
 `vel()` is how hard the note was struck, 0 to 1, held for the note, times its depth:
 
