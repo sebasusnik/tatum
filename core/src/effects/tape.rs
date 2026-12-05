@@ -90,9 +90,9 @@ const CONTROL: usize = (SAMPLE_RATE / 2756.0) as usize;
 /// How much of the swing is not the same on both sides: one tape carries
 /// both channels, and what differs is the little the tape skews. Half a
 /// percent of the swing is at most 9 microseconds between the sides at
-/// `wow=25%`, where `tape(100%)` puts it, and 36 at `wow=1`: enough to put
-/// what is over 2 kHz 20 dB into the sides, and too little to take a tenth
-/// of a decibel off the mono sum.
+/// `wow=25%`, where `tape(100%)` puts it, and 36 at `wow=1`. There a mono
+/// sound's two sides differ by something 20 dB under it, and their sum is
+/// 0.04 dB under either (noise falling from 2 kHz; white noise 14 and 0.19).
 const STEREO: f32 = 0.005;
 /// The emphasis: what is over `EMPHASIS_HZ` goes into the ceiling this many
 /// times louder again (8 dB), and is brought back after it.
