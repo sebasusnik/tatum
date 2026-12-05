@@ -255,7 +255,7 @@ past anything playable and is the cap. A group on a drum lane is a rest —
 
 `X` accent (velocity 1.0), `x` normal (0.8), `o` ghost (0.35), `x:0.6` explicit velocity, `x?0.5` probability, `x*2` roll.
 A lane line can be longer than one bar (32 steps = two bars); keep every lane the same length.
-Lane names: `kick`, `snare`, `clap`, `hat`, `openhat`, `tom`, `tom2`, `tom3`, `crash` (aliases `bd`, `sd`, `cp`, `hh`, `oh`, `lt`, `mt`, `ht`, `cr`). An unknown lane is a compile error.
+Lane names: `kick`, `snare`, `clap`, `hat`, `openhat`, `tom`, `tom2`, `tom3`, `crash` (aliases `bd`, `sd`, `cp`, `hh`, `oh`, `lt`, `mt`, `ht`, `cr`). An unknown lane is a compile error. In a `beats` kit `hat` and `openhat` are one voice, so each cuts the other.
 
 ## Transforming a pattern
 
@@ -326,9 +326,10 @@ Track options:
 | `delay_send` / `reverb_send` | 0..1 | 0 | amount into the global sends |
 | `sidechain` | 0..1 | global `sidechain` | how much the kick ducks this track; `sidechain 0` turns it off for this track |
 | `arp ...` | see below | none | arpeggiator |
+| `choke <track>` | a track's name | none | every note of this track cuts what that track is sounding; see below |
 | `out > ... > master` or `> <bus>` | | `> master` | insert chain and destination |
 
-A scene track can set any of these, including adding an `arp` to a track that has none.
+A scene track can set any of these but `choke`, including adding an `arp` to a track that has none.
 
 A routing chain may wrap across lines as long as each continuation line starts with `>`:
 
@@ -338,6 +339,36 @@ track pad { play chords using cloud level 0.3 reverb_send 0.5
                 > lowpass(3000, 0.05, lfo_bars=16, lfo_depth=1200)
                 > autopan(0.4, bars=8) > master }
 ```
+
+### Choke
+
+An open hat that the closed hat cuts, as on a drum machine: the closed hat's track names
+the open hat's.
+
+```
+track hat  { play sixteenths using tick choke open }
+track open { play offbeats using ring }
+```
+
+Every note `hat` strikes fades out whatever `open` is sounding, over 4 ms, starting on
+the sample the note is struck: no click, and the same at every engine rate. A note
+`open` strikes on that same step has not sounded yet and plays whole, so closed
+sixteenths under an open hat on the offbeat cut each open hat on the sixteenth after it;
+any later note plays as if nothing had happened. Its default is none, and a song that
+does not write it plays as it always did. `sounds/hat_choke.synth` is this, with a kick.
+
+- Both tracks play an `instrument` (a graph: `hat()`, or anything else with a tail, a
+  ride, a pad, a bass note); naming a track that plays a module is an error. A `beats`
+  kit needs none: its `hat` and `openhat` lanes are one voice, and each cuts the other.
+- One track per `choke`, written on the top-level track: it holds in every scene, and a
+  scene that says another is an error. Several tracks may choke the same one, and a
+  track may name itself, which makes it play one note at a time.
+- The notes of an `arp`, and of a key or a pad played into the track, choke as the
+  pattern's own do.
+- A choking track goes on striking at `level 0`, unheard, the way a sidechain source
+  does: `--solo open` and a fader pulled down leave the open hat cut as it is in the
+  mix. Take the track out of the scene, or the word out of the line, to let it ring.
+- Live, adding or removing the word takes over on the next bar, like a send.
 
 ### Levels
 
@@ -700,7 +731,8 @@ When the source is re-evaluated while playing (`tatum watch`, or the browser):
   drops it onto the grid rather than where it left off. This is what makes it affordable
   to keep a rig of voices loaded and bring them in one at a time, since `level` is an
   at-once edit while adding a track to a scene is a hot-swap. A track that feeds the
-  sidechain is exempt: a ghost kick at `level 0` still ducks the mix.
+  sidechain is exempt: a ghost kick at `level 0` still ducks the mix. So is a track
+  with `choke`: it still cuts the track it names.
 - Anything else (pattern notes, which pattern a track plays, routing, sends, arp, module
   definitions, scenes) takes over on the next bar line. What did not change in the text
   keeps its state: instruments keep their voices, the global reverb and delay keep their
@@ -1921,8 +1953,9 @@ only more than eight steals inside one 4 ms fade cut one, the quietest. A tail l
 notes apart still ends early: `hat(decay=...)` over 960 ms on sixteenths at 125 BPM,
 `tom(release=5000ms)` or `snare(wires=3000ms)` on quarter notes, a pad with a 2 s release
 under a run of sixteenths; it ends in a fade instead of a step. (A drum node is never
-"releasing", so there the oldest hit goes.) There is no choke: an open hat is not cut by
-the closed one after it.
+"releasing", so there the oldest hit goes.) An open hat is cut by the closed one after
+it only when the closed hat's track says so: `choke <track>`, under Tracks, which uses
+this same fade.
 
 A note struck again while its last strike is still releasing takes a new voice, and the
 old one keeps releasing under it, as a key struck again does: `C3 C3 C3 C3 - - - -` on a

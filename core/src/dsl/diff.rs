@@ -221,6 +221,7 @@ pub fn diff(old: &Song, new: &Song) -> Vec<DslChange> {
             || old_track.reverb_send != new_track.reverb_send
             || old_track.sidechain != new_track.sidechain
             || old_track.arp != new_track.arp
+            || old_track.choke != new_track.choke
         {
             changes.push(DslChange::StructuralChange);
             return changes;

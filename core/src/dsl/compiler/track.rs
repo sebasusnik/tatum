@@ -139,6 +139,7 @@ pub(super) fn compile_track(
         sidechain: track.sidechain.or_else(|| defaults.and_then(|d| d.sidechain)),
         sidechain_source: track.sidechain_source.clone().or_else(|| defaults.and_then(|d| d.sidechain_source.clone())),
         arp,
+        choke: track.choke.clone().or_else(|| defaults.and_then(|d| d.choke.clone())),
         play,
         play_text,
     })

@@ -111,6 +111,8 @@ pub struct SongEngine {
     master_level: f32,
 
     // Automatic gain compensation for track summing
+    /// Some track says `choke`: only then is anything looked at per sample.
+    any_choke: bool,
 
     // Sidechain compression
     sidechain_amount: f32,
