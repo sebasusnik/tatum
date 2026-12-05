@@ -575,15 +575,18 @@ master { in > highpass(25hz) > mono(120hz) > glue(50%) > highshelf(10khz, 1.5db)
   taken in its third bar as it is a minute in (2.77 against 2.78 dB at the most at 50%,
   1.09 against 1.11 on average; the first bar 2.70 and 0.75), and the first hit itself
   loses about a dB. A sound that rises from nothing at the start -- a fade-in, a pad's
-  slow attack -- is its own reference all the way up, as the first hit is: while the level
-  goes on rising without a pause, the level it has reached is what the glue works against,
-  so the rise is taken as the same sound steady is and no more (a two-second fade of a
-  steady bed at `50%`: 1.2 to 1.6 dB on the way up, 1.6 once there; read against the
-  fifth of a second behind it, it was held at 3.7 of the 4). Two things are left of it:
-  the first 60 ms of the rise, before it can be told from a hit (up to 2.6 dB, on a sound
-  still 30 dB under where it is going), and a fade of *hits*: a kick is no rise, and each
-  kick of a loop that fades in stands over the quieter one before it (a loop that comes up
-  30 dB in a second: 3.8 dB off its kicks against 2.8 settled; over eight seconds, 3.0).
+  slow attack -- is its own reference all the way up, as the first hit is: while its level
+  goes on up without a pause, the level it has reached is what the glue works against, so
+  the rise is taken as the same sound steady is and no more (a pad chord brought up over
+  two bars at `50%`: within 0.6 dB of what it takes once there, on average the same; read
+  against the fifth of a second behind it, it was held up to 1.9 dB more, 1.0 on average,
+  and a plain two-second fade at 3.7 dB of the 4 where steady is 1.6). What is left of it:
+  the first 150 ms of sound, which is what it takes to tell a rise from a hit, are read as
+  before and let go over the release (up to 3.6 dB for 0.4 s, on a sound still 14 dB or
+  more under where it is going); a rise slower than 2.6 dB a second is not counted as one
+  (0.2 dB more than steady at the most); and a fade of *hits* is not a rise: each kick of a
+  loop that fades in stands over the quieter one before it (a loop that comes up 60 dB in
+  two seconds: 3.8 dB off its kicks against 2.8 settled; over eight seconds, 3.0).
 - **`mono(freq)`**: everything under `freq` to the middle. A chorus on a pad or the send
   reverb can leave the two speakers apart in the lows (the liquid kit: side 15 dB under mid
   below 120 Hz, 8 dB at 125 Hz), which a club's subs and a mono phone do not play back. The

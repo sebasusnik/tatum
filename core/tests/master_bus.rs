@@ -284,14 +284,18 @@ fn a_song_that_starts_on_a_hit_has_its_glue_from_the_third_bar() {
     }
 }
 
-/// A sound that rises from nothing is taken as the same sound steady is,
-/// and no more: a fade-in, straight or 30 dB a second, of the bed. Against
+/// A sound that rises from nothing is taken as the same sound steady is: a
+/// fade-in, straight or in dB (30 dB a second, and 7.5), of the bed. Against
 /// the mean of the fifth of a second behind it a rising level stands 4 to 5
 /// dB over all the way up, and the fade was held at 3.4 to 3.7 dB of the 4
 /// at `50%` for as long as it rose (and for seconds after: the slow stage
-/// had followed), where the bed takes 1.6 once it is there. The first fifth
-/// of a second is the cold start's and is left out; it is 40 dB under the
-/// sound the fade arrives at.
+/// had followed), where the bed takes 1.6 once it is there. Now 1.2 to 1.3,
+/// and 1.8 at the most in the last seconds of the slowest (a straight fade
+/// over eight seconds, by then under 2.6 dB a second and no longer a rise:
+/// what the fifth of a second trails it by there is 0.4 dB). The first 0.6 s
+/// are left out: a rise is told from a hit by lasting, 150 ms of sound at
+/// the least, and until then it is read as it was (3.6 dB) and let go over
+/// the release.
 #[test]
 fn a_rise_from_silence_is_taken_as_the_same_sound_steady() {
     let n = secs(14.0);
@@ -310,12 +314,12 @@ fn a_rise_from_silence_is_taken_as_the_same_sound_steady() {
                 // `gains` reads the gain off the samples that are not near
                 // nothing: the same ones in the fade as in the bed.
                 let g = gains(&mut Glue::new(amount), &y);
-                let rising = -least(&g[secs(0.2)..secs(fade)]);
+                let rising = -least(&g[secs(0.6)..secs(fade)]);
                 let after = -least(&g[secs(fade)..secs(fade + 2.0)]);
                 let there = -least(&g[secs(fade + 4.0)..]);
                 eprintln!("glue({amount}), {fade} s {what}: {rising:.2} dB rising, {after:.2} after, {there:.2} there, {steady:.2} steady");
                 assert!(
-                    rising < steady + 0.1 && after < steady + 0.1,
+                    rising < steady + 0.25 && after < steady + 0.25,
                     "glue({amount}), a {fade} s fade, {what}: {rising} dB taken while it rises and {after} dB in the two seconds after, {steady} dB off the same sound steady"
                 );
                 // It is still at work on the way up, and once there it is the glue it always was.

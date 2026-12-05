@@ -43,14 +43,21 @@ const QUICK_RELEASE_S: f32 = 0.12;
 /// ... and this after a loud passage, which the slow stage has followed.
 const SLOW_UP_S: f32 = 0.8;
 const SLOW_DOWN_S: f32 = 1.5;
-/// A rise from a cold start: the body has set a new high (by `RISE_STEP` at
-/// the least, so that a steady sound settling does not count: nothing under
-/// 0.9 dB a second is a rise) at least every `RISE_GAP_S` for `RISE_MIN_S`.
-/// A hit is over sooner: the mean of what has sounded is at its top within
-/// milliseconds of the hit's own and falls from there.
-const RISE_GAP_S: f32 = 0.025;
-const RISE_MIN_S: f32 = 0.06;
-const RISE_STEP: f32 = 1.005;
+/// A rise from a cold start: the body has gone up by `RISE_STEP` (3%) at
+/// least every `RISE_GAP_S` for `RISE_MIN_S`, and by `RISE_BY` (1 dB) in
+/// all. That is 2.6 dB a second at the least: under it the fifth of a second
+/// trails the level by half a dB and there is nothing to mend, and a steady
+/// sound whose mean is still settling does not count. A hit is over sooner:
+/// the mean of what has sounded is at its top within milliseconds of the
+/// hit's own and falls from there. Before `RISE_GAP_S` of sound the mean is
+/// of too little to read. The rise is over when nothing has gone up for
+/// `RISE_OVER_S`: a chorus or a beat between notes stalls a fade for a few
+/// tenths of a second, and it goes on.
+const RISE_GAP_S: f32 = 0.05;
+const RISE_MIN_S: f32 = 0.1;
+const RISE_STEP: f32 = 1.03;
+const RISE_BY: f32 = 1.26;
+const RISE_OVER_S: f32 = 0.5;
 
 fn rate(seconds: f32) -> f32 {
     1.0 - math::exp(-1.0 / (seconds.max(1.0e-5) * SAMPLE_RATE))
@@ -85,6 +92,7 @@ pub struct Glue {
     /// samples the unbroken rise it is on has lasted; and the level a rise
     /// has reached, which stands in for the reference while it is over it.
     top: f32,
+    base: f32,
     still: u32,
     run: u32,
     ceiling: f32,
@@ -111,6 +119,7 @@ impl Glue {
             age: 0,
             reference: 0.0,
             top: 0.0,
+            base: 0.0,
             still: u32::MAX,
             run: 0,
             ceiling: 0.0,
@@ -234,29 +243,47 @@ impl Glue {
     /// behind one of 30 dB a second), and read against that mean the rise
     /// was held close to the range for as long as it lasted, 3.4 to 3.7 dB
     /// of the 4 at `50%` where the same sound takes 1.6 once it is there.
-    /// So while the body goes on setting new highs without a pause, the
-    /// highest the level has been is the reference: the rise is taken as the
-    /// same sound steady is, and no more. A hit is not a rise (the mean of
-    /// it is at its top in milliseconds) and is read as before. Once the
-    /// rise stops, what it reached stands for a fifth of a second, falls to
-    /// the reference proper, and from there on the glue is the one it
-    /// always was: this happens once, until `reset` or a kept glue
-    /// measuring again. What it does not cover is a fade of hits: each kick
-    /// of a loop that fades in is a hit over the quieter one before it.
+    /// So while the body goes on up without a pause, the highest the level
+    /// has been is the reference: the rise is taken as the same sound
+    /// steady is, and no more. A hit is not a rise (the mean of it is at
+    /// its top in milliseconds) and is read as before, and so is the first
+    /// 150 ms of a rise, which is what it takes to know one. Once the rise
+    /// stops, what it reached stands for a fifth of a second and falls to
+    /// the reference proper; half a second with nothing going up and the
+    /// glue is the one it always was. This happens once, until `reset` or a
+    /// kept glue measuring again. What it does not cover is a fade of hits:
+    /// each kick of a loop that fades in is a hit over the quieter one
+    /// before it.
     #[inline]
     fn rise(&mut self) -> f32 {
         // The rise is read off the body, which a fifth of a second has
         // smoothed: the level itself ripples with the wave by more than a
         // slow fade grows in the same time.
+        if self.age < rate_const::RISE_GAP {
+            self.top = self.body;
+            return self.reference;
+        }
         if self.body > self.top * RISE_STEP {
-            self.run = if self.still <= rate_const::RISE_GAP { self.run.saturating_add(self.still + 1) } else { 0 };
+            if self.still <= rate_const::RISE_GAP {
+                self.run = self.run.saturating_add(self.still + 1);
+            } else {
+                self.run = 0;
+                self.base = self.top;
+            }
             self.top = self.body;
             self.still = 0;
         } else {
             self.still = self.still.saturating_add(1);
+            // Younger than a fifth of a second the body is the mean of what
+            // there is and goes down as well as up (a click on the first
+            // note stands over the fade behind it): a high is over where
+            // the body has been since.
+            if self.age < rate_const::BODY_LEN && self.body < self.top {
+                self.top = self.body;
+            }
         }
         let on_a_run = self.still <= rate_const::RISE_GAP;
-        if on_a_run && self.run >= rate_const::RISE_MIN {
+        if on_a_run && self.run >= rate_const::RISE_MIN && self.top > self.base * RISE_BY {
             self.ceiling = self.ceiling.max(self.level);
         } else if self.still > rate_const::BODY_LEN {
             self.ceiling = math::flush(self.ceiling - self.ceiling * rate_const::BODY);
@@ -264,7 +291,10 @@ impl Glue {
         if self.ceiling > self.reference {
             return self.ceiling;
         }
-        if self.age >= rate_const::BODY_LEN && !on_a_run {
+        // Over: nothing was rising a fifth of a second in, or what rose has
+        // not for half a second.
+        let over = self.ceiling == 0.0 || self.still > rate_const::RISE_OVER;
+        if self.age >= rate_const::BODY_LEN && !on_a_run && over {
             self.arrived = true;
         }
         self.reference
@@ -307,6 +337,7 @@ impl Glue {
             self.age = old.age;
             self.reference = old.reference;
             self.top = old.top;
+            self.base = old.base;
             self.still = old.still;
             self.run = old.run;
             self.ceiling = old.ceiling;
@@ -328,6 +359,7 @@ impl Glue {
         self.age = 0;
         self.reference = 0.0;
         self.top = 0.0;
+        self.base = 0.0;
         self.still = u32::MAX;
         self.run = 0;
         self.ceiling = 0.0;
@@ -357,6 +389,7 @@ mod rate_const {
     pub const FALL: f32 = per(FALL_S);
     pub const RISE_GAP: u32 = (RISE_GAP_S * SAMPLE_RATE) as u32;
     pub const RISE_MIN: u32 = (RISE_MIN_S * SAMPLE_RATE) as u32;
+    pub const RISE_OVER: u32 = (RISE_OVER_S * SAMPLE_RATE) as u32;
     pub const SLOW_UP: f32 = per(SLOW_UP_S);
     pub const SLOW_DOWN: f32 = per(SLOW_DOWN_S);
 }
