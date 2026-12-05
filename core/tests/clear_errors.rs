@@ -179,7 +179,7 @@ fn hall_and_capture_inside_an_instrument_warn() {
 #[test]
 fn a_named_keyword_argument_may_be_followed_by_a_comma() {
     // in an instrument graph
-    for node in ["vowel(a, mix=0.5, bars=2)", "vowel(mix=0.5, bars=2)", "dust(level=30db, jitter=0.5)"] {
+    for node in ["vowel(a, mix=0.5, bars=2)", "vowel(a, o, mix=0.5, bars=2)", "dust(level=30db, jitter=0.5)"] {
         let src = with_node(node);
         dsl::parse(&src).unwrap_or_else(|e| panic!("{node}: {e:?}"));
         dsl::compiler::compile(&dsl::parse(&src).unwrap()).unwrap_or_else(|e| panic!("{node}: {e:?}"));
