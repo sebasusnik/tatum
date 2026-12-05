@@ -434,11 +434,11 @@ fn named_or_default(kind: &str, params: &[Param], name: &str) -> f32 {
 /// it the bubbles still measure as the record they were made after, at
 /// every rate (`core/tests/liquid_sounds.rs`: 36 of the first 1650 numbers
 /// do; the count of pings alone goes from 4.3 to 6.3 a second with the
-/// stream), and of those 36 it is the one that leaves the first 16 bars of
-/// `sounds/liquid_kit.synth` nearest what they were (every band within
-/// 0.55 dB; the others move its top by 0.8 to 7 dB, as two notes of a
-/// `rand` on a level do).
-const RANDOM_DRAW: u32 = 1130;
+/// stream), and of those 36 it is the one that leaves
+/// `sounds/liquid_kit.synth` nearest what it was: no band of the whole
+/// song moves by over 0.35 dB, nor its `sheen` alone by over 0.4 dB of
+/// loudness, where the others take that part up to 7 dB down.
+const RANDOM_DRAW: u32 = 624;
 
 /// A name as a number (FNV-1a).
 fn name_hash(name: &str) -> u32 {
