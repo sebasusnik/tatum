@@ -450,6 +450,8 @@ pub enum NodeSpec {
         damp: f32,
         low: f32,
         drive: f32,
+        /// Share the time is off the grid by: 0.011 plays 1.1% long.
+        offset: f32,
     },
     /// Reverb (bus/master chain only, not per-voice).
     Reverb {
@@ -860,7 +862,8 @@ impl NodeSpec {
     /// Everything a `delay(...)` is written with, onto a line: wet only (a
     /// chain's own `wet=` blends it), its division at `bpm`.
     fn set_delay(&self, d: &mut Delay, bpm: f32) {
-        if let NodeSpec::Delay { sync_div, feedback, wow, flutter, damp, low, drive } = *self {
+        if let NodeSpec::Delay { sync_div, feedback, wow, flutter, damp, low, drive, offset } = *self {
+            d.set_offset(offset);
             d.set_feedback(feedback);
             d.set_wow(wow);
             d.set_flutter(flutter);
@@ -2956,6 +2959,7 @@ mod renew_tests {
             damp: 0.0,
             low: 0.0,
             drive: 0.0,
+            offset: 0.0,
         });
         renews_like_new(NodeSpec::Delay {
             sync_div: 0.25,
@@ -2965,6 +2969,7 @@ mod renew_tests {
             damp: 0.0,
             low: 0.0,
             drive: 0.0,
+            offset: 0.0,
         });
         renews_like_new(NodeSpec::Delay {
             sync_div: 0.125,
@@ -2974,6 +2979,7 @@ mod renew_tests {
             damp: 0.5,
             low: 0.4,
             drive: 3.0,
+            offset: 0.011,
         });
         renews_like_new(NodeSpec::Capture { samples: 4_000, start_samples: 0, speed: 0.5, reverse: true, mix: 1.0 });
         renews_like_new(NodeSpec::Chorus { mix: 0.5, rate: 1.2, depth: 5.0, delay: 25.0, bbd: 0.0 });

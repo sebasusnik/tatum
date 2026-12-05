@@ -861,6 +861,7 @@ pub(super) fn node_def_to_spec(
                 damp: named("damp"),
                 low: named("low"),
                 drive: named("drive"),
+                offset: named("offset"),
             })
         }
         "reverb" => {

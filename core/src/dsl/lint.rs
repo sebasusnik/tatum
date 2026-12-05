@@ -746,14 +746,18 @@ pub fn lint_song(song: &Song) -> Vec<Lint> {
         if den == 0 {
             continue;
         }
-        let division = num as f32 / den as f32;
+        // The division as it plays: with its `offset=`, held where the node holds it.
+        let max = crate::effects::delay::OFFSET_MAX;
+        let offset = chain_arg(params, "offset").unwrap_or(0.0).clamp(-max, max);
+        let division = crate::effects::delay::off_grid(num as f32 / den as f32, offset);
         let asked = crate::effects::delay::division_seconds(division, slowest);
         if asked <= longest {
             continue;
         }
         let plays = crate::effects::delay::fitted_seconds(division, slowest, longest);
+        let off = if offset != 0.0 { format!(", offset={}%", offset * 100.0) } else { String::new() };
         let message = format!(
-            "{owner}: delay({num}/{den}) is {asked:.2} s at {slowest:.0} BPM, the slowest this song can play, and its line holds {longest:.0} s: it plays {plays:.2} s there, the division halved until it fits"
+            "{owner}: delay({num}/{den}{off}) is {asked:.2} s at {slowest:.0} BPM, the slowest this song can play, and its line holds {longest:.0} s: it plays {plays:.2} s there, the division halved until it fits"
         );
         // A scene that plays the track again brings the same chain.
         if !told.contains(&message) {
