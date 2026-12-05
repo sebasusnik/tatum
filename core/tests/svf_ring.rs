@@ -57,8 +57,8 @@ fn the_ring_is_the_one_asked_for_wherever_the_cutoff_is() {
 #[test]
 fn resonance_one_rings_far_shorter_and_shorter_the_higher_it_is_tuned() {
     // What `ring=` is for: the top of the resonance is Q 20, 44 ms at 1 kHz
-    // and half that an octave up.
-    for (cutoff, ms) in [(1000.0, 44.0), (2000.0, 22.0)] {
+    // and twice that an octave down.
+    for (cutoff, ms) in [(1000.0, 44.0), (500.0, 88.0)] {
         let got = ring_seconds(&struck(&format!("{cutoff}, 1, bandpass"), ms * 0.001), ms * 0.001) * 1000.0;
         assert!((got / ms - 1.0).abs() < 0.05, "{cutoff} Hz: {got:.1} ms");
     }
