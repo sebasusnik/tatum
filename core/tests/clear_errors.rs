@@ -46,11 +46,12 @@ fn graph(alias: &str) -> String {
 
 #[test]
 fn a_reserved_word_as_a_node_name_says_so() {
-    for word in ["level", "pan", "velocity", "track", "as", "c3", "x4"] {
+    for word in ["level", "pan", "velocity", "track", "as", "c3", "x4", "o", "g", "x", "X"] {
         let errs = dsl::parse(&graph(word)).expect_err(word);
-        // one error for the name and one for the line that uses it: no
-        // "got DrumGhost('o')", no leftovers from the tokens after it
-        assert_eq!(errs.len(), 2, "{word}: {errs:?}");
+        // `as level` is refused at the name and again where it is used; a
+        // drum letter has always been taken after `as`, so only the use is
+        let drum = matches!(word, "o" | "g" | "x" | "X");
+        assert_eq!(errs.len(), if drum { 1 } else { 2 }, "{word}: {errs:?}");
         for e in &errs {
             assert!(e.message.contains(&format!("`{word}` is a reserved word")), "{word}: {}", e.message);
             assert!(e.message.contains("use another name"), "{word}: {}", e.message);
@@ -62,11 +63,10 @@ fn a_reserved_word_as_a_node_name_says_so() {
     let errs = dsl::parse(src).expect_err("level =");
     assert!(errs[0].message.contains("`level` is a reserved word"), "{}", errs[0].message);
     assert_eq!(errs[0].line, 3);
-    // an ordinary name goes on working, and so do the drum letters, which
-    // were taken as a name but could not be wired (`got DrumGhost('o')`)
-    for ok in ["lvl", "o", "g", "x", "X"] {
-        assert!(dsl::parse(&graph(ok)).is_ok(), "{ok}");
-    }
+    // an ordinary name goes on working, and a drum letter that nothing uses
+    let unused = "tempo 120\ninstrument x {\n  osc saw(110) as o\n  osc saw(55) as lvl\n  lvl > out\n}\n";
+    assert!(dsl::parse(unused).is_ok());
+    assert!(dsl::parse(&graph("lvl")).is_ok());
 }
 
 // ── `E7` is a chord, and the design check says so ────────────────────────────

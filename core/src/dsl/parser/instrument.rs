@@ -345,19 +345,6 @@ impl Parser {
                 }
             }
 
-            // `x`, `X`, `o` and `g` lex as drum hits but are fine as names:
-            // `... as o` has always been taken, and `o > out` is its use.
-            Token::DrumHit | Token::DrumAccent | Token::DrumGhost(_) => {
-                let name = match self.peek() {
-                    Token::DrumHit => String::from("x"),
-                    Token::DrumAccent => String::from("X"),
-                    Token::DrumGhost(c) => c.to_string(),
-                    _ => unreachable!(),
-                };
-                self.advance();
-                ChainElement::Ref(name)
-            }
-
             _ => {
                 let s = self.span().clone();
                 if let Some(word) = reserved_word(&s.token) {
@@ -381,10 +368,15 @@ impl Parser {
     fn expect_node_name(&mut self) -> Option<String> {
         self.skip_newlines();
         let s = self.span().clone();
-        if let Some(word) = reserved_word(&s.token) {
-            self.errors.push(ParseError { line: s.line, col: s.col, message: reserved_message(&word) });
-            self.advance();
-            return Some(word);
+        // `as o` and `as x` have always been taken (a name nothing uses is
+        // harmless, and `expect_ident` says why); wiring to one is what the
+        // error at the head of a chain is for.
+        if !matches!(s.token, Token::DrumHit | Token::DrumAccent | Token::DrumGhost(_)) {
+            if let Some(word) = reserved_word(&s.token) {
+                self.errors.push(ParseError { line: s.line, col: s.col, message: reserved_message(&word) });
+                self.advance();
+                return Some(word);
+            }
         }
         self.expect_ident()
     }
@@ -634,9 +626,8 @@ fn is_filter_mode(word: &str) -> bool {
 }
 
 /// The word of a token the language keeps for itself (a block keyword, a
-/// track option, or something that reads as a note), which a node cannot be
-/// named. The drum letters `x X o g` are not here: they have always been
-/// fine as names (`expect_ident`), and a reference to one is a name too. `master`, `in`, `out` and `mix` are not here: they
+/// track option, a drum letter or something that reads as a note), which a
+/// node cannot be named. `master`, `in`, `out` and `mix` are not here: they
 /// are names in a graph already.
 fn reserved_word(t: &Token) -> Option<String> {
     let w = match t {
@@ -661,6 +652,9 @@ fn reserved_word(t: &Token) -> Option<String> {
         Token::Swing => "swing",
         Token::Humanize => "humanize",
         Token::Auto => "auto",
+        Token::DrumHit => "x",
+        Token::DrumAccent => "X",
+        Token::DrumGhost(c) => return Some(c.to_string()),
         Token::Note(n) => return Some(n.clone()),
         Token::Repeat(n) => return Some(format!("x{n}")),
         _ => return None,
@@ -675,6 +669,6 @@ fn reserved_message(word: &str) -> String {
         w => format!("{w}_node"),
     };
     format!(
-        "`{word}` is a reserved word (a keyword or a note name) and cannot name a node; use another name, such as `{suggestion}`"
+        "`{word}` is a reserved word (a keyword, a drum letter or a note name) and cannot name a node; use another name, such as `{suggestion}`"
     )
 }
