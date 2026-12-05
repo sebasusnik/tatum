@@ -357,6 +357,9 @@ impl SongEngine {
         if let Some(depth) = r.modulation {
             send_reverb.set_mod(depth);
         }
+        send_reverb.set_attack(r.attack.unwrap_or(0.0));
+        send_reverb.set_air(r.air.unwrap_or(0.0));
+        send_reverb.set_grain(r.grain.unwrap_or(0.0));
 
         // Parse swing/humanize from globals
         let swing = song.globals.swing.unwrap_or(0.5).clamp(0.5, 0.75);

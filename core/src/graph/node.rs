@@ -464,6 +464,12 @@ pub enum NodeSpec {
         depth: f32,
         /// Milliseconds.
         predelay: f32,
+        /// Milliseconds over which the tail builds up.
+        attack: f32,
+        /// How far the highs outlast the middle.
+        air: f32,
+        /// How much of an early digital box it is.
+        grain: f32,
     },
     /// Record a window of the chain's output and loop it back. The window is
     /// already in samples: the compiler resolves `bars` against the song's
@@ -807,13 +813,9 @@ impl NodeSpec {
                 r.set_mix(1.0); // wet-only for sends
                 NodeKind::Reverb(r)
             }
-            NodeSpec::Hall { size, damp, low, depth, predelay } => {
+            NodeSpec::Hall { .. } => {
                 let mut h = Box::new(Hall::new());
-                h.set_room_size(size);
-                h.set_damping(damp);
-                h.set_low(low);
-                h.set_mod(depth);
-                h.set_pre_delay(predelay);
+                self.set_hall(&mut h);
                 NodeKind::Hall(h)
             }
             NodeSpec::Output => NodeKind::Output,
@@ -838,6 +840,20 @@ impl NodeSpec {
                 NodeKind::Delay(d)
             }
             _ => self.instantiate(),
+        }
+    }
+
+    /// Everything a `hall(...)` is written with, onto a hall.
+    fn set_hall(&self, h: &mut Hall) {
+        if let NodeSpec::Hall { size, damp, low, depth, predelay, attack, air, grain } = *self {
+            h.set_room_size(size);
+            h.set_damping(damp);
+            h.set_low(low);
+            h.set_mod(depth);
+            h.set_pre_delay(predelay);
+            h.set_attack(attack);
+            h.set_air(air);
+            h.set_grain(grain);
         }
     }
 
@@ -2829,13 +2845,9 @@ impl NodeKind {
                 spec.set_delay(d, 120.0);
             }
             (NodeKind::Capture(c), NodeSpec::Capture { .. }) => c.reset(),
-            (NodeKind::Hall(h), NodeSpec::Hall { size, damp, low, depth, predelay }) => {
+            (NodeKind::Hall(h), NodeSpec::Hall { .. }) => {
                 h.reset();
-                h.set_room_size(*size);
-                h.set_damping(*damp);
-                h.set_low(*low);
-                h.set_mod(*depth);
-                h.set_pre_delay(*predelay);
+                spec.set_hall(h);
             }
             (NodeKind::Tape(t), NodeSpec::Tape { set, seed }) => t.renew(*set, *seed),
             (NodeKind::Chorus(c), NodeSpec::Chorus { mix, rate, depth, delay, bbd }) => {
@@ -2966,7 +2978,26 @@ mod renew_tests {
         renews_like_new(NodeSpec::Capture { samples: 4_000, start_samples: 0, speed: 0.5, reverse: true, mix: 1.0 });
         renews_like_new(NodeSpec::Chorus { mix: 0.5, rate: 1.2, depth: 5.0, delay: 25.0, bbd: 0.0 });
         renews_like_new(NodeSpec::Chorus { mix: 0.5, rate: 0.5, depth: 1.8, delay: 3.5, bbd: 0.7 });
-        renews_like_new(NodeSpec::Hall { size: 0.7, damp: 0.4, low: 0.3, depth: 0.8, predelay: 12.0 });
+        renews_like_new(NodeSpec::Hall {
+            size: 0.7,
+            damp: 0.4,
+            low: 0.3,
+            depth: 0.8,
+            predelay: 12.0,
+            attack: 0.0,
+            air: 0.0,
+            grain: 0.0,
+        });
+        renews_like_new(NodeSpec::Hall {
+            size: 0.7,
+            damp: 0.4,
+            low: 0.3,
+            depth: 0.8,
+            predelay: 12.0,
+            attack: 120.0,
+            air: 0.7,
+            grain: 0.6,
+        });
         renews_like_new(NodeSpec::Saturator { drive: 2.0 });
         renews_like_new(NodeSpec::Tape { set: crate::effects::tape::Settings::new(0.8, [None; 6]), seed: 7 });
         renews_like_new(NodeSpec::ParamEq { band: Band::Bell, freq: 300.0, gain_db: -6.0, q: 2.0 });

@@ -75,6 +75,28 @@ fn the_send_reverb_holds_210_kb() {
     assert!((200.0..=216.0).contains(&at_44100), "a hall holds {kb:.0} KB, which is {at_44100:.0} KB at 44.1 kHz");
 }
 
+/// `air` and `grain` hold nothing a plain hall does not (their numbers are
+/// in the hall itself, a few hundred bytes); an `attack` is paid for when one is
+/// asked for and not before: its line, 300 ms a side, 103 KB at 44.1 kHz.
+#[test]
+fn only_an_attack_costs_a_hall_memory() {
+    use tatum_core::effects::hall::Hall;
+    let shaped = |attack: f32, air: f32, grain: f32| {
+        held_while(|| {
+            let mut h = Box::new(Hall::new());
+            h.set_attack(attack);
+            h.set_air(air);
+            h.set_grain(grain);
+            h
+        })
+    };
+    let plain = shaped(0.0, 0.0, 0.0);
+    assert_eq!(shaped(0.0, 1.0, 1.0), plain, "air and grain took memory");
+    let line = (shaped(20.0, 0.0, 0.0) - plain) as f32 / 1024.0 * 44_100.0 / tatum_core::SAMPLE_RATE;
+    assert!((100.0..=106.0).contains(&line), "an attack holds {line:.0} KB at 44.1 kHz");
+    assert_eq!(shaped(20.0, 0.0, 0.0), shaped(300.0, 1.0, 1.0), "a longer attack took more");
+}
+
 #[test]
 fn the_slowest_tempo_counts_the_tempo_knob() {
     let song = |midi: &str| {

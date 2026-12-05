@@ -143,3 +143,56 @@ fn a_tape_on_the_master_still_fits() {
         assert!(used < 0.5, "{n} with a tape: the median block took {:.0}% of the callback budget", used * 100.0);
     }
 }
+
+/// Nanoseconds a sample of a hall takes with noise going through it: the
+/// best of five runs of two seconds.
+fn hall_ns(set: impl Fn(&mut tatum_core::effects::hall::Hall)) -> f64 {
+    let n = (2.0 * tatum_core::SAMPLE_RATE) as usize;
+    (0..5)
+        .map(|_| {
+            let mut h = tatum_core::effects::hall::Hall::new();
+            h.set_room_size(0.8);
+            set(&mut h);
+            let (mut seed, mut sum) = (7u32, 0.0f32);
+            let t = Instant::now();
+            for _ in 0..n {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let x = (seed >> 8) as f32 / 8_388_608.0 - 1.0;
+                let (l, r) = h.process(x, -x);
+                sum += l + r;
+            }
+            std::hint::black_box(sum);
+            t.elapsed().as_secs_f64() * 1e9 / n as f64
+        })
+        .fold(f64::MAX, f64::min)
+}
+
+/// The hall with `attack`, `air` and `grain` all on, as the reverb of a song
+/// that sends a lot to it: the song still has the same room to spare. What a
+/// sample of one hall costs, plain and with everything on, is printed.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "release only: debug is ~5x slower than the build you would play with")]
+fn the_hall_with_every_shape_on_still_fits() {
+    println!();
+    let (plain, shaped) = (
+        hall_ns(|_| {}),
+        hall_ns(|h| {
+            h.set_attack(300.0);
+            h.set_air(1.0);
+            h.set_grain(1.0);
+        }),
+    );
+    let budget = 1e9 / tatum_core::SAMPLE_RATE as f64;
+    println!(
+        "one hall: {plain:.0} ns a sample plain ({:.2}% of a sample's time), {shaped:.0} ns with attack, air and grain ({:.2}%)",
+        plain / budget * 100.0,
+        shaped / budget * 100.0
+    );
+    let p = "../examples/dub_techno.synth";
+    let src = std::fs::read_to_string(p).unwrap_or_else(|e| panic!("{p}: {e}"));
+    // Its own `reverb` line comes later and writes neither of the three.
+    let before = report_source("dub_techno", p, &src);
+    let used = report_source("  its reverb, all on", p, &format!("reverb attack=300 air=100% grain=100%\n{src}"));
+    println!("attack, air and grain on the send's reverb take {:+.2}% of the budget more", (used - before) * 100.0);
+    assert!(used < 0.5, "with every shape on: the median block took {:.0}% of the callback budget", used * 100.0);
+}
