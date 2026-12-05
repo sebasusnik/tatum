@@ -761,6 +761,54 @@ track b { play q using tick level 0.4 out > drums }
 master { in > highpass(25hz, 0.011) > mono(120hz) > glue(50%) > out }
 "#;
 
+const CHORUS: &str = r#"
+tempo 130
+bus pads
+pads { in > chorus(0.5, rate=0.5hz, depth=1.85ms, delay=3.5ms, bbd=50%) > out }
+instrument pad {
+  osc saw(110) as a
+  a > lowpass(3000hz, 0.1) as f
+  f > adsr(0.01, 0.2, 0.7, 0.2) as amp
+  amp > chorus(0.4, rate=3hz, depth=1ms, bbd=100%) as ch
+  ch > out
+}
+instrument wide {
+  osc saw(220, pan=0.5) as a
+  a > adsr(0.01, 0.2, 0.7, 0.2) as amp
+  amp > chorus(0.4, rate=0.8hz, depth=8ms, bbd=30%) as ch
+  ch > out
+}
+pattern p { [A2 C3 E3] ... [F2 A2 C3] ... }
+pattern q { E4 G4 A4 C5 }
+track a { play p using pad level 0.4 out > pads }
+track b { play q using wide level 0.3 out > chorus(0.3, bbd=80%) > master }
+"#;
+
+/// The chorus with its arguments and its bucket-brigade character: on a bus,
+/// on a track's chain and inside a voice (made new on every note), one
+/// channel and two. Nothing is allocated while they play.
+#[test]
+fn the_chorus_never_allocates() {
+    let mut engine = SongEngine::from_source(CHORUS).expect("compiles");
+    engine.start();
+    let mut l = [0.0f32; BLOCK_SIZE];
+    let mut r = [0.0f32; BLOCK_SIZE];
+    for _ in 0..64 {
+        engine.process_block_stereo(&mut l, &mut r);
+    }
+    reset();
+    counting(true);
+    let mut heard = false;
+    for _ in 0..6000 {
+        engine.process_block_stereo(&mut l, &mut r);
+        heard |= l.iter().any(|v| *v != 0.0);
+    }
+    counting(false);
+    let n = allocs();
+    assert_eq!(n, 0, "the chorus allocated {} times over 6000 blocks", n);
+    assert!(heard, "rendered silence, so the test proved nothing");
+}
+
 /// `glue` on the master, on a bus and inside a voice (made new on every
 /// note), and `mono` on the master: nothing is allocated while they play.
 #[test]
