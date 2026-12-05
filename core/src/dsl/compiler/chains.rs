@@ -114,6 +114,15 @@ pub(super) fn compile_scene(
                 )));
             }
         }
+        // Which track chokes which is wired once, like the chains.
+        if let Some(d) = defaults {
+            if track_def.choke.is_some() && track_def.choke != d.choke {
+                return Err(CompileError::new(format!(
+                    "scene '{}': track '{}' cannot set `choke` in a scene. It holds for the whole song; write it in the top-level `track {}` block.",
+                    scene.name, track_def.name, track_def.name
+                )));
+            }
+        }
         tracks.push(t);
     }
 

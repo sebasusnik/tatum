@@ -175,7 +175,7 @@ impl SongEngine {
     /// nothing is what lets its voices run out, and an idle muted track is
     /// skipped whole by the render loop.
     pub(super) fn trigger_instrument(&self, ti: usize) -> usize {
-        if self.tracks[ti].level <= 0.0 && !self.tracks[ti].is_sc_source {
+        if self.tracks[ti].level <= 0.0 && !self.tracks[ti].is_sc_source && self.tracks[ti].chokes.is_none() {
             return usize::MAX;
         }
         self.tracks[ti].instrument_idx

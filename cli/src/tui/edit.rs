@@ -135,8 +135,8 @@ fn bump(
 }
 
 /// Words that end a `play` clause: the track's other options.
-const OPTIONS: [&str; 10] =
-    ["using", "level", "pan", "gate", "velocity", "delay_send", "reverb_send", "sidechain", "arp", "out"];
+const OPTIONS: [&str; 11] =
+    ["using", "level", "pan", "gate", "velocity", "delay_send", "reverb_send", "sidechain", "arp", "choke", "out"];
 
 /// `text` with `track`'s `play` clause set to `clause`. `current` is what the
 /// track plays now, for a file that does not define the track itself.

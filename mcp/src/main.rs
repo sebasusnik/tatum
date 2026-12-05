@@ -235,7 +235,7 @@ fn tool_definitions() -> Vec<Value> {
         }),
         json!({
             "name": "tatum_params",
-            "description": "Parameter registry. module = bass|fm|keys|beats gives every valid module parameter with range, default, option names and meaning; module = track gives the track options (level, pan, gate, sends, sidechain, arp, out); module = fx gives every effect and graph node with its arguments and options. This is the only source of valid names.",
+            "description": "Parameter registry. module = bass|fm|keys|beats gives every valid module parameter with range, default, option names and meaning; module = track gives the track options (level, pan, gate, sends, sidechain, arp, choke, out); module = fx gives every effect and graph node with its arguments and options. This is the only source of valid names.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

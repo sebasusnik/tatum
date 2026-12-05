@@ -508,6 +508,9 @@ pub struct Instrument {
     /// Notes started so far: the hit number a drum node with `vary=` sways
     /// by, and a `rand` or a `dust` draws from.
     hits: u32,
+    /// A note was struck since [`Self::take_struck`] last asked: what a
+    /// track that chokes another goes by.
+    struck: bool,
     /// Samples since the start: where a `wander` is on its curve. The song
     /// engine sets it to the song's own count, so it runs on while the
     /// track is not rendered; alone, an instrument counts what it plays.
@@ -543,8 +546,26 @@ impl Instrument {
             staged_env_depth: None,
             staged_resonance: None,
             hits: 0,
+            struck: false,
             clock: 0,
             bpm: 0.0,
+        }
+    }
+
+    /// True once for every sample a note was struck on, a slide not counted.
+    pub fn take_struck(&mut self) -> bool {
+        core::mem::take(&mut self.struck)
+    }
+
+    /// Choked, as an open hat is by the closed one: every voice that has
+    /// sounded fades out over the 4 ms a stolen voice does, where it is, and
+    /// is nobody's note any more. A note struck on this very sample has not
+    /// sounded yet and plays whole, and so does every note after it.
+    pub fn choke(&mut self) {
+        for voice in self.voices.iter_mut() {
+            if voice.sounding() && voice.age > 0 {
+                voice.steal();
+            }
         }
     }
 
@@ -577,6 +598,7 @@ impl Instrument {
 
     /// Strike `note` from `source`: its note-off has to come from the same one.
     pub fn note_on_from(&mut self, note: u8, velocity: f32, source: Source) {
+        self.struck = true;
         // At the limit, a voice gives way: of those already releasing the
         // quietest, else the oldest (the first of the oldest). It is not cut:
         // it fades out where it is while the note starts in another voice.
@@ -1001,6 +1023,7 @@ impl Instrument {
         }
         // The next play counts its hits from the top, as a render does.
         self.hits = 0;
+        self.struck = false;
         self.clock = 0;
         self.side_floor.reset();
     }
