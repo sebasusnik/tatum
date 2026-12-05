@@ -527,6 +527,10 @@ pub struct ChordStep {
     pub notes: Vec<NoteStep>,
     pub velocity: Option<f32>, // shared velocity (overrides individual if set)
     pub plock: PLock,
+    /// Set when a bare token that is also a note of the top octaves (`E7`,
+    /// `Eb9`: no `/octave` after it) was read as a chord symbol: the token as
+    /// written. Only the design lint reads it.
+    pub bare_symbol: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
