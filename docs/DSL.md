@@ -653,10 +653,11 @@ Two ways to get ambience, usable together:
 - **Buses**: a `bus` with its own chain (`reverb { in > reverb(0.55) > out }`, or
   `room { in > hall(0.5) > out }` for the hall) that tracks route into with `out > reverb`. Use a bus when different tracks need different
   ambience, or to compress a group (`drums` above).
-- **Not inside an instrument**: a `hall()` (or a `reverb()`) in an `instrument` graph is one
+- **Not inside an instrument**: a `hall()` in an `instrument` graph is one
   reverb per voice -- sixteen halls made with the instrument, 3.4 MB of it whatever it
   plays, each sounding voice running its own -- and its tail is cut when the note's
-  envelope ends, since the voice ends there. Put it after the track's `out`, on a bus or
+  envelope ends, since the voice ends there. A `reverb()` there is the same shape on a
+  smaller scale (about 0.1 MB a voice, so no warning), with the same cut tail. Put it after the track's `out`, on a bus or
   on the send, where one reverb serves the whole part and the tail rings out.
 
 ## Scenes and arrangement
