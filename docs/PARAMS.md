@@ -155,6 +155,7 @@ the top-level track with the same name; unset options are inherited.
 | `reverb_send` | 0.0..1.0 | 0.0 | Amount into the global reverb |
 | `sidechain` | 0.0..1.0 | global `sidechain` | How much the kick ducks this track; only acts in scenes that have a beats track |
 | `arp` | up | down | updown | off, rate=4|8|16|32, gate=0.1..1, octaves=1..4 | none | Arpeggiate the held notes; a scene can add, change or turn it off |
+| `choke` | the name of a track that plays an `instrument` | none | Every note of this track fades out, in 4 ms, what that track is sounding: a closed hat cutting an open one. Both play an `instrument`; top-level tracks only |
 | `out` | `> node(...) > ... > master` or `> <bus>` | `> master` | Insert chain and destination; see effects and nodes |
 
 ## effects and nodes

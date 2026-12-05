@@ -577,6 +577,8 @@ pub struct TrackDef {
     pub sidechain: Option<f32>,           // per-track sidechain amount (overrides global)
     pub sidechain_source: Option<String>, // what ducks it; None = the global source
     pub arp: Option<ArpDef>,              // `arp up rate=16 gate=0.6 octaves=2`, `arp off`
+    /// `choke open`: a note of this track cuts what track `open` is sounding.
+    pub choke: Option<String>,
 }
 
 /// A change made to a pattern on the `play` line. Each works on the

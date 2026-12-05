@@ -164,6 +164,9 @@ impl SongEngine {
                 if i < self.instruments.len() && j < old.instruments.len() {
                     core::mem::swap(&mut self.instruments[i], &mut old.instruments[j]);
                     self.instruments[i].set_bpm(self.tempo);
+                    // A strike nobody asked about in the old song is not
+                    // one of this song's: it chokes nothing here.
+                    self.instruments[i].take_struck();
                 }
             }
         }
