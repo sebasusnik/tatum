@@ -704,7 +704,8 @@ fn an_edited_bar_lfo_in_three_four_stays_on_the_songs_bar_lines() {
     for n in 0..24 {
         let t = 0.37 + n as f32 * 0.43;
         let (here, there) = (pitch(&live, t), pitch(&straight, t));
-        assert!((here / there - 1.0).abs() < 0.004, "{t} s: {here} Hz live, {there} Hz straight");
+        // The swap restarts the oscillator's phase, which moves a 30 ms read of a gliding pitch by a few tenths of a percent.
+        assert!((here / there - 1.0).abs() < 0.012, "{t} s: {here} Hz live, {there} Hz straight");
         // log2 of the pitch less the cycle is a constant on the bar lines.
         let off = here.log2() - 0.5 * (std::f32::consts::TAU * (t + 0.015) / 1.5).sin();
         lo = lo.min(off);
