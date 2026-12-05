@@ -89,6 +89,23 @@ impl SongInstrument {
         }
     }
 
+    /// True once after a note was struck on a graph instrument; a built-in
+    /// module never says so, and chokes nothing.
+    pub(super) fn take_struck(&mut self) -> bool {
+        match self {
+            Self::Graph(inst) => inst.take_struck(),
+            _ => false,
+        }
+    }
+
+    /// Fade out what a graph instrument is sounding; see
+    /// [`Instrument::choke`].
+    pub(super) fn choke(&mut self) {
+        if let Self::Graph(inst) = self {
+            inst.choke();
+        }
+    }
+
     pub(super) fn note_off(&mut self, note: u8) {
         match self {
             Self::Graph(inst) => inst.note_off(note),

@@ -257,6 +257,23 @@ impl SongEngine {
                     }
                 }
             }
+
+            // `choke`: a track that struck a note on this sample fades out
+            // what the track it names was sounding. A note that track struck
+            // on the same sample has not sounded yet and is left alone.
+            if self.any_choke {
+                for ti in 0..track_count {
+                    let Some(target) = self.tracks[ti].chokes else { continue };
+                    let struck =
+                        self.instruments.get_mut(self.tracks[ti].instrument_idx).is_some_and(|i| i.take_struck());
+                    if struck {
+                        let choked = self.tracks[target].instrument_idx;
+                        if let Some(i) = self.instruments.get_mut(choked) {
+                            i.choke();
+                        }
+                    }
+                }
+            }
         }
 
         // A muted track with nothing left ringing costs nothing: no voices, no
@@ -267,7 +284,10 @@ impl SongEngine {
             // A ghost kick -- `level 0` but feeding the sidechain so it ducks the
             // mix without being heard -- is a real idiom, and it has to keep
             // running. Muting the fader does not mute the trigger.
-            let muted = self.tracks[ti].active && self.tracks[ti].level <= 0.0 && !self.tracks[ti].is_sc_source;
+            let muted = self.tracks[ti].active
+                && self.tracks[ti].level <= 0.0
+                && !self.tracks[ti].is_sc_source
+                && self.tracks[ti].chokes.is_none();
             // Pulling the fader releases what is held, the way a mute does.
             // Without this a tied note never ends: the tie branch extends the
             // gate every step whether or not the track fired the note, so a

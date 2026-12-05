@@ -104,6 +104,10 @@ pub(super) struct TrackPlayback {
     /// This track's own envelope, maintained only when something ducks against it.
     pub(super) sc_env: f32,
     pub(super) is_sc_source: bool,
+    /// `choke <track>`: the track a note of this one fades out. Such a track
+    /// goes on striking with its fader down, as a sidechain source does, so
+    /// what it chokes sounds the same soloed as in the mix.
+    pub(super) chokes: Option<usize>,
     /// Level, pan and sends as they are heard, gliding to the values above.
     pub(super) heard: Heard,
     /// The sidechain amount as heard, gliding to what the scene asks for.

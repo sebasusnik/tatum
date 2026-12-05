@@ -46,7 +46,8 @@ const FIRST: &[&str] = &[
 ];
 
 /// Parameters a knob reaches on a node of a chain, the ones `auto` sweeps.
-const NODE_PARAMS: &[&str] = &["cutoff", "drive", "tilt", "eq_low", "eq_mid", "eq_high", "gain", "comp_threshold"];
+const NODE_PARAMS: &[&str] =
+    &["cutoff", "drive", "tilt", "eq_low", "eq_mid", "eq_high", "gain", "comp_threshold", "morph"];
 
 /// Everything a knob can be put on for `track`, the likeliest first.
 pub fn targets(song: &Song, track: &str) -> Vec<Target> {
@@ -81,7 +82,9 @@ pub fn targets(song: &Song, track: &str) -> Vec<Target> {
         for node in &tdef.routing {
             let Some(label) = &node.label else { continue };
             for p in NODE_PARAMS {
-                if tatum_core::midi::node_kinds_for(p).contains(&node.kind.as_str()) {
+                if tatum_core::midi::node_kinds_for(p).contains(&node.kind.as_str())
+                    && tatum_core::dsl::compiler::chain_node_takes(&node.kind, &node.params, p)
+                {
                     let words = format!("{} {} {}", track, label, p);
                     if !out.iter().any(|t| t.words == words) {
                         out.push(Target { words, doc: format!("{} on the {} in its chain", p, node.kind) });
@@ -305,5 +308,29 @@ mod tests {
         assert!(t.contains(&"acid level".to_string()));
         assert!(t.contains(&"acid lp cutoff".to_string()));
         assert!(t.contains(&"acid lp wet".to_string()));
+    }
+
+    #[test]
+    fn an_svf_in_the_chain_offers_its_morph() {
+        let song = tatum_core::dsl::parse(
+            "module bass acid { cutoff 500hz }\npattern p { 1 - - - }\n\
+             track acid { play p using acid out > svf(900hz, 0.4) as f > master }\n",
+        )
+        .unwrap();
+        let t: Vec<String> = targets(&song, "acid").into_iter().map(|t| t.words).collect();
+        assert!(t.contains(&"acid f cutoff".to_string()));
+        assert!(t.contains(&"acid f morph".to_string()), "{t:?}");
+    }
+
+    #[test]
+    fn a_bandpass_svf_does_not_offer_morph() {
+        let song = tatum_core::dsl::parse(
+            "module bass acid { cutoff 500hz }\npattern p { 1 - - - }\n\
+             track acid { play p using acid out > svf(bandpass, 900hz, 0.6) as f > master }\n",
+        )
+        .unwrap();
+        let t: Vec<String> = targets(&song, "acid").into_iter().map(|t| t.words).collect();
+        assert!(t.contains(&"acid f cutoff".to_string()), "{t:?}");
+        assert!(!t.contains(&"acid f morph".to_string()), "{t:?}");
     }
 }

@@ -283,6 +283,7 @@ impl SongEngine {
                     sc_source: None,
                     sc_env: 0.0,
                     is_sc_source: false,
+                    chokes: t.choke.as_deref().and_then(|name| song.tracks.iter().position(|o| o.name == name)),
                     heard: Heard {
                         left: t.level * pan_l,
                         right: t.level * pan_r,
@@ -393,6 +394,7 @@ impl SongEngine {
             humanize_timing,
             timing_rng: Rng::new(7919),
             master_level: 0.8,
+            any_choke: song.tracks.iter().any(|t| t.choke.is_some()),
             sidechain_amount,
             sc_envelope: 0.0,
             sc_curve: [0.0; BLOCK_SIZE],

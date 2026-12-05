@@ -198,6 +198,35 @@ pub fn compile(song: &Song) -> CompileResult<CompiledSong> {
         }
     }
 
+    // 4c. `choke <track>` names a track of the song, and both ends play an
+    // `instrument`: a kit's open hat is already cut by its closed one, and
+    // the other modules have nothing that fades a voice where it is.
+    for t in &song.tracks {
+        let Some(target) = &t.choke else { continue };
+        let Some(other) = song.tracks.iter().find(|o| &o.name == target) else {
+            errors.push(CompileError::new(format!(
+                "track '{}': choke '{}' names no track (tracks: {})",
+                t.name,
+                target,
+                song.tracks.iter().map(|o| o.name.as_str()).collect::<Vec<_>>().join(", ")
+            )));
+            continue;
+        };
+        for end in [t, other] {
+            let graph = instrument_names
+                .iter()
+                .position(|n| n == &end.using_instrument)
+                .is_none_or(|i| instruments[i].as_graph().is_some());
+            if !graph {
+                errors.push(CompileError::new(format!(
+                    "track '{}': choke '{}' needs both tracks to play an `instrument`, and '{}' plays the module '{}'. A `beats` kit needs none: its `hat` already cuts its `openhat`",
+                    t.name, target, end.name, end.using_instrument
+                )));
+                break;
+            }
+        }
+    }
+
     // 5. Compile master. A `limiter` in it is left out: the engine's output
     // stage limits every song on its true peak, after it and after the gain
     // that levels the song, so one here could only limit a level that is

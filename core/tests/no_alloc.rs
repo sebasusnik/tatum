@@ -175,7 +175,8 @@ track kick { play four using deep }
 
 /// The rest of the kit as nodes, every one swaying: a `tom` (the kick's
 /// state), a `hat`, a `snare` and a `clap` are each made again on every hit,
-/// by the hit's number, in the box their voice already has.
+/// by the hit's number, in the box their voice already has. The closed hat
+/// chokes the open one: a fade in the voice it is in.
 #[test]
 fn the_drum_nodes_never_allocate() {
     let src = r#"
@@ -194,7 +195,7 @@ pattern four  { C3 - - -  C3 - - -  C3 - - -  C3 - - - }
 pattern eight { C3 - C3 -  C3 - C3 -  C3 - C3 -  C3 C3 C3 C3 }
 pattern back  { - - - -  C3 - - -  - - - -  C3 - - C3 }
 track tom   { play four using low }
-track hat   { play eight using tick }
+track hat   { play eight using tick choke open }
 track open  { play back using ring }
 track snare { play back using crack }
 track clap  { play back using room }
