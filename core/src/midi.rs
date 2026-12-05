@@ -982,6 +982,27 @@ fn default_span(song: &Song, target: &str) -> Option<Span> {
         .then(|| Span::two(1.0, node_param_limits("drive").1, false))
 }
 
+/// What a chain node's text gives for `param`. `morph` is its own argument:
+/// the one written as `morph=`, else its default of 0 (lowpass); the other
+/// parameters keep reading the node's first number, as before.
+fn node_text_value(params: &[Param], param: &str) -> Option<f32> {
+    if param == "morph" {
+        return Some(
+            params
+                .iter()
+                .find_map(|p| match p {
+                    Param::Named(k, v) if k == "morph" => Some(*v),
+                    _ => None,
+                })
+                .unwrap_or(0.0),
+        );
+    }
+    params.iter().find_map(|p| match p {
+        Param::Float(v) => Some(*v),
+        _ => None,
+    })
+}
+
 /// The value `target` has in the text, where the text gives it one. A knob
 /// forgets what it was turned to when this changes: the text was edited on
 /// purpose, and the edit should be what plays.
@@ -1004,19 +1025,11 @@ pub fn text_value(song: &Song, target: &str) -> Option<f32> {
         [t, label, param] if *t != "master" && *param != "wet" => {
             let def = song.tracks.iter().find(|d| &d.name == t)?;
             let node = def.routing.iter().find(|n| n.label.as_deref() == Some(*label))?;
-            let _ = param;
-            node.params.iter().find_map(|p| match p {
-                Param::Float(v) => Some(*v),
-                _ => None,
-            })
+            node_text_value(&node.params, param)
         }
         ["master", label, param] => {
             let node = song.master.as_ref()?.chain.iter().find(|n| n.label.as_deref() == Some(*label))?;
-            let _ = param;
-            node.params.iter().find_map(|p| match p {
-                Param::Float(v) => Some(*v),
-                _ => None,
-            })
+            node_text_value(&node.params, param)
         }
         [module, param] => module_named(song, module)?.params.iter().find(|p| &p.name == param).map(|p| p.value),
         _ => None,

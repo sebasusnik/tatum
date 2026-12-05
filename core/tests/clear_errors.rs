@@ -196,5 +196,9 @@ fn a_named_keyword_argument_may_be_followed_by_a_comma() {
     let src = with_node("vowel(a, mix=0.25, bars=2)");
     let song = dsl::parse(&src).unwrap();
     let node = song.instruments[0].nodes.iter().find(|n| n.kind == "vowel").unwrap();
-    assert!(node.params.iter().any(|p| matches!(p, dsl::ast::Param::Named(n, _) if n == "mix")), "{:?}", node.params);
+    assert!(
+        node.params.iter().any(|p| matches!(p, dsl::ast::Param::Named(n, v) if n == "mix" && (*v - 0.25).abs() < 1e-6)),
+        "{:?}",
+        node.params
+    );
 }
