@@ -834,6 +834,59 @@ fn the_master_bus_never_allocates() {
     assert!(heard, "rendered silence, so the test proved nothing");
 }
 
+/// A live edit of the master chain and of a bus's chain, with a `glue` in
+/// each: the new chains are built outside the count, and the handover, where
+/// each glue takes over from the old one (and, on the master, finds the
+/// scale of the sound behind the filter turned and the `gain` written in
+/// front of it by listening for a second), allocates nothing.
+#[test]
+fn a_live_edit_of_a_chain_with_glue_never_allocates() {
+    use tatum_core::live::{Applied, LivePlanner, LivePlayer};
+
+    let mut planner = LivePlanner::new();
+    let mut player = LivePlayer::new();
+    assert_eq!(player.apply(planner.plan(MASTER_BUS, player.generation()).expect("compiles")), Applied::Loaded);
+    player.start();
+    let mut l = [0.0f32; BLOCK_SIZE];
+    let mut r = [0.0f32; BLOCK_SIZE];
+    for _ in 0..64 {
+        player.process(&mut l, &mut r);
+    }
+    let edit = MASTER_BUS
+        .replace(
+            "highpass(25hz, 0.011) > mono(120hz) > glue(50%)",
+            "highpass(30hz, 0.011) > mono(120hz) > gain(0.5) > glue(50%)",
+        )
+        .replace("glue(60%, hp=0)", "glue(70%, hp=0)");
+    assert_ne!(edit, MASTER_BUS);
+    let plan = planner.plan(&edit, player.generation()).expect("compiles");
+
+    reset();
+    counting(true);
+    assert_eq!(player.apply(plan), Applied::Queued);
+    let mut swaps = 0;
+    let mut blocks = 0;
+    while swaps < 1 && blocks < 4000 {
+        if player.process(&mut l, &mut r).is_some() {
+            swaps += 1;
+        }
+        blocks += 1;
+    }
+    // The glue behind the edit finds its scale over the next second of
+    // sound: that, and the old engine's retirement, inside the count.
+    let mut heard = false;
+    for _ in 0..600 {
+        player.process(&mut l, &mut r);
+        heard |= l.iter().any(|v| *v != 0.0);
+    }
+    counting(false);
+    assert_eq!(swaps, 1, "the swap must land");
+    let n = allocs();
+    assert_eq!(n, 0, "a live edit of the chains with glue allocated {} times", n);
+    assert!(heard, "rendered silence, so the test proved nothing");
+    while player.take_retired().is_some() {}
+}
+
 const DUB_DELAY: &str = r#"
 tempo 126
 scale A minor

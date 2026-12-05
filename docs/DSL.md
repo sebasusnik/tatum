@@ -598,17 +598,34 @@ master { in > highpass(25hz) > mono(120hz) > glue(50%) > highshelf(10khz, 1.5db)
   never more than `8 dB * amount`. It adds no makeup: the engine levels the song after it.
   `glue(50%, wet=0.5)` is parallel compression. What it does not do: it does not make the
   song louder or lower its peaks (with a 30 ms attack the peak over the loudness goes *up*
-  a few tenths of a dB), and the first hit of a drop after a quiet opening is held about a
-  dB more than the ones after it while the reference catches up (never over the range).
+  a few tenths of a dB), and the first hit of a drop after an opening with no hit in it
+  (quiet, steady, or a riser) is held more than the ones after it while the reference
+  catches up: 0.5 dB more at `50%`, 1.2 at `100%`, never over the range.
   From a cold start -- the song's first sound, a `glue` whose `wet` comes up from 0, a
   chain made new -- the reference is the mean of the first fifth of a second of sound, up
   or down, and only from there the loudest-lately rule: a song that opens on a kick is
   taken in its third bar as it is a minute in (2.77 against 2.78 dB at the most at 50%,
   1.09 against 1.11 on average; the first bar 2.70 and 0.75), and the first hit itself
-  loses about a dB. The other side of that: a sound that rises from nothing at the start
-  -- a fade-in, a pad's slow attack -- stands over the level so far all the way up, and is
-  taken close to the range while it rises (a two-second fade of a steady bed at `50%`: up
-  to 3.7 dB of the 4, where the bed once there takes 1.6).
+  loses about a dB. A sound that rises from nothing at the start -- a fade-in, a pad's
+  slow attack -- is its own reference all the way up, as the first hit is: while its level
+  goes on up without a pause, the level it has reached is what the glue works against, so
+  the rise is taken as the same sound steady is and no more (a pad chord brought up over
+  two bars at `50%`: within 0.5 dB of what it takes once there, on average the same; read
+  against the fifth of a second behind it, it was held up to 1.8 dB more, 0.9 on average,
+  and a plain two-second fade at 3.7 dB of the 4 where steady is 1.6). A rise is known by
+  the mean of a fifth of a second going up 3% every 50 ms for 100 ms, and 1 dB in all:
+  3 dB a second or more is a rise in any sound and at any sample rate, under 2.6 it is not
+  one (and is held 0.3 dB more than steady at the most), and between the two it depends on
+  the sound. A hit that lands on a rise ends it: the kick of the drop a riser leads to is
+  read against what the riser had reached, as the first kick after a steady opening is
+  (3.25 dB at `50%` where a settled kick loses 2.78, 6.75 against 5.58 at `100%`), and
+  the second kick as any other; so is an attack faster than 60 dB a second once the rise
+  is known. What is left of it:
+  the first 150 ms of sound, which is what it takes to tell a rise from a hit, are read as
+  before and let go over the release (up to 3.6 dB for 0.4 s, on a sound still 14 dB or
+  more under where it is going); and a fade of *hits* is not a rise: each kick of a
+  loop that fades in stands over the quieter one before it (a loop that comes up 60 dB in
+  two seconds: 3.8 dB off its kicks against 2.8 settled; over eight seconds, 3.0).
 - **`mono(freq)`**: everything under `freq` to the middle. A chorus on a pad or the send
   reverb can leave the two speakers apart in the lows (the liquid kit: side 15 dB under mid
   below 120 Hz, 8 dB at 125 Hz), which a club's subs and a mono phone do not play back. The
@@ -626,12 +643,48 @@ A live edit of the master chain or of a bus's chain makes a new chain; its `glue
 on from what the old one held (the first `glue` from the first, the second from the
 second, wherever they now stand), so turning `glue(40%)` into `glue(60%)` moves the level
 over the attack and does not step it, and neither does writing a `highpass(25hz)` in front
-of it. An edit of its own `hp=` changes what it hears: it keeps what it is taking and
-measures the song again from a cold start (`hp=0` to `hp=120` on a kick loop at `50%`: the
-bar after the edit takes 2.70 dB at the most against 2.79 settled; carried over, the old
-reference left it at 2.13 for bars). A node written in front of it that moves the level
-(a `gain`, an eq cut) it cannot tell from the song getting louder or quieter: a cut is read
-as a quieter song, and the glue takes less until its reference comes down. A `mono`
+of it. What happens to its reading of the song depends on what the edit did to the steps
+in front of it in its chain, as they are written:
+- **They are as they were** (the edit was of a node *after* the glue, of the glue's own
+  amount, ratio, attack or release, or of nothing in this chain): the glue carries over
+  whole. Nothing is measured and nothing moves, whatever stands in front, an eq, an echo
+  or another glue: edit in a break, and the break is still under the drop's reference.
+- **A `gain` was written in, taken out or turned** (alone, or with eqs, filters and `mono`
+  between it and the glue): the glue carries over whole and is put on the new scale by
+  the ratio as written. `gain(0.5)` written in is the same glue 6 dB down from the first
+  sample (0.002 dB), on a kick, between two or in a break. (With the old reference carried
+  as it was, a kick loop had 1.33 dB at the most against 2.78 and was short for twenty
+  bars.) A `gain` with a `saturate`, a `clip`, a compressor, an echo or a first `glue`
+  between it and the glue is not this case but the next: 6 dB more into those is not 6 dB
+  more out of them.
+- **Anything else in front was written in, taken out or turned** (an eq, a filter, a
+  saturator, an echo, the first of two glues): the sound arrives on another scale and the
+  glue reads its scale again. It knows what the old nodes did to the level of what
+  entered the chain, listens for the next second of sound to learn what the new ones do,
+  reads the song by the ratio of the two meanwhile, and then holds its reference on the
+  new scale. How good that is depends on what plays in that second. Where the node does
+  the same to everything in the glue's band it is exact (a subsonic highpass turned from
+  25 to 30 Hz: within 0.05 dB of the glue with no edit). Behind an eq, a filter in the
+  band, a saturator, an echo or another glue, the ratio is that of the second it was
+  read on, and the music of another second is not the same: a highpass at 300 Hz written
+  in during a break leaves the drop 0.7 dB short at `50%` and 1.4 at `100%` (1.2 and 2.1
+  with the reference carried as it was), 0.2 and 0.4 six bars on; a highpass at 1 kHz
+  that was already there, when another node in front of the glue is turned in the break,
+  1.0 and 1.45; behind a feedback echo with silence between the hits, 0.2 to 0.55 and
+  0.3 to 0.7 for ten seconds. So: up to about 1 dB short at `50%` and 1.5 at `100%` for
+  some bars (the reference comes back at 4.3 dB every 20 s), never a step, and in the
+  groove at most 0.9 dB more on the hit after the edit. To avoid it, edit such a chain
+  where the song is at its usual level, not in a break.
+
+Only an edit of the glue's own `hp=` makes it measure the song again from a cold start,
+keeping what it is taking (`hp=0` to `hp=120` on a kick loop at `50%`: the bar after the
+edit takes 2.70 dB at the most against 2.79 settled). The price of that one is the break:
+turn `hp=` while the song is quiet and the quiet part is the reference until the drop. It
+is turned down by what a steady sound takes (1.6 dB at `50%`, 4.6 at `100%`) and the
+first hit of the drop is held as the first hit after a quiet opening is. What a glue
+cannot tell is an edit further up, of a track or a bus that feeds the chain: that is the
+song getting louder or quieter, and a quieter song takes less until the reference comes
+down. A `mono`
 starts from nothing: the old chain plays on for the crossfade and rings out what its own
 `mono` holds, and the two add up to the filter that never stopped. A `glue` in a track's
 own chain does not carry over: an edited track is a new track, and its glue starts from a

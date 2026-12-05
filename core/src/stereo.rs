@@ -95,6 +95,13 @@ impl SideFloor {
         self.ic1 = old.ic1;
         self.ic2 = old.ic2;
     }
+
+    /// What it holds, as if the sound so far had been `by` times what it
+    /// was.
+    pub fn scale(&mut self, by: f32) {
+        self.ic1 *= by;
+        self.ic2 *= by;
+    }
 }
 
 /// `mono(freq)`: what is under `freq` goes to the middle. The sound is taken
