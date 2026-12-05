@@ -42,6 +42,97 @@ pub fn roughness_above_hz() -> f32 {
     20.0 / max_detune_ratio()
 }
 
+/// The node's `rate=`, `depth=` and `delay=` when none is written: what the
+/// chorus has always done.
+pub const DEPTH_MS: f32 = 5.0;
+pub const DELAY_MS: f32 = 25.0;
+
+/// The tap's resting place in samples at the engine's rate: 1100 at 44.1 kHz.
+fn base_samples() -> f32 {
+    if SAMPLE_RATE == 44100.0 {
+        1100.0
+    } else {
+        1100.0 * SAMPLE_RATE / 44100.0
+    }
+}
+
+/// The steepest detune of a chorus with this rate and sweep, as a ratio: the
+/// default's [`max_detune_ratio`] scaled, so the default is that number itself.
+pub fn detune_ratio(rate_hz: f32, depth_ms: f32) -> f32 {
+    max_detune_ratio() * (rate_hz / LFO_HZ) * (depth_ms / DEPTH_MS)
+}
+
+/// Where the bucket-brigade character puts the wet path's lowpass: wide open
+/// (18 kHz) as the amount leaves 0, 10.4 kHz at a half, 6 kHz at 1, and never
+/// past 0.45 of the engine's rate.
+pub fn bbd_lowpass_hz(amount: f32) -> f32 {
+    let hz = 18000.0 * crate::math::pow(1.0 / 3.0, amount);
+    hz.min(0.45 * SAMPLE_RATE)
+}
+
+/// And its low cut, one pole: 100 Hz at 1, 50 Hz at a half.
+pub fn bbd_highpass_hz(amount: f32) -> f32 {
+    100.0 * amount
+}
+
+/// What a bucket-brigade line does to the copy it carries, one channel of it:
+/// a soft ceiling (the compander and the buckets themselves), the
+/// reconstruction lowpass, and a little low cut. Both filters are
+/// trapezoidal, their corners warped to the engine's rate.
+#[derive(Clone, Copy)]
+struct Colour {
+    // Two-pole lowpass, maximally flat.
+    a1: f32,
+    a2: f32,
+    a3: f32,
+    ic1: f32,
+    ic2: f32,
+    // One-pole highpass.
+    hg: f32,
+    hs: f32,
+}
+
+impl Colour {
+    const fn new() -> Self {
+        Self { a1: 1.0, a2: 0.0, a3: 0.0, ic1: 0.0, ic2: 0.0, hg: 0.0, hs: 0.0 }
+    }
+
+    fn set(&mut self, amount: f32) {
+        let tan = |hz: f32| {
+            let w = core::f32::consts::PI * hz / SAMPLE_RATE;
+            crate::math::sin(w) / crate::math::cos(w)
+        };
+        let g = tan(bbd_lowpass_hz(amount));
+        self.a1 = 1.0 / (1.0 + g * (g + core::f32::consts::SQRT_2));
+        self.a2 = g * self.a1;
+        self.a3 = g * self.a2;
+        let h = tan(bbd_highpass_hz(amount));
+        self.hg = h / (1.0 + h);
+    }
+
+    /// `drive` is the amount: `tanh(x * drive) / drive` leaves quiet sound
+    /// as it is and never gives more than went in.
+    #[inline]
+    fn process(&mut self, x: f32, drive: f32) -> f32 {
+        let x = crate::math::tanh(x * drive) / drive;
+        let v3 = x - self.ic2;
+        let v1 = self.a1 * self.ic1 + self.a2 * v3;
+        let v2 = self.ic2 + self.a2 * self.ic1 + self.a3 * v3;
+        self.ic1 = crate::math::flush(2.0 * v1 - self.ic1);
+        self.ic2 = crate::math::flush(2.0 * v2 - self.ic2);
+        let v = (v2 - self.hs) * self.hg;
+        let low = v + self.hs;
+        self.hs = crate::math::flush(low + v);
+        v2 - low
+    }
+
+    fn reset(&mut self) {
+        self.ic1 = 0.0;
+        self.ic2 = 0.0;
+        self.hs = 0.0;
+    }
+}
+
 pub struct Chorus {
     buffer: [f32; 4096],
     buffer_r: [f32; 4096],
@@ -49,7 +140,13 @@ pub struct Chorus {
     lfo: Lfo,
     base_delay: f32, // in samples (~25ms)
     depth: f32,      // in samples (~5ms)
+    /// The sweep as it was asked for; `depth` is this held inside the delay.
+    depth_asked: f32,
     pub mix: f32,
+    /// The bucket-brigade character, 0 to 1. At 0 the wet copy is the delay
+    /// line's own and nothing below runs.
+    bbd: f32,
+    colour: [Colour; 2],
 }
 
 impl Default for Chorus {
@@ -68,9 +165,48 @@ impl Chorus {
             buffer_r: [0.0; 4096],
             write_pos: 0,
             lfo,
-            base_delay: if crate::SAMPLE_RATE == 44100.0 { 1100.0 } else { 1100.0 * crate::SAMPLE_RATE / 44100.0 }, // ~25ms
+            base_delay: base_samples(), // ~25ms
             depth: depth_samples(),
+            depth_asked: depth_samples(),
             mix: 0.3,
+            bbd: 0.0,
+            colour: [Colour::new(); 2],
+        }
+    }
+
+    /// How fast the tap sweeps, in Hz.
+    pub fn set_rate(&mut self, hz: f32) {
+        self.lfo.set_rate(hz);
+    }
+
+    /// How far the tap sweeps each way, in the node's milliseconds: 5 of
+    /// them are the 220 samples at 44.1 kHz the chorus has always swept
+    /// (4.99 ms), so the default is that to the sample and every other
+    /// value is 0.23% short of its name.
+    pub fn set_depth_ms(&mut self, ms: f32) {
+        self.depth_asked = ms / DEPTH_MS * depth_samples();
+        self.fit_depth();
+    }
+
+    /// Where the tap rests, in the same milliseconds: 25 are the 1100
+    /// samples at 44.1 kHz it has always rested at.
+    pub fn set_delay_ms(&mut self, ms: f32) {
+        self.base_delay = ms / DELAY_MS * base_samples();
+        self.fit_depth();
+    }
+
+    /// The sweep never reaches the write head: it stops two samples short of
+    /// it, and at the default delay any depth the node takes fits whole.
+    fn fit_depth(&mut self) {
+        self.depth = self.depth_asked.min(self.base_delay - 2.0).max(0.0);
+    }
+
+    /// The bucket-brigade character, 0 (the clean chorus) to 1.
+    pub fn set_bbd(&mut self, amount: f32) {
+        self.bbd = amount.clamp(0.0, 1.0);
+        if self.bbd > 0.0 {
+            self.colour[0].set(self.bbd);
+            self.colour[1].set(self.bbd);
         }
     }
 
@@ -115,8 +251,12 @@ impl Chorus {
         let lfo_val = self.lfo.next_sample();
         let dl = self.base_delay + lfo_val * self.depth;
         let dr = self.base_delay - lfo_val * self.depth;
-        let wl = Self::read_interp(&self.buffer, self.write_pos, dl);
-        let wr = Self::read_interp(&self.buffer_r, self.write_pos, dr);
+        let mut wl = Self::read_interp(&self.buffer, self.write_pos, dl);
+        let mut wr = Self::read_interp(&self.buffer_r, self.write_pos, dr);
+        if self.bbd > 0.0 {
+            wl = self.colour[0].process(wl, self.bbd);
+            wr = self.colour[1].process(wr, self.bbd);
+        }
 
         self.write_pos = (self.write_pos + 1) % self.buffer.len();
 
@@ -133,7 +273,10 @@ impl Chorus {
 
         let lfo_val = self.lfo.next_sample();
         let delay = self.base_delay + lfo_val * self.depth;
-        let delayed = Self::read_interp(&self.buffer, self.write_pos, delay);
+        let mut delayed = Self::read_interp(&self.buffer, self.write_pos, delay);
+        if self.bbd > 0.0 {
+            delayed = self.colour[0].process(delayed, self.bbd);
+        }
 
         self.write_pos = (self.write_pos + 1) % self.buffer.len();
 
@@ -145,6 +288,8 @@ impl Chorus {
         self.buffer_r = [0.0; 4096];
         self.write_pos = 0;
         self.lfo.reset();
+        self.colour[0].reset();
+        self.colour[1].reset();
     }
 }
 

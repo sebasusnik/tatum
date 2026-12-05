@@ -145,9 +145,14 @@ fn midi_name(m: u8) -> String {
     format!("{}{}", N[(m % 12) as usize], m as i16 / 12 - 1)
 }
 
-/// How much chorus reaches a track: the module's own, plus any `chorus()` in
-/// its chain. `keys` in a non-poly voice mode is exempt — its chorus is inert.
-fn chorus_amount(song: &Song, track: &TrackDef, m: &ModuleDef) -> f32 {
+/// The chorus that reaches a track: the module's own, and any `chorus()` in
+/// its chain, each as its mix and how far it detunes its copy (the node's
+/// `rate=` and `depth=` set that; the module's is the default). Of those with
+/// enough mix to be heard, the one that detunes most, and of equals the one
+/// with most mix. `keys` in a non-poly voice mode is exempt — its chorus is
+/// inert.
+fn chorus_amount(song: &Song, track: &TrackDef, m: &ModuleDef) -> Option<(f32, f32)> {
+    use crate::effects::chorus::{detune_ratio, DEPTH_MS, LFO_HZ};
     let mode = m.params.iter().find(|p| p.name == "voice_mode");
     let inert = m.module_type == "keys" && mode.is_some_and(|p| p.value > 0.01);
     let own = if inert { 0.0 } else { param(m, "chorus_mix").unwrap_or(0.0) };
@@ -158,13 +163,23 @@ fn chorus_amount(song: &Song, track: &TrackDef, m: &ModuleDef) -> f32 {
         .into_iter()
         .flat_map(|t| t.routing.iter())
         .filter(|r| r.kind == "chorus")
-        .filter_map(|r| match r.params.first() {
-            Some(super::ast::Param::Float(v)) => Some(*v),
-            Some(super::ast::Param::Named(n, v)) if n == "mix" => Some(*v),
-            _ => None,
-        })
-        .fold(0.0f32, f32::max);
-    own.max(in_chain)
+        .filter_map(|r| {
+            let mix = match r.params.first() {
+                Some(super::ast::Param::Float(v)) => Some(*v),
+                Some(super::ast::Param::Named(n, v)) if n == "mix" => Some(*v),
+                _ => None,
+            }?;
+            let rate = chain_arg(&r.params, "rate").unwrap_or(LFO_HZ);
+            let depth = chain_arg(&r.params, "depth").unwrap_or(DEPTH_MS);
+            Some((mix, detune_ratio(rate, depth)))
+        });
+    core::iter::once((own, detune_ratio(LFO_HZ, DEPTH_MS))).chain(in_chain).filter(|(mix, _)| *mix >= 0.08).fold(
+        None,
+        |best: Option<(f32, f32)>, c| match best {
+            Some(b) if b.1 > c.1 || (b.1 == c.1 && b.0 >= c.0) => Some(b),
+            _ => Some(c),
+        },
+    )
 }
 
 /// A named argument of a chain node, after the parser has resolved its unit:
@@ -210,14 +225,13 @@ pub fn lint_song(song: &Song) -> Vec<Lint> {
     // was heard as distortion on the first note and took a long search to
     // pin down, because averaged over the whole song the track measured
     // perfectly clean. The rule is arithmetic, so it costs nothing to check.
-    let detune = crate::effects::chorus::max_detune_ratio();
-    let floor_hz = crate::effects::chorus::roughness_above_hz();
     for track in &song.tracks {
         let Some(m) = song.module_defs.iter().find(|m| m.name == track.using_instrument) else { continue };
-        let mix = chorus_amount(song, track, m);
-        if mix < 0.08 {
+        let Some((mix, detune)) = chorus_amount(song, track, m) else { continue };
+        if detune <= 0.0 {
             continue;
         }
+        let floor_hz = 20.0 / detune;
         // every pattern this track plays, top level and in scenes
         let played = core::iter::once(track.play.clone()).chain(
             song.scenes.iter().filter_map(|sc| sc.tracks.iter().find(|t| t.name == track.name).map(|t| t.play.clone())),

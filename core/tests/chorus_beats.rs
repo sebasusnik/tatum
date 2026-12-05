@@ -75,6 +75,43 @@ fn a_chorus_in_the_track_chain_counts_too() {
     assert_eq!(lints(src).len(), 1, "a chorus node is the same mechanism");
 }
 
+/// The node's `rate=` and `depth=` set how far its copy is detuned, and the
+/// warning follows them: slow and shallow, the same bell is clean (0.6% of
+/// 1109 Hz beats at 7 Hz); as fast and half as deep it is the default's 64
+/// cents again; and a slow one that is deep enough still beats.
+#[test]
+fn a_chain_chorus_is_judged_by_its_own_rate_and_depth() {
+    let with = |chorus: &str| {
+        lints(&format!(
+            "tempo 120\nscale C minor\n\
+             module fm bell {{ level 2.0 }}\n\
+             pattern p {{ C#6:0.5 - A5:0.5 - }}\n\
+             track bell {{ play p using bell out > {chorus} > master }}\n\
+             master {{ in > limiter(0.95) > out }}\n"
+        ))
+    };
+    assert!(
+        with("chorus(0.5, rate=0.5hz, depth=1.85ms, delay=3.5ms)").is_empty(),
+        "a Juno's first button is clean up there"
+    );
+    assert!(with("chorus(0.5, rate=8hz, depth=0.2ms, delay=3.5ms)").is_empty());
+    assert!(with("chorus(0.5, depth=0ms)").is_empty(), "nothing sweeps");
+    let same = with("chorus(0.5, rate=2.4hz, depth=2.5ms)");
+    assert_eq!(same, with("chorus(0.5)"), "the same detune is the same warning");
+    assert_eq!(same.len(), 1);
+    let deep = with("chorus(0.5, rate=0.6hz, depth=20ms)");
+    assert!(deep.len() == 1 && deep[0].contains("7.5%"), "{deep:?}");
+    // The module's own chorus is still the default one, whatever the chain has.
+    let both = lints(
+        "tempo 120\nscale C minor\n\
+         module fm bell { level 2.0 chorus_mix 18% }\n\
+         pattern p { C#6:0.5 - A5:0.5 - }\n\
+         track bell { play p using bell out > chorus(0.5, rate=0.3hz, depth=1ms) > master }\n\
+         master { in > limiter(0.95) > out }\n",
+    );
+    assert!(both.len() == 1 && both[0].contains("42 Hz") && both[0].contains("18%"), "{both:?}");
+}
+
 // ── What it leaves alone ─────────────────────────────────────────────────────
 
 /// The same chorus an octave and a half down beats at 8 Hz, which is width.
