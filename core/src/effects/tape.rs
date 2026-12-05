@@ -87,21 +87,24 @@ const LINE: usize = (SAMPLE_RATE * 0.0045) as usize + 8;
 /// read point goes straight from one to the next. They move at 17 Hz at most.
 const CONTROL: usize = (SAMPLE_RATE / 2756.0) as usize;
 /// How much of the swing is not the same on both sides: one tape carries
-/// both channels, and what differs is the little the tape skews. 3% of the
-/// swing is 37 microseconds between the sides at `wow=35%`.
-const STEREO: f32 = 0.03;
+/// both channels, and what differs is the little the tape skews. Half a
+/// percent of the swing is at most 9 microseconds between the sides at
+/// `wow=25%`, where `tape(100%)` puts it, and 36 at `wow=1`: enough to put
+/// what is over 2 kHz 20 dB into the sides, and too little to take a tenth
+/// of a decibel off the mono sum.
+const STEREO: f32 = 0.005;
 /// The emphasis: what is over `EMPHASIS_HZ` goes into the ceiling this many
 /// times louder again (8 dB), and is brought back after it.
 const EMPHASIS: f32 = 1.5;
 const EMPHASIS_HZ: f32 = 4_000.0;
 /// What makes the ceiling lopsided: the wave is rounded from a little off
 /// its middle, so it grows even harmonics too.
-const BIAS: f32 = 0.1;
+const BIAS: f32 = 0.05;
 /// The hiss is white with what is under `TILT_HZ` 10 dB down.
 const TILT_HZ: f32 = 1_000.0;
 const TILT: f32 = 0.7;
 /// What brings that to a level of 1 at 44.1 kHz (measured: the test holds it).
-const HISS_UNIT: f32 = 1.790;
+const HISS_UNIT: f32 = 1.907;
 /// Under this the signal is nothing (-120 dB), whatever the hiss is set to.
 const NOTHING: f32 = 1.0e-6;
 /// Samples the resting place of the read point moves in one, when the wow
@@ -145,8 +148,11 @@ impl Svf {
         let v3 = x - self.ic2;
         let v1 = self.a1 * self.ic1 + self.a2 * v3;
         let v2 = self.ic2 + self.a2 * self.ic1 + self.a3 * v3;
-        self.ic1 = math::flush(2.0 * v1 - self.ic1);
-        self.ic2 = math::flush(2.0 * v2 - self.ic2);
+        // Both taken to zero together, and only together: one flushed
+        // alone leaves the other with no way down but a slow leak (0.65 s
+        // for a 50 Hz corner), a DC at 1e-19 for seconds after a sound.
+        let (ic1, ic2) = (2.0 * v1 - self.ic1, 2.0 * v2 - self.ic2);
+        (self.ic1, self.ic2) = if math::abs(ic1) + math::abs(ic2) < 1.0e-20 { (0.0, 0.0) } else { (ic1, ic2) };
         (v2, x - self.k * v1 - v2)
     }
 }
@@ -374,6 +380,18 @@ impl Tape {
         out
     }
 
+    /// The level the hiss goes by: the signal's, and never more than the
+    /// ceiling lets through (`1 / drive`), so that the hiss is held as the
+    /// signal is, whatever comes in.
+    #[inline(always)]
+    fn held_level(&self, level: f32) -> f32 {
+        if self.drive > 0.0 {
+            level.min(self.norm)
+        } else {
+            level
+        }
+    }
+
     #[inline(always)]
     fn side(&mut self, c: usize, x: f32, read: (usize, f32), hiss: f32) -> f32 {
         let s = self.pre[c];
@@ -409,7 +427,7 @@ impl Tape {
     /// One channel: the left of `process_stereo`.
     #[inline]
     pub fn process(&mut self, x: f32) -> f32 {
-        let hiss = self.hisses(math::abs(x));
+        let hiss = self.hisses(self.held_level(math::abs(x)));
         let reads = self.reads();
         let out = self.side(0, x, reads[0], hiss[0]);
         self.step();
@@ -418,7 +436,7 @@ impl Tape {
 
     #[inline]
     pub fn process_stereo(&mut self, l: f32, r: f32) -> (f32, f32) {
-        let hiss = self.hisses(math::abs(l).max(math::abs(r)));
+        let hiss = self.hisses(self.held_level(math::abs(l).max(math::abs(r))));
         let reads = self.reads();
         let out = (self.side(0, l, reads[0], hiss[0]), self.side(1, r, reads[1], hiss[1]));
         self.step();

@@ -867,10 +867,7 @@ impl NodeSpec {
     /// The nodes a note has to be told its number and its moment: what they
     /// play is drawn from those. See [`NodeKind::strike`].
     pub fn is_random(&self) -> bool {
-        matches!(
-            self,
-            NodeSpec::Rand { .. } | NodeSpec::Wander { .. } | NodeSpec::Dust { .. } | NodeSpec::Tape { .. }
-        )
+        matches!(self, NodeSpec::Rand { .. } | NodeSpec::Wander { .. } | NodeSpec::Dust { .. } | NodeSpec::Tape { .. })
     }
 
     /// The nodes whose sweep is written in bars (`bars=`, a filter's

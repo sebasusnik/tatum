@@ -810,6 +810,55 @@ fn the_chorus_never_allocates() {
     assert!(heard, "rendered silence, so the test proved nothing");
 }
 
+const TAPE: &str = r#"
+tempo 130
+bus pads
+pads { in > tape(60%) > out }
+instrument pad {
+  osc saw(110) as a
+  a > lowpass(3000hz, 0.1) as f
+  f > adsr(0.01, 0.2, 0.7, 0.2) as amp
+  amp > tape(100%, hiss=-30db) as deck
+  deck > out
+}
+instrument wide {
+  osc saw(220, pan=0.5) as a
+  a > adsr(0.01, 0.2, 0.7, 0.2) as amp
+  amp > tape(40%, wow=1, flutter=1) as deck
+  deck > out
+}
+pattern p { [A2 C3 E3] ... [F2 A2 C3] ... }
+pattern q { E4 G4 A4 C5 }
+track a { play p using pad level 0.4 out > pads }
+track b { play q using wide level 0.3 out > tape(80%, wet=0.5) > master }
+master { in > tape(30%, hiss=-40db) > out }
+"#;
+
+/// The tape on the master, on a bus, on a track's chain with a dry/wet
+/// blend, and inside a voice (made new, and struck, on every note), one
+/// channel and two. Nothing is allocated while they play.
+#[test]
+fn the_tape_never_allocates() {
+    let mut engine = SongEngine::from_source(TAPE).expect("compiles");
+    engine.start();
+    let mut l = [0.0f32; BLOCK_SIZE];
+    let mut r = [0.0f32; BLOCK_SIZE];
+    for _ in 0..64 {
+        engine.process_block_stereo(&mut l, &mut r);
+    }
+    reset();
+    counting(true);
+    let mut heard = false;
+    for _ in 0..6000 {
+        engine.process_block_stereo(&mut l, &mut r);
+        heard |= l.iter().any(|v| *v != 0.0);
+    }
+    counting(false);
+    let n = allocs();
+    assert_eq!(n, 0, "the tape allocated {} times over 6000 blocks", n);
+    assert!(heard, "rendered silence, so the test proved nothing");
+}
+
 /// `glue` on the master, on a bus and inside a voice (made new on every
 /// note), and `mono` on the master: nothing is allocated while they play.
 #[test]
