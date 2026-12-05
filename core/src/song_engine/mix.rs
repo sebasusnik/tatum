@@ -84,6 +84,7 @@ impl SongEngine {
         // Every instrument is now `b` samples into the block, rendered or
         // skipped: a note that starts here reads the song's clock.
         let now = self.song_clock.wrapping_add(b as u32);
+        self.song_now = now;
         for inst in self.instruments.iter_mut() {
             inst.set_clock(now);
         }

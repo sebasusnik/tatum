@@ -1533,6 +1533,35 @@ mod tests {
         rendered(&t, "bub");
     }
 
+    /// An `lfo` on the song's bars, a `vel()`, an `svf` with a `ring=` and a
+    /// delay with an `offset=` come from the node table as the rest do: the
+    /// sound opens, each turns within its range, and what is saved plays.
+    #[test]
+    fn a_bar_lfo_a_vel_a_ring_and_an_offset_open_turn_and_save() {
+        assert!(graph_kinds().iter().any(|k| k.name == "vel"), "the page offers vel");
+        let mut s = round_trips(
+            "instrument pulse {\n  osc saw(110) as a\n  lfo(1, 1, bars=2) as turn\n  vel(1) as hard\n  svf(900hz, 0.5, ring=67ms) as ping\n  adsr(0.005, 0.1, 1, 0.3) as amp\n  a > ping\n  turn > ping.cutoff\n  hard > ping.cutoff\n  ping > amp\n  amp > delay(1/8, 0.4, offset=0.011) as echo\n  amp > out\n  echo > out\n}\n",
+        );
+        let before = rendered(&s.text(), "pulse");
+        assert!(before.iter().any(|v| v.abs() > 1e-4), "silence");
+        apply(&mut s, "turn.bars=0.5\nturn.phase=0.25\nhard.depth=2\nping.ring=145\necho.offset=-0.02").expect("turns");
+        let t = s.text();
+        assert!(t.contains("lfo(1hz, 1, bars=0.5, phase=0.25) as turn") && t.contains("vel(2) as hard"), "{t}");
+        assert!(t.contains("ring=145ms) as ping") && t.contains("offset=-0.02) as echo"), "{t}");
+        assert_ne!(rendered(&t, "pulse"), before, "the knobs are heard");
+        // Past its range a knob stops at the end of it.
+        apply(&mut s, "ping.ring=9999\necho.offset=1\nturn.bars=500").expect("held");
+        let t = s.text();
+        assert!(t.contains("ring=500ms)") && t.contains("offset=0.1)") && t.contains("bars=64,"), "{t}");
+        round_trips(&t);
+        rendered(&t, "pulse");
+        // Added from the page, `vel` is written with its parentheses.
+        apply(&mut s, "+node vel touch\n+wire touch a.pitch").expect("adds");
+        assert!(s.text().contains("vel() as touch"), "{}", s.text());
+        round_trips(&s.text());
+        rendered(&s.text(), "pulse");
+    }
+
     /// The compiler takes `bp` for `bandpass` on an `svf`, so the designer
     /// does: the file opens, saves as written, and has no `morph` port to
     /// offer, which the compiler would refuse.

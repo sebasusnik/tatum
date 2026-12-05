@@ -57,6 +57,15 @@ pub const DAMP_HZ: (f32, f32) = (20_000.0, 400.0);
 /// 0 up to the second at 1, evenly in octaves (141 Hz at 0.5).
 pub const LOW_HZ: (f32, f32) = (20.0, 1_000.0);
 
+/// The furthest `offset=` takes a division off the grid, either way.
+pub const OFFSET_MAX: f32 = 0.1;
+
+/// A division played `offset` (a share: 0.011 is 1.1%) long: what a delay
+/// with `offset=` keeps its time at, and what is halved when it does not fit.
+pub fn off_grid(division: f32, offset: f32) -> f32 {
+    division * (1.0 + offset)
+}
+
 /// How long a note division lasts at a tempo, in seconds: `division` in
 /// whole notes (1/8 is 0.125), four beats to the whole note.
 pub fn division_seconds(division: f32, bpm: f32) -> f32 {
@@ -231,6 +240,9 @@ pub struct Delay {
     /// The note division the time is kept at, in whole notes; 0 when the
     /// time is not a division (the send delay has its own `sync`).
     division: f32,
+    /// How far off the grid the division plays, as a share of it: 0.011 is
+    /// 1.1% long. 0 is on the grid.
+    offset: f32,
     /// The dub delay's loop, all off at 0: with the three at 0 what is fed
     /// back is not touched, sample for sample.
     damp: f32,
@@ -273,6 +285,7 @@ impl Delay {
             flutter: 0.0,
             drift: [Drift::new(0), Drift::new(1)],
             division: 0.0,
+            offset: 0.0,
             damp: 0.0,
             low: 0.0,
             drive: 0.0,
@@ -303,9 +316,17 @@ impl Delay {
         self.follow_division();
     }
 
+    /// Play the division this share long or short of the grid (0.011 is 1.1%
+    /// long, within ±[`OFFSET_MAX`]), at every tempo: an echo that leans on
+    /// the beat as a hardware unit set by ear does.
+    pub fn set_offset(&mut self, share: f32) {
+        self.offset = if share.is_finite() { math::clamp(share, -OFFSET_MAX, OFFSET_MAX) } else { 0.0 };
+        self.follow_division();
+    }
+
     fn follow_division(&mut self) {
         if self.division > 0.0 && self.bpm > 0.0 {
-            let time = fitted_seconds(self.division, self.bpm, self.longest_seconds());
+            let time = fitted_seconds(off_grid(self.division, self.offset), self.bpm, self.longest_seconds());
             // Never the zero time, which reads a whole line back.
             self.delay_samples = ((self.sample_rate * time) as usize).clamp(1, self.max_delay_samples.max(1));
         }

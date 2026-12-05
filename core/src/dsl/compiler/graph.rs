@@ -602,8 +602,16 @@ pub(super) fn node_def_to_spec(
         "lfo" => {
             let rate = float_param_at(&node.params, 0).unwrap_or(1.0);
             let depth = float_param_at(&node.params, 1).unwrap_or(0.5);
-            Ok(NodeSpec::Lfo { rate, depth })
+            let bars = named_param(&node.params, "bars").unwrap_or(0.0);
+            let phase = named_param(&node.params, "phase");
+            if bars <= 0.0 && phase.is_some() {
+                return Err(CompileError::new(String::from(
+                    "lfo: `phase=` is where a bar line falls in the cycle of an lfo with `bars=`; this one starts again with each note, so write `bars=` too or leave it out",
+                )));
+            }
+            Ok(NodeSpec::Lfo { rate, depth, bars, phase: phase.unwrap_or(0.0) })
         }
+        "vel" => Ok(NodeSpec::Vel { depth: float_param_at(&node.params, 0).unwrap_or(1.0) }),
         // The random sources take their seeds from the same count as the
         // noise, so two in one instrument differ; `compile_instrument` then
         // stirs the instrument's name in, so two instruments do as well.
@@ -739,6 +747,7 @@ pub(super) fn node_def_to_spec(
                 resonance: res,
                 morph: morph.unwrap_or(0.0),
                 bandpass,
+                ring: named_param(&node.params, "ring").unwrap_or(0.0),
                 env_attack: ea,
                 env_decay: ed,
                 env_sustain: es,
@@ -861,6 +870,7 @@ pub(super) fn node_def_to_spec(
                 damp: named("damp"),
                 low: named("low"),
                 drive: named("drive"),
+                offset: named("offset"),
             })
         }
         "reverb" => {
@@ -1006,6 +1016,12 @@ fn connection_port(inst: &InstrumentDef, conn: &ConnectionDef, name: &str) -> Re
         return Err(err(format!(
             "`{}.width` moves a pulse's duty cycle, and '{}' is not a pulse; write `{} pulse(...)`",
             conn.to, conn.to, node.kind
+        )));
+    }
+    if name == "rate" && node.kind == "lfo" && named_param(&node.params, "bars").is_some_and(|b| b > 0.0) {
+        return Err(err(format!(
+            "`{}.rate` speeds an lfo up and slows it down, and '{}' keeps the song's time with `bars=`: nothing can move its rate",
+            conn.to, conn.to
         )));
     }
     if name == "morph" && !crate::nodes::port_fits(name, word) {

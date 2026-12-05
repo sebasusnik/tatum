@@ -94,6 +94,12 @@ pub struct SongEngine {
     /// set to, so that a `wander` is where the song is and not where its
     /// track's rendering got to.
     song_clock: u32,
+    /// The clock at the sample being rendered: `song_clock` and how far
+    /// into the block the engine has got.
+    song_now: u32,
+    /// Where the song is in bars, counted through every change of tempo:
+    /// what an `lfo(bars=)` of a graph instrument reads its cycle off.
+    beat: crate::graph::node::BarClock,
     current_step_duration: f32, // effective duration of current step (with swing)
     steps_per_bar: usize,
 

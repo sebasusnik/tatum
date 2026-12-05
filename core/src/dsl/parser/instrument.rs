@@ -624,10 +624,10 @@ fn is_dsp_keyword(word: &str) -> bool {
 
 /// The nodes that are one only when written with their parentheses, so that
 /// a node or a track named with the same word stays a name: `kick()`, and
-/// `rand()`, `wander()`, `dust()`. (`pan()` too, which is a word of its own:
+/// `rand()`, `wander()`, `dust()`, `vel()`. (`pan()` too, which is a word of its own:
 /// a track's `pan`.)
 fn needs_parens(word: &str) -> bool {
-    is_drum_node(word) || matches!(word, "rand" | "wander" | "dust")
+    is_drum_node(word) || matches!(word, "rand" | "wander" | "dust" | "vel")
 }
 
 /// Vowel words accepted by the `vowel` node.

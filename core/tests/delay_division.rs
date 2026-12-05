@@ -252,6 +252,7 @@ fn every_division_at_every_tempo_stays_inside_its_line() {
                 damp: 0.0,
                 low: 0.0,
                 drive: 0.0,
+                offset: if num == 3 { 0.1 } else { 0.0 },
             };
             let mut node = spec.instantiate_in_chain(slowest);
             for bpm in [20.0, 59.0, 120.0, 999.0] {

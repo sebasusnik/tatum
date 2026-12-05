@@ -124,8 +124,17 @@ impl SongEngine {
     /// one takes over from, has got to: a `wander` goes on from where it
     /// is across a swap, in an instrument that was edited as in one that
     /// was not.
+    /// The bars go on from where `old` had counted them to, at this
+    /// engine's tempo from here: an `lfo(bars=)` stays on the bar line
+    /// through tempos the new text may not have.
     pub fn keep_clock_of(&mut self, old: &SongEngine) {
         self.set_song_clock(old.song_clock);
+        self.beat = old.beat;
+        self.beat.set_beats(self.steps_per_bar as f32 / 4.0, self.song_now);
+        self.beat.set_bpm(self.tempo, self.song_now);
+        for inst in self.instruments.iter_mut() {
+            inst.set_beat(self.beat);
+        }
     }
 
     /// Stop sequencing but keep rendering: what sounds decays, nothing new
