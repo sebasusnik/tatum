@@ -112,6 +112,79 @@ fn a_chain_chorus_is_judged_by_its_own_rate_and_depth() {
     assert!(both.len() == 1 && both[0].contains("42 Hz") && both[0].contains("18%"), "{both:?}");
 }
 
+/// A chain chorus written with named arguments only plays at the node's
+/// default mix, 0.3, and is judged like any other.
+#[test]
+fn a_chain_chorus_without_its_positional_mix_is_judged_at_the_default_mix() {
+    let with = |chorus: &str| {
+        lints(&format!(
+            "tempo 120\nscale C minor\n\
+             module fm bell {{ level 2.0 }}\n\
+             pattern p {{ C#6:0.5 - A5:0.5 - }}\n\
+             track bell {{ play p using bell out > {chorus} > master }}\n\
+             master {{ in > limiter(0.95) > out }}\n"
+        ))
+    };
+    let named = with("chorus(rate=8hz, depth=5ms)");
+    assert_eq!(named.len(), 1, "{named:?}");
+    assert_eq!(named, with("chorus(0.3, rate=8hz, depth=5ms)"));
+    assert_eq!(with("chorus()").len(), 1);
+    assert_eq!(with("chorus(bbd=50%)").len(), 1);
+    assert!(with("chorus(rate=0.5hz, depth=1ms)").is_empty(), "shallow and slow is clean");
+}
+
+/// The engine holds the sweep two samples short of the delay, and the lint
+/// judges what is played, not what is written.
+#[test]
+fn the_lint_uses_the_depth_that_is_held_short_of_the_delay() {
+    let with = |chorus: &str| {
+        lints(&format!(
+            "tempo 120\nscale C minor\n\
+             module fm bell {{ level 2.0 }}\n\
+             pattern p {{ C#6:0.5 - A5:0.5 - }}\n\
+             track bell {{ play p using bell out > {chorus} > master }}\n\
+             master {{ in > limiter(0.95) > out }}\n"
+        ))
+    };
+    // 20 ms asked, about 3.45 ms played: the same as writing it out, clean.
+    assert!(with("chorus(0.5, delay=3.5ms, depth=20ms, rate=0.5hz)").is_empty());
+    assert!(with("chorus(0.5, delay=3.5ms, depth=3.4ms, rate=0.5hz)").is_empty());
+    // Held depth is what the number in the warning comes from.
+    let held = with("chorus(0.5, delay=3.5ms, depth=20ms, rate=4hz)");
+    let written = with("chorus(0.5, delay=3.5ms, depth=3.4ms, rate=4hz)");
+    assert_eq!(held.len(), 1, "{held:?}");
+    assert_eq!(held, written);
+    // At the default delay a depth that fits is untouched.
+    assert!(with("chorus(0.5, depth=20ms, rate=0.6hz)")[0].contains("7.5%"));
+}
+
+/// For a chain node the advice is about the node's own arguments, not about
+/// `chorus_mix` on the module.
+#[test]
+fn the_advice_for_a_chain_chorus_points_at_its_own_arguments() {
+    let src = |chain: &str, module: &str| {
+        format!(
+            "tempo 120\nscale C minor\nmodule fm bell {{ level 2.0 {module} }}\n\
+             pattern p {{ C#6:0.5 - A5:0.5 - }}\n\
+             track bell {{ play p using bell out > {chain} master }}\n\
+             master {{ in > limiter(0.95) > out }}\n"
+        )
+    };
+    let get = |s: String| {
+        let song = dsl::parse(&s).unwrap();
+        let l: Vec<_> = dsl::lint::lint_song(&song).into_iter().filter(|l| l.code == "chorus_beats").collect();
+        assert_eq!(l.len(), 1);
+        (l[0].message.clone(), l[0].hint.clone())
+    };
+    let (msg, hint) = get(src("chorus(0.5) >", ""));
+    assert!(msg.contains("chorus node") && msg.contains("50%"), "{msg}");
+    assert!(!msg.contains("chorus_mix") && !msg.contains("module"), "{msg}");
+    assert!(hint.contains("`rate=`") && hint.contains("`depth=`") && !hint.contains("Drop chorus_mix"), "{hint}");
+    let (msg, hint) = get(src("", "chorus_mix 18%"));
+    assert!(msg.contains("chorus_mix 18% on module 'bell'"), "{msg}");
+    assert!(hint.contains("Drop chorus_mix"), "{hint}");
+}
+
 // ── What it leaves alone ─────────────────────────────────────────────────────
 
 /// The same chorus an octave and a half down beats at 8 Hz, which is width.

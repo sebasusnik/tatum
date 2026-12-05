@@ -125,6 +125,12 @@ fn with_nothing_written_the_chorus_plays_exactly_as_before() {
             let (mut old_m, mut new_m) = (before::Chorus::new(), Chorus::new());
             old_m.mix = mix;
             new_m.set_mix(mix);
+            if as_the_node {
+                new_m.set_rate(chorus::LFO_HZ);
+                new_m.set_delay_ms(chorus::DELAY_MS);
+                new_m.set_depth_ms(chorus::DEPTH_MS);
+                new_m.set_bbd(0.0);
+            }
             for i in 0..seconds(3.0) {
                 let (l, r) = sound(i);
                 let (a, b) = (old.process_stereo(l, r), new.process_stereo(l, r));
@@ -299,12 +305,23 @@ fn delay_is_where_the_copy_rests_and_the_sweep_stays_inside_it() {
     // The longest of both fits the line at this rate.
     let at = click_at(40.0, 0.0);
     assert!(at > 39.0, "{at}");
+    // ... and so does the deepest tap: a fast sweep reaches both ends of it,
+    // on the left and on the right.
     let mut c = Chorus::new();
+    c.set_mix(1.0);
     c.set_delay_ms(40.0);
     c.set_depth_ms(20.0);
-    c.set_rate(0.01);
+    c.set_rate(20.0);
+    let mut s = Chorus::new();
+    s.set_mix(1.0);
+    s.set_delay_ms(40.0);
+    s.set_depth_ms(20.0);
+    s.set_rate(20.0);
     for i in 0..seconds(1.0) {
-        assert!(c.process(sound(i).0).is_finite());
+        let (l, r) = sound(i);
+        assert!(c.process(l).is_finite());
+        let (a, b) = s.process_stereo(l, r);
+        assert!(a.is_finite() && b.is_finite());
     }
 }
 

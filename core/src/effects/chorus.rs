@@ -133,6 +133,10 @@ impl Colour {
     }
 }
 
+// The line holds the node's longest tap (delay 40 ms + depth 20 ms, 2642
+// samples at 44.1 kHz) only up to about 68 kHz of engine rate; above that
+// (`TATUM_SAMPLE_RATE` 88200, 96000) the maximum would index past the end.
+// The supported rates are 22050, 32000, 44100 (and 48000 fits).
 pub struct Chorus {
     buffer: [f32; 4096],
     buffer_r: [f32; 4096],

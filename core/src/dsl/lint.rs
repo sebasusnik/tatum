@@ -151,8 +151,8 @@ fn midi_name(m: u8) -> String {
 /// enough mix to be heard, the one that detunes most, and of equals the one
 /// with most mix. `keys` in a non-poly voice mode is exempt — its chorus is
 /// inert.
-fn chorus_amount(song: &Song, track: &TrackDef, m: &ModuleDef) -> Option<(f32, f32)> {
-    use crate::effects::chorus::{detune_ratio, DEPTH_MS, LFO_HZ};
+fn chorus_amount(song: &Song, track: &TrackDef, m: &ModuleDef) -> Option<(f32, f32, bool)> {
+    use crate::effects::chorus::{depth_samples, detune_ratio, DELAY_MS, DEPTH_MS, LFO_HZ};
     let mode = m.params.iter().find(|p| p.name == "voice_mode");
     let inert = m.module_type == "keys" && mode.is_some_and(|p| p.value > 0.01);
     let own = if inert { 0.0 } else { param(m, "chorus_mix").unwrap_or(0.0) };
@@ -164,22 +164,31 @@ fn chorus_amount(song: &Song, track: &TrackDef, m: &ModuleDef) -> Option<(f32, f
         .flat_map(|t| t.routing.iter())
         .filter(|r| r.kind == "chorus")
         .filter_map(|r| {
+            // The mix is the first argument when it is positional; written
+            // only with named ones (`chorus(rate=8hz)`) the node plays at
+            // the table's default.
             let mix = match r.params.first() {
-                Some(super::ast::Param::Float(v)) => Some(*v),
-                Some(super::ast::Param::Named(n, v)) if n == "mix" => Some(*v),
-                _ => None,
-            }?;
+                Some(super::ast::Param::Float(v)) => *v,
+                _ => crate::nodes::arg_at("chorus", None, 0).map_or(0.3, |a| a.default),
+            };
             let rate = chain_arg(&r.params, "rate").unwrap_or(LFO_HZ);
-            let depth = chain_arg(&r.params, "depth").unwrap_or(DEPTH_MS);
-            Some((mix, detune_ratio(rate, depth)))
+            let asked = chain_arg(&r.params, "depth").unwrap_or(DEPTH_MS);
+            let delay = chain_arg(&r.params, "delay").unwrap_or(DELAY_MS);
+            // The engine holds the sweep two samples short of the delay (the
+            // node's ms are 1/44 of the old sample counts: 5 ms is
+            // `depth_samples()`, 25 ms is five times that).
+            let held =
+                (asked * depth_samples() / DEPTH_MS).min(delay / DELAY_MS * 5.0 * depth_samples() - 2.0).max(0.0);
+            let depth = held * DEPTH_MS / depth_samples();
+            Some((mix, detune_ratio(rate, depth), true))
         });
-    core::iter::once((own, detune_ratio(LFO_HZ, DEPTH_MS))).chain(in_chain).filter(|(mix, _)| *mix >= 0.08).fold(
-        None,
-        |best: Option<(f32, f32)>, c| match best {
+    core::iter::once((own, detune_ratio(LFO_HZ, DEPTH_MS), false))
+        .chain(in_chain)
+        .filter(|(mix, _, _)| *mix >= 0.08)
+        .fold(None, |best: Option<(f32, f32, bool)>, c| match best {
             Some(b) if b.1 > c.1 || (b.1 == c.1 && b.0 >= c.0) => Some(b),
             _ => Some(c),
-        },
-    )
+        })
 }
 
 /// A named argument of a chain node, after the parser has resolved its unit:
@@ -227,7 +236,7 @@ pub fn lint_song(song: &Song) -> Vec<Lint> {
     // perfectly clean. The rule is arithmetic, so it costs nothing to check.
     for track in &song.tracks {
         let Some(m) = song.module_defs.iter().find(|m| m.name == track.using_instrument) else { continue };
-        let Some((mix, detune)) = chorus_amount(song, track, m) else { continue };
+        let Some((mix, detune, in_chain)) = chorus_amount(song, track, m) else { continue };
         if detune <= 0.0 {
             continue;
         }
@@ -266,22 +275,35 @@ pub fn lint_song(song: &Song) -> Vec<Lint> {
         if arp.is_none() && lo_hz <= floor_hz {
             continue;
         }
+        let (through, advice) = if in_chain {
+            (
+                format!("a chorus node in its chain at {:.0}% mix", mix * 100.0),
+                "Above ~20 Hz a beat stops sounding like two tones and starts sounding like roughness, \
+                 which on a clean tone reads as distortion. Lower the node's `rate=` or `depth=` (or its \
+                 mix), or take the chorus off this voice and get its width from `pan`, `autopan` or the \
+                 sends, none of which move the pitch.",
+            )
+        } else {
+            (
+                format!("chorus_mix {:.0}% on module '{}'", mix * 100.0, m.name),
+                "Above ~20 Hz a beat stops sounding like two tones and starts sounding like roughness, \
+                 which on a clean tone reads as distortion. Drop chorus_mix on this voice and get its \
+                 width from `pan`, `autopan` or the sends, none of which move the pitch.",
+            )
+        };
         out.push(lint(
             "chorus_beats",
             format!(
-                "track '{}' plays {} ({:.0} Hz) through chorus_mix {:.0}% on module '{}': \
+                "track '{}' plays {} ({:.0} Hz) through {}: \
                  the chorus detunes its copy by {:.1}%, so it beats against the dry signal at {:.0} Hz",
                 track.name,
                 name,
                 hz,
-                mix * 100.0,
-                m.name,
+                through,
                 detune * 100.0,
                 hz * detune
             ),
-            "Above ~20 Hz a beat stops sounding like two tones and starts sounding like roughness, \
-             which on a clean tone reads as distortion. Drop chorus_mix on this voice and get its \
-             width from `pan`, `autopan` or the sends, none of which move the pitch.",
+            advice,
         ));
     }
 
