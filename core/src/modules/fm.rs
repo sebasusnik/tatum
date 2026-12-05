@@ -851,7 +851,18 @@ impl FmModule {
     /// width budget, and one delay line shared by both channels made it a
     /// comb filter instead of width.
     pub fn process_block_stereo(&mut self, out_l: &mut [f32], out_r: &mut [f32]) {
-        self.narrow();
+        self.process_part_stereo(out_l, out_r, true);
+    }
+
+    /// [`Self::process_block_stereo`] for a block the caller may have cut
+    /// in two anywhere: with `edge` false these samples carry on from the
+    /// call before, as if both had been one. The stereo side is dropped,
+    /// when no voice needs it, once per call: a call cut in two would look
+    /// twice.
+    pub fn process_part_stereo(&mut self, out_l: &mut [f32], out_r: &mut [f32], edge: bool) {
+        if edge {
+            self.narrow();
+        }
         self.render_dry(out_l);
         if self.wide {
             // Each voice at its place: the middle as it is, and a side

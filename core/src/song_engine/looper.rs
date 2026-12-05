@@ -61,6 +61,18 @@ impl Looper {
 }
 
 impl SongEngine {
+    /// Where the lanes are put (`lane_origin`, `scene_step`) when the step
+    /// `step` fires, if that is where the loop goes back to its start: what
+    /// `loop_bar_line` does to them, for the lanes to be read ahead of it.
+    pub(super) fn loop_wraps_to(&self, step: usize) -> Option<(usize, usize)> {
+        match self.looper.state {
+            State::Looping { wrap, .. } if step == wrap && step.is_multiple_of(self.steps_per_bar.max(1)) => {
+                Some((self.looper.lane_origin + (step - self.looper.start), self.looper.scene_step))
+            }
+            _ => None,
+        }
+    }
+
     /// At a bar line, before its first step fires: back to the loop's start
     /// if this is where it ends, then note where everything is.
     pub(super) fn loop_bar_line(&mut self) {

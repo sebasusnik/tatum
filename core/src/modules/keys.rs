@@ -219,6 +219,9 @@ pub struct KeysModule {
     /// `analog`, 0 to 1, and the samples since its walks last stepped.
     analog: f32,
     analog_count: u32,
+    /// Samples since the last edge the engine named (or the last call):
+    /// the filters are retuned under the LFO every fourth of them.
+    lfo_count: u32,
     /// Notes struck since the start, for what `analog` draws per note.
     analog_hits: u32,
     /// `spread`, 0 to 1 ([`crate::stereo`]), and the highpass the side
@@ -265,6 +268,7 @@ impl KeysModule {
             vibrato_onset: 0.0,
             analog: 0.0,
             analog_count: 0,
+            lfo_count: 0,
             analog_hits: 0,
             spread: 0.0,
             wide: false,
@@ -631,8 +635,21 @@ impl KeysModule {
 impl KeysModule {
     /// Process a stereo block with internal per-voice panning.
     pub fn process_block_stereo(&mut self, output_l: &mut [f32], output_r: &mut [f32]) {
+        self.process_part_stereo(output_l, output_r, true);
+    }
+
+    /// [`Self::process_block_stereo`] for a block the caller may have cut
+    /// in two anywhere: with `edge` false these samples carry on from the
+    /// call before, as if both had been one. Two things happen once per
+    /// call -- the stereo side is dropped when no voice needs it, and the
+    /// count the LFO retunes the filters on starts again -- so a call cut
+    /// in two would do them twice.
+    pub fn process_part_stereo(&mut self, output_l: &mut [f32], output_r: &mut [f32], edge: bool) {
         let is_unison = self.voice_mode == VoiceMode::Unison;
-        self.narrow();
+        if edge {
+            self.narrow();
+            self.lfo_count = 0;
+        }
 
         for i in 0..output_l.len() {
             if self.analog > 0.0 {
@@ -646,10 +663,9 @@ impl KeysModule {
             let mut amp_mod = 1.0;
 
             // Cutoff modulation: apply every 4 samples to reduce overhead
-            if self.lfo_router.target == LfoTarget::Cutoff
-                && self.lfo_router.enabled
-                && i.is_multiple_of(crate::every(4) as usize)
-            {
+            let retune = self.lfo_count.is_multiple_of(crate::every(4));
+            self.lfo_count = self.lfo_count.wrapping_add(1);
+            if self.lfo_router.target == LfoTarget::Cutoff && self.lfo_router.enabled && retune {
                 // Relative (octaves), like the bass: see LFO_CUTOFF_OCTAVES.
                 let ratio = crate::math::pow2(lfo_val * crate::modules::bass::LFO_CUTOFF_OCTAVES);
                 for voice in &mut self.voices {

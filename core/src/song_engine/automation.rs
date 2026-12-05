@@ -1,5 +1,5 @@
 //! Automation lanes: `auto` targets resolved once when a scene starts, and
-//! evaluated once per block while it plays.
+//! evaluated once per period (see `mix.rs`) while it plays.
 //!
 //! A song without scenes has its lanes at the top level, each `over` its own
 //! number of bars. They have no scene to span, so they are counted from the
@@ -84,7 +84,44 @@ pub(super) enum AutoTarget {
     ReverbFreeze,
 }
 
+/// Where a lane's value lands, which says when in a period it is worked
+/// out. Both read the clock as it stands when the period ends, which is
+/// where a whole block has always read it.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Reach {
+    /// An instrument, or a node of a track's chain: both have run by the
+    /// time a period's lanes are read, so the value is theirs from the top
+    /// of the next period, and that is where it is worked out.
+    Sources,
+    /// The mix that follows in the same period -- a track's level, the
+    /// sends, the master chain: worked out in the period's first part, for
+    /// the clock as it will stand at the period's end.
+    Mix,
+}
+
+impl AutoTarget {
+    fn reach(&self) -> Reach {
+        match self {
+            AutoTarget::InstrumentParam { .. } | AutoTarget::TrackNodeWet { .. } => Reach::Sources,
+            _ => Reach::Mix,
+        }
+    }
+}
+
 impl SongEngine {
+    /// How long the step after `step - 1` lasts: its swing, and the jitter
+    /// `humanize timing` draws for it from `rng`.
+    pub(super) fn step_duration(&self, step: usize, rng: &mut crate::rng::Rng) -> f32 {
+        let mut duration = self.effective_step_samples(step);
+        // Apply timing humanization as micro-offset on step duration
+        if self.humanize_timing > 0.0 {
+            let max_offset = self.samples_per_step * 0.04; // max ±4% of step
+            let offset = rng.next_bipolar() * self.humanize_timing * max_offset;
+            duration += offset;
+        }
+        duration
+    }
+
     /// Resolve an automation target string to an AutoTarget.
     pub(super) fn resolve_auto_target(&self, target: &str) -> Option<AutoTarget> {
         match target {
@@ -160,20 +197,40 @@ impl SongEngine {
         self.active_automations = active;
     }
 
-    /// Automation, evaluated once per block. It used to run in `advance_step`,
+    /// Automation, evaluated once per period. It used to run in `advance_step`,
     /// which meant a sweep moved in sixteenth-note stairs: eight jumps a second
     /// on a resonant filter, which is heard as steps rather than a sweep.
-    pub(super) fn apply_automation(&mut self) {
+    ///
+    /// Only the lanes that land in `reach`, and for the clock as it will
+    /// stand `ahead` samples from now: the step clock is run that far on
+    /// paper, the same additions and the same draws the render loop makes,
+    /// so a part of a period reads the value the whole period would. A
+    /// scene never changes inside a period, so nothing else can move.
+    pub(super) fn apply_automation(&mut self, reach: Reach, ahead: usize) {
         if self.active_automations.is_empty() {
             return;
         }
-        let within_step = if self.current_step_duration > 0.0 {
-            (self.sample_counter / self.current_step_duration).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
+        let (mut counter, mut duration) = (self.sample_counter, self.current_step_duration);
+        let (mut scene_step, mut global_step, mut origin) = (self.scene_step, self.global_step, self.lane_origin);
+        if ahead > 0 {
+            let mut rng = crate::rng::Rng::from_state(self.timing_rng.state());
+            for _ in 0..ahead {
+                counter += 1.0;
+                if counter >= duration {
+                    counter -= duration;
+                    // What `advance_step` does to the counters the lanes read.
+                    if let Some((o, s)) = self.loop_wraps_to(global_step) {
+                        (origin, scene_step) = (o, s);
+                    }
+                    scene_step += 1;
+                    global_step += 1;
+                    duration = self.step_duration(global_step, &mut rng);
+                }
+            }
+        }
+        let within_step = if duration > 0.0 { (counter / duration).clamp(0.0, 1.0) } else { 0.0 };
         let scene_progress = if self.scene_total_steps > 0 {
-            Some(((self.scene_step as f32 + within_step) / self.scene_total_steps as f32).clamp(0.0, 1.0))
+            Some(((scene_step as f32 + within_step) / self.scene_total_steps as f32).clamp(0.0, 1.0))
         } else {
             None
         };
@@ -181,13 +238,13 @@ impl SongEngine {
         // step to fire, so while step `k` sounds it reads `k + 1`; before the
         // first one fires (an engine waiting on a swap's bar line) nothing
         // has elapsed.
-        let top_elapsed = match self.global_step.checked_sub(self.lane_origin + 1) {
+        let top_elapsed = match global_step.checked_sub(origin + 1) {
             Some(steps) => steps as f32 + within_step,
             None => 0.0,
         };
         let lanes = core::mem::take(&mut self.active_automations);
         for auto_lane in &lanes {
-            if self.holds_auto(&auto_lane.target) {
+            if auto_lane.target.reach() != reach || self.holds_auto(&auto_lane.target) {
                 continue;
             }
             let (keyframes, progress) = match auto_lane.source {
@@ -231,8 +288,10 @@ impl SongEngine {
                     }
                 }
                 AutoTarget::TrackLevel { track_idx } => {
+                    // Heard in this period's mix; the track's level, which
+                    // the step clock reads, from the top of the next one.
                     if *track_idx < self.tracks.len() {
-                        self.tracks[*track_idx].level = value.clamp(0.0, MAX_TRACK_LEVEL);
+                        self.tracks[*track_idx].level_due = Some(value.clamp(0.0, MAX_TRACK_LEVEL));
                     }
                 }
                 AutoTarget::ReverbMix => self.reverb_wet_level = value,

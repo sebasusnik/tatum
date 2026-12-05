@@ -14,6 +14,11 @@ impl Rng {
         Self { state }
     }
 
+    /// Where it is: [`Self::from_state`] of it draws what this would next.
+    pub const fn state(&self) -> u32 {
+        self.state
+    }
+
     #[inline]
     pub fn next_u32(&mut self) -> u32 {
         self.state = self.state.wrapping_mul(1664525).wrapping_add(1013904223);

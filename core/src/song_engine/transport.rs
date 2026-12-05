@@ -9,8 +9,25 @@ use crate::BLOCK_SIZE;
 use super::SongEngine;
 
 impl SongEngine {
+    /// The grid of periods starts on the coming sample, with nothing left
+    /// over from a period before it.
+    fn restart_periods(&mut self) {
+        self.grid_pos = 0;
+        self.since_period = 0;
+        self.ducked = false;
+        self.sent = false;
+        self.lanes_ran = false;
+        self.track_peak.fill(-1.0);
+        for t in self.tracks.iter_mut() {
+            t.mixed = false;
+            t.level_due = None;
+            t.fading = t.leaving;
+        }
+    }
+
     pub fn start(&mut self) {
         self.running = true;
+        self.restart_periods();
         self.timing_rng = Rng::new(7919); // reset for deterministic humanization
         self.reseed_tracks();
         self.current_step_duration = self.effective_step_samples(0);
@@ -115,6 +132,7 @@ impl SongEngine {
         self.running = false;
         self.sample_counter = 0.0;
         self.current_step_duration = self.samples_per_step;
+        self.restart_periods();
         self.timing_rng = Rng::new(7919);
         self.reseed_tracks();
         self.arrangement_idx = 0;
@@ -209,6 +227,7 @@ impl SongEngine {
     /// Fast-forwards through the arrangement to land on the right scene.
     pub fn start_from_bar(&mut self, bar: usize) {
         self.running = true;
+        self.restart_periods();
         self.timing_rng = Rng::new(7919);
         self.reseed_tracks();
         self.current_step_duration = self.effective_step_samples(0);

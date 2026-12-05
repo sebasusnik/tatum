@@ -83,6 +83,17 @@ pub(super) struct TrackPlayback {
     /// its wave to zero mid-cycle, and that was the loudest click in most
     /// arranged songs: `tatum debug` found it on every section change.
     pub(super) leaving: u32,
+    /// What `leaving` was at the top of the period being rendered. The fade
+    /// is counted from it, and the track goes on (at nothing) to the end of
+    /// the period its fade ends in, however that period is cut into blocks.
+    pub(super) fading: u32,
+    /// Whether the track was mixed in the period being rendered: its glide
+    /// settles when the period is over.
+    pub(super) mixed: bool,
+    /// The level a lane gave the track for the mix of this period. It is
+    /// the track's `level` from the top of the next one, so the step clock,
+    /// which mutes a track at level 0, reads one level a whole period.
+    pub(super) level_due: Option<f32>,
     pub(super) stereo_src: bool, // true if instrument produces native stereo (BeatsModule)
     // Arpeggiator: the pattern supplies held notes, the arp schedules them per sample
     pub(super) arp: Option<ArpProcessor>,
@@ -171,12 +182,12 @@ impl TrackPlayback {
 
     /// Playing, or on its way out after a scene dropped it.
     pub(super) fn sounding(&self) -> bool {
-        self.active || self.leaving > 0
+        self.active || self.fading > 0
     }
 
     /// Level, pan and sends as the track has them set.
     pub(super) fn target(&self) -> Heard {
-        let level = if self.muted { 0.0 } else { self.level };
+        let level = if self.muted { 0.0 } else { self.level_due.unwrap_or(self.level) };
         Heard {
             left: level * self.pan_l,
             right: level * self.pan_r,

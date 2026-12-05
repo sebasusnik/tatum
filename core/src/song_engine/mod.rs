@@ -191,6 +191,23 @@ pub struct SongEngine {
     /// the keys or a pad play. Only such a track is skipped while idle, so a
     /// track of the song never has its chain's modulation stopped.
     track_rests: Vec<bool>,
+    /// Per track, the loudest it got in the period being rendered, after
+    /// its chain; -1 until it is heard in it. Counted into `track_quiet`
+    /// when the period is over.
+    track_peak: Vec<f32>,
+    /// Per track, where in the part being rendered its chain and its mix
+    /// start: 0, or the sample a sleeping track woke on.
+    track_from: Vec<u8>,
+    /// Samples since the last line of the grid periods are counted on:
+    /// every `BLOCK_SIZE` from where the engine started.
+    grid_pos: usize,
+    /// Samples of the period being rendered that earlier parts covered.
+    since_period: usize,
+    /// What the parts of this period did that `start_period` finishes: the
+    /// sidechain ran, the sends ran, the lanes were read.
+    ducked: bool,
+    sent: bool,
+    lanes_ran: bool,
 
     /// What `tatum debug` listens to: every part of the last block on its own.
     /// `None` unless asked for; see [`Taps`].

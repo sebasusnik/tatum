@@ -113,7 +113,18 @@ impl SongInstrument {
     /// samples in; true when the instrument wrote both channels. Only the
     /// drum machine cares where the part is: its kick envelope feeds the
     /// sidechain by position in the block.
-    pub(super) fn process_block_stereo_at(&mut self, out_l: &mut [f32], out_r: &mut [f32], offset: usize) -> bool {
+    ///
+    /// `edge` says the part starts where the song has something start -- a
+    /// period, a note, a gate closing -- and not merely where the caller's
+    /// block did. `keys` and `fm` do two things once per call, and the song
+    /// must not depend on how it was cut into calls: they do them at edges.
+    pub(super) fn process_block_stereo_at(
+        &mut self,
+        out_l: &mut [f32],
+        out_r: &mut [f32],
+        offset: usize,
+        edge: bool,
+    ) -> bool {
         match self {
             Self::Beats(m) => {
                 m.process_block_stereo_at(out_l, out_r, offset);
@@ -124,11 +135,11 @@ impl SongInstrument {
             // `process_block` downmixed all of that and then copied one channel
             // into the other.
             Self::Keys(m) => {
-                m.process_block_stereo(out_l, out_r);
+                m.process_part_stereo(out_l, out_r, edge);
                 true
             }
             Self::Fm(m) => {
-                m.process_block_stereo(out_l, out_r);
+                m.process_part_stereo(out_l, out_r, edge);
                 true
             }
             // A graph with a `spread` or a `pan` in it: its voices sit across

@@ -71,6 +71,9 @@ impl SongEngine {
         for track in self.tracks.iter_mut() {
             if track.active {
                 track.leaving = SCENE_FADE;
+                // Counted from the top of the period: a scene starts one,
+                // but a jump from outside can land anywhere in it.
+                track.fading = SCENE_FADE + self.since_period as u32;
             }
             track.active = false;
         }
@@ -103,6 +106,8 @@ impl SongEngine {
                     inst_idx < self.instruments.len() && matches!(self.instruments[inst_idx], SongInstrument::Beats(_));
                 tp.active = true;
                 tp.leaving = 0;
+                tp.fading = 0;
+                tp.level_due = None;
                 tp.current_step = 0;
                 tp.current_notes_count = 0;
                 tp.gate_samples_remaining = 0.0;

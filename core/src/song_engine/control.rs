@@ -51,6 +51,9 @@ impl SongEngine {
         }
         if let Some(track) = self.tracks.get_mut(idx) {
             track.level = level.clamp(0.0, MAX_TRACK_LEVEL);
+            // A hand on the fader is not undone by what a lane had made of
+            // the level for this period.
+            track.level_due = None;
         }
     }
 

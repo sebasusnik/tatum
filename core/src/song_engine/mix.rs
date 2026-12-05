@@ -1,5 +1,13 @@
 //! The render loop: one block of the whole song, from the step clock through
 //! instruments, inserts, sidechain, buses and sends to the master chain.
+//!
+//! The song is the same samples whatever sizes it is asked for in. Notes
+//! start on their own sample; everything slower -- an `auto` lane, a glide
+//! settling, a track going quiet, a dropped track's fade ending -- is worked
+//! out once a *period*: the `BLOCK_SIZE` samples between two lines of a grid
+//! counted from where the engine started, cut short where a scene changes.
+//! A block that starts or ends inside a period is a *part* of it, and a part
+//! does nothing a whole period would not have done on the same samples.
 
 use crate::primitives::arp_processor::ArpEvent;
 use crate::{math, BLOCK_SIZE};
@@ -11,7 +19,7 @@ use super::track::{glide, settle};
 use super::SongEngine;
 
 /// How long an idle track has to put out nothing before it is skipped:
-/// about 90 ms of blocks, longer than any gap inside a note's own tail.
+/// about 90 ms of periods, longer than any gap inside a note's own tail.
 const QUIET_BLOCKS: u16 = 32;
 
 /// What counts as nothing: -120 dB.
@@ -37,38 +45,42 @@ impl SongEngine {
     }
 
     /// Render every track's instrument (stereo-aware) over `range` of the
-    /// block. Inside the block (`last` false) a track is skipped when the
-    /// block before skipped it and it is still idle, and its part is zeroed,
-    /// since a note can still arrive later in the block and the rest of its
-    /// buffer will be used. The last part skips exactly what the block skips.
+    /// part. A track that is asleep (`track_silent`) stays so while its
+    /// instrument is idle, and wakes on the sample a note reaches it: its
+    /// chain and its place in the mix run from there (`track_from`). `edge`
+    /// is false when the range starts where the caller's block happened to,
+    /// with nothing of the song's there: see [`SongInstrument::process_block_stereo_at`].
     fn render_tracks(
         &mut self,
         track_bufs_l: &mut [[f32; BLOCK_SIZE]],
         track_bufs_r: &mut [[f32; BLOCK_SIZE]],
         range: core::ops::Range<usize>,
         mut taps: Option<&mut super::meters::Taps>,
-        last: bool,
+        edge: bool,
     ) {
         let (a, b) = (range.start, range.end);
         if a >= b {
             return;
         }
         for ti in 0..self.tracks.len() {
-            let inst_idx = self.tracks[ti].instrument_idx;
-            let idle = self.instruments.get(inst_idx).is_none_or(|i| i.is_idle());
-            let skip = !self.tracks[ti].sounding() || (self.track_silent[ti] && (last || idle));
-            if skip {
-                if !last {
-                    track_bufs_l[ti][a..b].fill(0.0);
-                    track_bufs_r[ti][a..b].fill(0.0);
-                }
+            if !self.tracks[ti].sounding() {
                 continue;
+            }
+            let inst_idx = self.tracks[ti].instrument_idx;
+            if self.track_silent[ti] {
+                if self.instruments.get(inst_idx).is_none_or(|i| i.is_idle()) {
+                    continue;
+                }
+                self.track_silent[ti] = false;
+                self.track_quiet[ti] = 0;
+                self.track_from[ti] = a as u8;
             }
             if inst_idx < self.instruments.len() {
                 let is_stereo = self.instruments[inst_idx].process_block_stereo_at(
                     &mut track_bufs_l[ti][a..b],
                     &mut track_bufs_r[ti][a..b],
                     a,
+                    edge,
                 );
                 if !is_stereo {
                     // Mono instrument rendered into L; copy to R
@@ -81,7 +93,7 @@ impl SongEngine {
                 }
             }
         }
-        // Every instrument is now `b` samples into the block, rendered or
+        // Every instrument is now `b` samples into the part, rendered or
         // skipped: a note that starts here reads the song's clock.
         let now = self.song_clock.wrapping_add(b as u32);
         for inst in self.instruments.iter_mut() {
@@ -90,8 +102,7 @@ impl SongEngine {
     }
 
     /// Where in the coming `len` samples the arrangement moves to its next
-    /// scene, if it does, and not on the first of them: the sample the first
-    /// step of that scene fires on.
+    /// scene, if it does: the sample the first step of that scene fires on.
     fn scene_change_within(&self, len: usize) -> Option<usize> {
         if !self.running || self.arrangement_idx >= self.arrangement.len() || self.steps_per_bar == 0 {
             return None;
@@ -99,40 +110,163 @@ impl SongEngine {
         // The step fires on the first sample where the clock reaches its length.
         let left = self.current_step_duration - self.sample_counter;
         let at = (-math::floor(-left) - 1.0).max(0.0) as usize;
-        if at == 0 || at >= len || self.global_step / self.steps_per_bar <= self.current_bar {
+        if at >= len || self.global_step / self.steps_per_bar <= self.current_bar {
             return None;
         }
         let (_, repeat) = self.arrangement[self.arrangement_idx];
         (self.arrangement_bar_count + 1 >= repeat).then_some(at)
     }
 
-    /// Process one stereo block.
-    ///
-    /// A block the arrangement changes scene in is rendered as two, up to
-    /// the bar line and from it. Notes always started on their own sample,
-    /// but everything a scene sets in the mix -- a track's level, pan and
-    /// sends gliding to their new values, a dropped track's fade, the sends'
-    /// levels -- is worked out for a whole block, so it took hold at the top
-    /// of the block the bar line fell in: up to 127 samples (2.9 ms) before
-    /// the bar, by an amount that depended on where the blocks happened to
-    /// fall, which is to say on the tempo and on the sample rate.
-    pub fn process_block_stereo(&mut self, output_l: &mut [f32], output_r: &mut [f32]) {
-        let len = output_l.len().min(BLOCK_SIZE);
-        let Some(at) = self.scene_change_within(len) else {
-            return self.process_part(output_l, output_r);
-        };
-        self.process_part(&mut output_l[..at], &mut output_r[..at]);
-        if let (Some(t), Some(first)) = (self.taps.as_deref(), self.taps_first.as_deref_mut()) {
-            first.copy_from(t, at);
-        }
-        self.process_part(&mut output_l[at..len], &mut output_r[at..len]);
-        if let (Some(t), Some(first)) = (self.taps.as_deref_mut(), self.taps_first.as_deref()) {
-            t.put_before(first, at, len - at);
+    /// How many samples are left of the period the engine is in, and whether
+    /// the coming sample is the first of one. A period ends on the grid, or
+    /// before the sample a scene starts on.
+    fn period_left(&self) -> (usize, bool) {
+        let to_grid = BLOCK_SIZE - self.grid_pos;
+        match self.scene_change_within(to_grid) {
+            Some(0) => (to_grid, true),
+            Some(at) => (at, self.grid_pos == 0),
+            None => (to_grid, self.grid_pos == 0),
         }
     }
 
-    /// One block, or the part of one either side of a scene change.
-    fn process_part(&mut self, output_l: &mut [f32], output_r: &mut [f32]) {
+    /// Process a stereo block of any length.
+    ///
+    /// The block is rendered as the parts of the periods it covers (see the
+    /// top of this file): whatever sizes a sound card, a set's steps or a
+    /// render ask for, the same samples come out. A scene's first sample
+    /// starts a period of its own: everything a scene sets in the mix -- a
+    /// track's level, pan and sends gliding to their new values, a dropped
+    /// track's fade, the sends' levels -- takes hold on the bar line and not
+    /// up to 2.9 ms before it.
+    ///
+    /// The taps, when they are on, hold the last `BLOCK_SIZE` samples at
+    /// the most: ask for no more than that at a time to read them all.
+    pub fn process_block_stereo(&mut self, output_l: &mut [f32], output_r: &mut [f32]) {
+        let len = output_l.len().min(output_r.len());
+        let mut done = 0;
+        while done < len {
+            let n = (len - done).min(BLOCK_SIZE);
+            self.process_parts(&mut output_l[done..done + n], &mut output_r[done..done + n]);
+            done += n;
+        }
+    }
+
+    /// At most `BLOCK_SIZE` samples, part by part.
+    fn process_parts(&mut self, output_l: &mut [f32], output_r: &mut [f32]) {
+        let len = output_l.len();
+        let mut done = 0;
+        while done < len {
+            let (left, first) = if self.running { self.period_left() } else { (len, false) };
+            let n = left.min(len - done);
+            if done > 0 {
+                if let (Some(t), Some(kept)) = (self.taps.as_deref(), self.taps_first.as_deref_mut()) {
+                    kept.copy_from(t, done);
+                }
+            }
+            self.process_part(&mut output_l[done..done + n], &mut output_r[done..done + n], first);
+            if done > 0 {
+                if let (Some(t), Some(kept)) = (self.taps.as_deref_mut(), self.taps_first.as_deref()) {
+                    t.put_before(kept, done, n);
+                }
+            }
+            done += n;
+        }
+    }
+
+    /// What a period leaves to be done when it is over, done as the next
+    /// one starts: the glides that got where they were going stop there, the
+    /// tracks that put out nothing are counted, a fade that ran out is over,
+    /// and the lanes that reach an instrument or a chain move them.
+    fn start_period(&mut self) {
+        for ti in 0..self.tracks.len() {
+            // Count the periods each idle track has put out nothing, for
+            // the skip in `rest_tracks`.
+            let peak = core::mem::replace(&mut self.track_peak[ti], -1.0);
+            if peak >= 0.0 {
+                let idle = self.instruments.get(self.tracks[ti].instrument_idx).is_some_and(|i| i.is_idle());
+                self.track_quiet[ti] =
+                    if idle && peak < QUIET_LEVEL { self.track_quiet[ti].saturating_add(1) } else { 0 };
+            }
+        }
+        if core::mem::take(&mut self.ducked) {
+            for t in self.tracks.iter_mut() {
+                let target = t.sidechain_amount.unwrap_or(self.sidechain_amount);
+                if t.sc_source.is_none() {
+                    t.heard_duck = target
+                } else {
+                    settle(&mut t.heard_duck, target)
+                }
+            }
+        }
+        for t in self.tracks.iter_mut() {
+            if core::mem::take(&mut t.mixed) {
+                let target = t.target();
+                t.heard.settle(&target);
+            }
+            // What a lane made of the level is the track's level from here:
+            // the step clock reads it to know a muted track.
+            if let Some(level) = t.level_due.take() {
+                t.level = level;
+            }
+            t.fading = t.leaving;
+        }
+        if core::mem::take(&mut self.sent) {
+            settle(&mut self.delay_wet_heard, self.delay_wet_level);
+            settle(&mut self.reverb_wet_heard, self.reverb_wet_level);
+        }
+        if self.lanes_ran {
+            self.apply_automation(super::automation::Reach::Sources, 0);
+        }
+        self.since_period = 0;
+    }
+
+    /// Put to sleep the tracks that have nothing to play, once a period,
+    /// after whatever its first sample brought (a scene, above all).
+    fn rest_tracks(&mut self) {
+        // A muted track with nothing left ringing costs nothing: no voices, no
+        // insert chain, no sidechain read, no mix. `level` is a fast-path edit
+        // while scene membership is a structural one, so this is what lets a
+        // live set keep a rig of voices loaded and bring them in without a swap.
+        for ti in 0..self.tracks.len() {
+            // A ghost kick -- `level 0` but feeding the sidechain so it ducks the
+            // mix without being heard -- is a real idiom, and it has to keep
+            // running. Muting the fader does not mute the trigger.
+            let muted = self.tracks[ti].active && self.tracks[ti].level <= 0.0 && !self.tracks[ti].is_sc_source;
+            // Pulling the fader releases what is held, the way a mute does.
+            // Without this a tied note never ends: the tie branch extends the
+            // gate every step whether or not the track fired the note, so a
+            // held chord would keep one voice alive forever and the track
+            // would never become idle enough to skip.
+            if muted && self.tracks[ti].current_notes_count > 0 {
+                Self::release_track_notes(&mut self.tracks[ti], &mut self.instruments);
+            }
+            let idle = self.instruments.get(self.tracks[ti].instrument_idx).is_some_and(|i| i.is_idle());
+            // A track with its fader up but no notes of its own -- a voice
+            // kept for the keys or a pad, a pattern of rests -- costs nothing
+            // either, once what its chain was still ringing has died away. It
+            // comes back on the sample a note arrives. A track of the song is
+            // never skipped this way, so its chain's modulation keeps running;
+            // nor is the sidechain source.
+            let quiet = idle
+                && self.track_rests.get(ti).copied().unwrap_or(false)
+                && self.track_quiet[ti] >= QUIET_BLOCKS
+                && !self.tracks[ti].is_sc_source
+                && self.tracks[ti].leaving == 0;
+            if !idle {
+                self.track_quiet[ti] = 0;
+            }
+            let silent = (muted && idle) || quiet;
+            // Clear the chain on the way in, so a delay or reverb sitting in it
+            // does not come back stale when the track is brought back.
+            if muted && silent && !self.track_silent[ti] {
+                self.tracks[ti].insert_fx.reset();
+            }
+            self.track_silent[ti] = silent;
+        }
+    }
+
+    /// One part of a period; `first` when it starts one.
+    fn process_part(&mut self, output_l: &mut [f32], output_r: &mut [f32], first: bool) {
         let len = output_l.len().min(BLOCK_SIZE);
 
         // Clear output
@@ -144,6 +278,9 @@ impl SongEngine {
         if !self.running {
             return;
         }
+        if first {
+            self.start_period();
+        }
         let mut taps = self.taps.take();
         if let Some(t) = taps.as_deref_mut() {
             t.len = len;
@@ -152,6 +289,11 @@ impl SongEngine {
             }
             t.delay.clear(len);
             t.reverb.clear(len);
+        }
+        // Where in this part each track's chain and mix start: at its top,
+        // unless the track wakes inside it.
+        for (from, silent) in self.track_from.iter_mut().zip(self.track_silent.iter()) {
+            *from = if *silent { len as u8 } else { 0 };
         }
 
         // Per-track instrument render buffers (L and R), borrowed from the engine so
@@ -169,10 +311,14 @@ impl SongEngine {
         // to 2.9 ms early, so hits a beat apart came 22016 and 22144 samples
         // apart instead of 22050.
         let mut rendered = 0;
+        // Whether the range being gathered starts where the song has one
+        // start: a period, or a sample something happens on.
+        let mut edge = first || self.event_due();
         for s in 0..len {
             if s > rendered && self.event_due() {
-                self.render_tracks(&mut track_bufs_l, &mut track_bufs_r, rendered..s, taps.as_deref_mut(), false);
+                self.render_tracks(&mut track_bufs_l, &mut track_bufs_r, rendered..s, taps.as_deref_mut(), edge);
                 rendered = s;
+                edge = true;
             }
             self.sample_counter += 1.0;
 
@@ -181,13 +327,9 @@ impl SongEngine {
                 self.sample_counter -= self.current_step_duration;
                 self.advance_step();
                 // Pre-compute next step's duration
-                self.current_step_duration = self.effective_step_samples(self.global_step);
-                // Apply timing humanization as micro-offset on step duration
-                if self.humanize_timing > 0.0 {
-                    let max_offset = self.samples_per_step * 0.04; // max ±4% of step
-                    let offset = self.timing_rng.next_bipolar() * self.humanize_timing * max_offset;
-                    self.current_step_duration += offset;
-                }
+                let mut rng = crate::rng::Rng::from_state(self.timing_rng.state());
+                self.current_step_duration = self.step_duration(self.global_step, &mut rng);
+                self.timing_rng = rng;
             }
 
             // Process pending nudge triggers (delayed drum hits from groove blocks)
@@ -257,52 +399,16 @@ impl SongEngine {
                     }
                 }
             }
+            if first && s == 0 {
+                self.rest_tracks();
+                for (from, silent) in self.track_from.iter_mut().zip(self.track_silent.iter()) {
+                    *from = if *silent { len as u8 } else { 0 };
+                }
+            }
         }
 
-        // A muted track with nothing left ringing costs nothing: no voices, no
-        // insert chain, no sidechain read, no mix. `level` is a fast-path edit
-        // while scene membership is a structural one, so this is what lets a
-        // live set keep a rig of voices loaded and bring them in without a swap.
-        for ti in 0..track_count {
-            // A ghost kick -- `level 0` but feeding the sidechain so it ducks the
-            // mix without being heard -- is a real idiom, and it has to keep
-            // running. Muting the fader does not mute the trigger.
-            let muted = self.tracks[ti].active && self.tracks[ti].level <= 0.0 && !self.tracks[ti].is_sc_source;
-            // Pulling the fader releases what is held, the way a mute does.
-            // Without this a tied note never ends: the tie branch extends the
-            // gate every step whether or not the track fired the note, so a
-            // held chord would keep one voice alive forever and the track
-            // would never become idle enough to skip.
-            if muted && self.tracks[ti].current_notes_count > 0 {
-                Self::release_track_notes(&mut self.tracks[ti], &mut self.instruments);
-            }
-            let idle = self.instruments.get(self.tracks[ti].instrument_idx).is_some_and(|i| i.is_idle());
-            // A track with its fader up but no notes of its own -- a voice
-            // kept for the keys or a pad, a pattern of rests -- costs nothing
-            // either, once what its chain was still ringing has died away. It
-            // comes back the block a note arrives. A track of the song is
-            // never skipped this way, so its chain's modulation keeps running;
-            // nor is the sidechain source.
-            let quiet = idle
-                && self.track_rests.get(ti).copied().unwrap_or(false)
-                && self.track_quiet[ti] >= QUIET_BLOCKS
-                && !self.tracks[ti].is_sc_source
-                && self.tracks[ti].leaving == 0;
-            if !idle {
-                self.track_quiet[ti] = 0;
-            }
-            let silent = (muted && idle) || quiet;
-            // Clear the chain on the way in, so a delay or reverb sitting in it
-            // does not come back stale when the track is brought back.
-            if muted && silent && !self.track_silent[ti] {
-                self.tracks[ti].insert_fx.reset();
-            }
-            self.track_silent[ti] = silent;
-        }
-
-        // Render what is left of the block, now that it is known which
-        // tracks are skipped whole.
-        self.render_tracks(&mut track_bufs_l, &mut track_bufs_r, rendered..len, taps.as_deref_mut(), true);
+        // Render what is left of the part.
+        self.render_tracks(&mut track_bufs_l, &mut track_bufs_r, rendered..len, taps.as_deref_mut(), edge);
         self.song_clock = self.song_clock.wrapping_add(len as u32);
 
         // Apply insert FX per track (mono processing applied to both channels)
@@ -313,25 +419,25 @@ impl SongEngine {
             if self.tracks[ti].insert_fx.nodes.is_empty() {
                 continue;
             }
-            for s in 0..len {
+            for s in self.track_from[ti] as usize..len {
                 let (fl, fr) = self.tracks[ti].insert_fx.process_stereo(track_bufs_l[ti][s], track_bufs_r[ti][s]);
                 track_bufs_l[ti][s] = fl;
                 track_bufs_r[ti][s] = fr;
             }
         }
 
-        // Count the blocks each idle track has put out nothing, for the skip
-        // above.
+        // How loud each track got in this period, for `start_period` to
+        // count the ones that put out nothing.
         for ti in 0..track_count {
             if self.track_silent[ti] || !self.tracks[ti].sounding() {
                 continue;
             }
-            let idle = self.instruments.get(self.tracks[ti].instrument_idx).is_some_and(|i| i.is_idle());
-            let out = track_bufs_l[ti][..len]
+            let from = self.track_from[ti] as usize;
+            let out = track_bufs_l[ti][from..len]
                 .iter()
-                .chain(track_bufs_r[ti][..len].iter())
+                .chain(track_bufs_r[ti][from..len].iter())
                 .fold(0.0f32, |m, v| m.max(crate::math::abs(*v)));
-            self.track_quiet[ti] = if idle && out < QUIET_LEVEL { self.track_quiet[ti].saturating_add(1) } else { 0 };
+            self.track_peak[ti] = self.track_peak[ti].max(out);
         }
 
         // Sidechain ducking: use kick track to duck other tracks
@@ -384,14 +490,8 @@ impl SongEngine {
                     }
                 }
             }
-            for t in self.tracks.iter_mut() {
-                let target = t.sidechain_amount.unwrap_or(self.sidechain_amount);
-                if t.sc_source.is_none() {
-                    t.heard_duck = target
-                } else {
-                    settle(&mut t.heard_duck, target)
-                }
-            }
+            // The amounts settle when the period is over: `start_period`.
+            self.ducked = true;
         } else {
             self.sc_curve[..len].fill(self.sc_envelope);
         }
@@ -410,35 +510,43 @@ impl SongEngine {
         // Mix tracks into master + bus sends + global sends with level and panning
         // NOTE: velocity is already baked into the instrument output (via voice.velocity
         // which = step_vel * track_vel, set in note_on). Only apply track level here.
-        self.apply_automation();
+        // The lanes that reach the mix, once a period and as they will stand
+        // at its end, which is where a whole block has always read them.
+        if first {
+            let left = (BLOCK_SIZE - self.grid_pos).saturating_sub(len);
+            let left = self.scene_change_within(left).unwrap_or(left);
+            self.apply_automation(super::automation::Reach::Mix, left);
+            self.lanes_ran = true;
+        }
 
         let band_metering = self.band_metering;
         for ti in 0..track_count {
             if !self.tracks[ti].sounding() || self.track_silent[ti] {
                 continue;
             }
-            // A leaving track fades over the block from where it is; the
-            // fade is linear, which over ten milliseconds is inaudible as a
-            // shape and only removes the corner.
-            let (fade_from, fade_step) = match self.tracks[ti].leaving {
-                0 => (1.0, 0.0),
-                left => {
-                    let n = left.min(len as u32);
-                    self.tracks[ti].leaving -= n;
-                    (left as f32 / SCENE_FADE as f32, 1.0 / SCENE_FADE as f32)
-                }
-            };
-            if fade_step > 0.0 {
-                for s in 0..len {
-                    let g = (fade_from - s as f32 * fade_step).max(0.0);
+            // A leaving track fades from where it is; the fade is linear,
+            // which over ten milliseconds is inaudible as a shape and only
+            // removes the corner. It is counted from the top of the period,
+            // where `fading` was what was left of it, so that a part gives
+            // each sample the gain the whole period would; and the track
+            // goes on, at nothing, to the end of the period the fade ends in.
+            let from = self.track_from[ti] as usize;
+            if self.tracks[ti].fading > 0 {
+                let (fade_from, fade_step) =
+                    (self.tracks[ti].fading as f32 / SCENE_FADE as f32, 1.0 / SCENE_FADE as f32);
+                let n = self.tracks[ti].leaving.min(len as u32);
+                self.tracks[ti].leaving -= n;
+                for s in from..len {
+                    let g = (fade_from - (self.since_period + s) as f32 * fade_step).max(0.0);
                     track_bufs_l[ti][s] *= g;
                     track_bufs_r[ti][s] *= g;
                 }
             }
             let target = self.tracks[ti].target();
             let mut heard = self.tracks[ti].heard;
+            self.tracks[ti].mixed = true;
             let mut tap = taps.as_deref_mut().map(|t| (&mut t.dry[ti], &mut t.tracks[ti]));
-            for s in 0..len {
+            for s in from..len {
                 heard.glide(&target);
                 let (gain_l, gain_r, d_send, r_send) = (heard.left, heard.right, heard.delay, heard.reverb);
                 if let Some((dry, wet)) = tap.as_mut() {
@@ -485,7 +593,7 @@ impl SongEngine {
                     output_r[s] += sample_r;
                 }
             }
-            heard.settle(&target);
+            // It settles when the period is over: `start_period`.
             self.tracks[ti].heard = heard;
         }
 
@@ -552,8 +660,8 @@ impl SongEngine {
                 t.reverb.r[s] = rr * rwet;
             }
         }
-        settle(&mut self.delay_wet_heard, dwet_to);
-        settle(&mut self.reverb_wet_heard, rwet_to);
+        // They settle when the period is over: `start_period`.
+        self.sent = true;
 
         // Master level and the master chain. There used to be a gain here too
         // that scaled each scene by 1/sqrt(its active tracks), so a breakdown
@@ -577,6 +685,8 @@ impl SongEngine {
 
         self.track_bufs_l = track_bufs_l;
         self.track_bufs_r = track_bufs_r;
+        self.grid_pos = (self.grid_pos + len) % BLOCK_SIZE;
+        self.since_period += len;
         if let Some(t) = taps.as_deref_mut() {
             for (h, tr) in t.held.iter_mut().zip(self.tracks.iter()) {
                 *h = tr.active && (tr.current_notes_count > 0 || tr.gate_samples_remaining > 0.0);
