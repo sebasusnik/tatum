@@ -839,6 +839,9 @@ pub(super) fn node_def_to_spec(
             low: named_param(&node.params, "low").unwrap_or(crate::effects::hall::DEFAULT_LOW),
             depth: named_param(&node.params, "mod").unwrap_or(crate::effects::hall::DEFAULT_MOD),
             predelay: named_param(&node.params, "predelay").unwrap_or(0.0),
+            attack: named_param(&node.params, "attack").unwrap_or(0.0),
+            air: named_param(&node.params, "air").unwrap_or(0.0),
+            grain: named_param(&node.params, "grain").unwrap_or(0.0),
         }),
         "phaser" => {
             let mix = float_param_at(&node.params, 0).unwrap_or(0.5);

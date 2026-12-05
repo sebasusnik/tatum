@@ -377,6 +377,12 @@ pub struct SendReverbDef {
     pub low: Option<f32>,
     /// `mod=30%`: how far its lines breathe, 0..1.
     pub modulation: Option<f32>,
+    /// `attack=120`: milliseconds over which the tail builds up.
+    pub attack: Option<f32>,
+    /// `air=50%`: how far the highs outlast the middle, 0..1.
+    pub air: Option<f32>,
+    /// `grain=40%`: how much of an early digital box it is, 0..1.
+    pub grain: Option<f32>,
 }
 
 impl Default for Globals {

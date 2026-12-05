@@ -247,7 +247,7 @@ impl SongEngine {
         // that carried the tail here.
         let frozen = self.send_reverb.is_frozen();
         if map.reverb_return && (map.reverb || !self.starts_frozen()) {
-            old.send_reverb.adopt(&self.send_reverb);
+            old.send_reverb.adopt(&mut self.send_reverb);
             core::mem::swap(&mut self.send_reverb, &mut old.send_reverb);
             self.send_reverb.set_freeze(frozen);
         }

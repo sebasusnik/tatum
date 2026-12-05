@@ -215,7 +215,7 @@ impl Parser {
             // percentage. Read here, so a stray unit elsewhere stays an error.
             let share = matches!(
                 (which, key.as_str()),
-                ("delay", "wow" | "flutter") | ("reverb", "low" | "mod" | "size" | "damp")
+                ("delay", "wow" | "flutter") | ("reverb", "low" | "mod" | "size" | "damp" | "air" | "grain")
             );
             if share {
                 let (vline, vcol) = (self.span().line, self.span().col);
@@ -244,6 +244,8 @@ impl Parser {
                         "wow" => globals.send_delay.wow = Some(v),
                         "flutter" => globals.send_delay.flutter = Some(v),
                         "low" => globals.send_reverb.low = Some(v),
+                        "air" => globals.send_reverb.air = Some(v),
+                        "grain" => globals.send_reverb.grain = Some(v),
                         _ => globals.send_reverb.modulation = Some(v),
                     },
                     Some(v) => self.errors.push(ParseError {
@@ -279,6 +281,12 @@ impl Parser {
                 ("delay", "sidechain") => globals.send_delay.sidechain = num_value,
                 ("reverb", "sidechain") => globals.send_reverb.sidechain = num_value,
                 ("reverb", "predelay") => globals.send_reverb.predelay = num_value,
+                ("reverb", "attack") => match num_value {
+                    Some(ms) if !(0.0..=crate::effects::hall::MAX_ATTACK).contains(&ms) => {
+                        bad = Some(format!("reverb attack {} is outside 0..300 (milliseconds)", ms))
+                    }
+                    ms => globals.send_reverb.attack = ms,
+                },
                 // The send has one reverb. `type=hall` chose it when there
                 // were two, and files that wrote it still read; the other
                 // word names a reverb that is gone, and a song that asks
@@ -293,7 +301,7 @@ impl Parser {
                     )),
                 },
                 _ => bad = Some(format!(
-                    "{}: unknown option '{}' (delay: sync, time, feedback, filter, sidechain, wow, flutter; reverb: size, damp, predelay, low, mod, sidechain)",
+                    "{}: unknown option '{}' (delay: sync, time, feedback, filter, sidechain, wow, flutter; reverb: size, damp, predelay, low, mod, attack, air, grain, sidechain)",
                     which, key
                 )),
             }
