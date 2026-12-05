@@ -151,9 +151,10 @@ fn the_lint_uses_the_depth_that_is_held_short_of_the_delay() {
     assert!(with("chorus(0.5, delay=3.5ms, depth=3.4ms, rate=0.5hz)").is_empty());
     // Held depth is what the number in the warning comes from.
     let held = with("chorus(0.5, delay=3.5ms, depth=20ms, rate=4hz)");
-    let written = with("chorus(0.5, delay=3.5ms, depth=3.4ms, rate=4hz)");
+    let written = with("chorus(0.5, delay=3.5ms, depth=3.4545ms, rate=4hz)");
     assert_eq!(held.len(), 1, "{held:?}");
     assert_eq!(held, written);
+    assert!(held[0].contains("8.7%"), "{held:?}");
     // At the default delay a depth that fits is untouched.
     assert!(with("chorus(0.5, depth=20ms, rate=0.6hz)")[0].contains("7.5%"));
 }
