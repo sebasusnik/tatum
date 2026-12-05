@@ -574,10 +574,16 @@ master { in > highpass(25hz) > mono(120hz) > glue(50%) > highshelf(10khz, 1.5db)
   or down, and only from there the loudest-lately rule: a song that opens on a kick is
   taken in its third bar as it is a minute in (2.77 against 2.78 dB at the most at 50%,
   1.09 against 1.11 on average; the first bar 2.70 and 0.75), and the first hit itself
-  loses about a dB. The other side of that: a sound that rises from nothing at the start
-  -- a fade-in, a pad's slow attack -- stands over the level so far all the way up, and is
-  taken close to the range while it rises (a two-second fade of a steady bed at `50%`: up
-  to 3.7 dB of the 4, where the bed once there takes 1.6).
+  loses about a dB. A sound that rises from nothing at the start -- a fade-in, a pad's
+  slow attack -- is its own reference all the way up, as the first hit is: while the level
+  goes on rising without a pause, the level it has reached is what the glue works against,
+  so the rise is taken as the same sound steady is and no more (a two-second fade of a
+  steady bed at `50%`: 1.2 to 1.6 dB on the way up, 1.6 once there; read against the
+  fifth of a second behind it, it was held at 3.7 of the 4). Two things are left of it:
+  the first 60 ms of the rise, before it can be told from a hit (up to 2.6 dB, on a sound
+  still 30 dB under where it is going), and a fade of *hits*: a kick is no rise, and each
+  kick of a loop that fades in stands over the quieter one before it (a loop that comes up
+  30 dB in a second: 3.8 dB off its kicks against 2.8 settled; over eight seconds, 3.0).
 - **`mono(freq)`**: everything under `freq` to the middle. A chorus on a pad or the send
   reverb can leave the two speakers apart in the lows (the liquid kit: side 15 dB under mid
   below 120 Hz, 8 dB at 125 Hz), which a club's subs and a mono phone do not play back. The
@@ -595,12 +601,19 @@ A live edit of the master chain or of a bus's chain makes a new chain; its `glue
 on from what the old one held (the first `glue` from the first, the second from the
 second, wherever they now stand), so turning `glue(40%)` into `glue(60%)` moves the level
 over the attack and does not step it, and neither does writing a `highpass(25hz)` in front
-of it. An edit of its own `hp=` changes what it hears: it keeps what it is taking and
-measures the song again from a cold start (`hp=0` to `hp=120` on a kick loop at `50%`: the
-bar after the edit takes 2.70 dB at the most against 2.79 settled; carried over, the old
-reference left it at 2.13 for bars). A node written in front of it that moves the level
-(a `gain`, an eq cut) it cannot tell from the song getting louder or quieter: a cut is read
-as a quieter song, and the glue takes less until its reference comes down. A `mono`
+of it. What carries over whole is the glue whose input is written as it was: turn its
+amount, or write a node *after* it, in a break, and the break is still under the drop's
+reference. An edit of its own `hp=`, or of anything in front of it in its chain (a node
+written in, taken out or turned: a `gain`, an eq, a filter), changes what it hears: it
+keeps what it is taking and measures the song again from a cold start (`hp=0` to `hp=120`
+on a kick loop at `50%`: the bar after the edit takes 2.70 dB at the most against 2.79
+settled; a `gain(0.5)` written in front: 2.71, where the old reference carried over left
+it at 1.33 and short for twenty bars). The price of measuring again is the break: edit in
+front of the glue while the song is quiet and the quiet part is its reference until the
+drop, whose first hit is then held as the first hit after a quiet opening is. What it
+cannot tell is an edit further up, of a track or a bus that feeds the chain: that is the
+song getting louder or quieter, and a quieter song takes less until the reference comes
+down. A `mono`
 starts from nothing: the old chain plays on for the crossfade and rings out what its own
 `mono` holds, and the two add up to the filter that never stopped. A `glue` in a track's
 own chain does not carry over: an edited track is a new track, and its glue starts from a

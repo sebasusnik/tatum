@@ -43,6 +43,14 @@ const QUICK_RELEASE_S: f32 = 0.12;
 /// ... and this after a loud passage, which the slow stage has followed.
 const SLOW_UP_S: f32 = 0.8;
 const SLOW_DOWN_S: f32 = 1.5;
+/// A rise from a cold start: the body has set a new high (by `RISE_STEP` at
+/// the least, so that a steady sound settling does not count: nothing under
+/// 0.9 dB a second is a rise) at least every `RISE_GAP_S` for `RISE_MIN_S`.
+/// A hit is over sooner: the mean of what has sounded is at its top within
+/// milliseconds of the hit's own and falls from there.
+const RISE_GAP_S: f32 = 0.025;
+const RISE_MIN_S: f32 = 0.06;
+const RISE_STEP: f32 = 1.005;
 
 fn rate(seconds: f32) -> f32 {
     1.0 - math::exp(-1.0 / (seconds.max(1.0e-5) * SAMPLE_RATE))
@@ -72,6 +80,15 @@ pub struct Glue {
     body: f32,
     age: u32,
     reference: f32,
+    /// From a cold start until the sound has arrived (see `rise`): the
+    /// highest the body has been, samples since it last set a new high and
+    /// samples the unbroken rise it is on has lasted; and the level a rise
+    /// has reached, which stands in for the reference while it is over it.
+    top: f32,
+    still: u32,
+    run: u32,
+    ceiling: f32,
+    arrived: bool,
     /// Gain reduction in dB, 0 or more: the quick stage and the slow one.
     quick: f32,
     slow: f32,
@@ -93,6 +110,11 @@ impl Glue {
             body: 0.0,
             age: 0,
             reference: 0.0,
+            top: 0.0,
+            still: u32::MAX,
+            run: 0,
+            ceiling: 0.0,
+            arrived: false,
             quick: 0.0,
             slow: 0.0,
         };
@@ -177,8 +199,9 @@ impl Glue {
                 }
             }
         }
-        let want = if self.reference > FLOOR && self.level > FLOOR {
-            let over = 10.0 * math::log10(self.level / self.reference) - self.offset;
+        let reference = if self.arrived { self.reference } else { self.rise() };
+        let want = if reference > FLOOR && self.level > FLOOR {
+            let over = 10.0 * math::log10(self.level / reference) - self.offset;
             let half = KNEE_DB * 0.5;
             let take = if over <= -half {
                 0.0
@@ -203,6 +226,50 @@ impl Glue {
         math::db_to_linear(-taken)
     }
 
+    /// The reference from a cold start until the sound has arrived.
+    ///
+    /// A sound that rises from nothing (a fade-in, a pad's slow attack) is
+    /// over everything before it all the way up: the mean of a fifth of a
+    /// second trails a rising level (4.8 dB behind a straight fade, 3.8 dB
+    /// behind one of 30 dB a second), and read against that mean the rise
+    /// was held close to the range for as long as it lasted, 3.4 to 3.7 dB
+    /// of the 4 at `50%` where the same sound takes 1.6 once it is there.
+    /// So while the body goes on setting new highs without a pause, the
+    /// highest the level has been is the reference: the rise is taken as the
+    /// same sound steady is, and no more. A hit is not a rise (the mean of
+    /// it is at its top in milliseconds) and is read as before. Once the
+    /// rise stops, what it reached stands for a fifth of a second, falls to
+    /// the reference proper, and from there on the glue is the one it
+    /// always was: this happens once, until `reset` or a kept glue
+    /// measuring again. What it does not cover is a fade of hits: each kick
+    /// of a loop that fades in is a hit over the quieter one before it.
+    #[inline]
+    fn rise(&mut self) -> f32 {
+        // The rise is read off the body, which a fifth of a second has
+        // smoothed: the level itself ripples with the wave by more than a
+        // slow fade grows in the same time.
+        if self.body > self.top * RISE_STEP {
+            self.run = if self.still <= rate_const::RISE_GAP { self.run.saturating_add(self.still + 1) } else { 0 };
+            self.top = self.body;
+            self.still = 0;
+        } else {
+            self.still = self.still.saturating_add(1);
+        }
+        let on_a_run = self.still <= rate_const::RISE_GAP;
+        if on_a_run && self.run >= rate_const::RISE_MIN {
+            self.ceiling = self.ceiling.max(self.level);
+        } else if self.still > rate_const::BODY_LEN {
+            self.ceiling = math::flush(self.ceiling - self.ceiling * rate_const::BODY);
+        }
+        if self.ceiling > self.reference {
+            return self.ceiling;
+        }
+        if self.age >= rate_const::BODY_LEN && !on_a_run {
+            self.arrived = true;
+        }
+        self.reference
+    }
+
     #[inline]
     pub fn process_stereo(&mut self, l: f32, r: f32) -> (f32, f32) {
         let (sl, sr) = if self.filtered { (self.hp[0].process(l), self.hp[1].process(r)) } else { (l, r) };
@@ -222,25 +289,30 @@ impl Glue {
     /// the old one was taking, and need a fifth of a second to find the
     /// song's level again.
     ///
-    /// When the detector hears something else than the old one did (its
-    /// `hp` moved), the old readings are on another scale: a reference
-    /// read with the kick's body in it, kept, would leave this one weak
-    /// for a minute, since a reference falls slowly. Then it keeps what it
-    /// is taking and measures the level from the start, as a glue does at
-    /// the start of a song, which finds it within a bar.
-    pub fn keep(&mut self, old: &Glue) {
+    /// When the detector hears something else than the old one did, the
+    /// old readings are on another scale: its own `hp` moved, or
+    /// `same_input` is false, which says that what stands in front of this
+    /// glue in its chain is not what stood in front of the old one (a
+    /// `gain`, an eq, a filter written in or turned). A reference read 6 dB
+    /// higher, kept, would leave this one weak for a minute, since a
+    /// reference falls slowly. Then it keeps what it is taking and measures
+    /// the level from the start, as a glue does at the start of a song,
+    /// which finds it within a bar.
+    pub fn keep(&mut self, old: &Glue, same_input: bool) {
         self.hp[0].keep(&old.hp[0]);
         self.hp[1].keep(&old.hp[1]);
-        if self.hp_hz == old.hp_hz {
+        if same_input && self.hp_hz == old.hp_hz {
             self.level = old.level;
             self.body = old.body;
             self.age = old.age;
             self.reference = old.reference;
+            self.top = old.top;
+            self.still = old.still;
+            self.run = old.run;
+            self.ceiling = old.ceiling;
+            self.arrived = old.arrived;
         } else {
-            self.level = 0.0;
-            self.body = 0.0;
-            self.age = 0;
-            self.reference = 0.0;
+            self.measure_again();
         }
         // What it was taking, whichever stage held it: the new one may have
         // a written release and no slow stage.
@@ -248,13 +320,24 @@ impl Glue {
         self.slow = old.slow;
     }
 
-    pub fn reset(&mut self) {
-        self.hp[0].reset();
-        self.hp[1].reset();
+    /// Forget the level of the song so far: a cold start, but for what it
+    /// is taking.
+    fn measure_again(&mut self) {
         self.level = 0.0;
         self.body = 0.0;
         self.age = 0;
         self.reference = 0.0;
+        self.top = 0.0;
+        self.still = u32::MAX;
+        self.run = 0;
+        self.ceiling = 0.0;
+        self.arrived = false;
+    }
+
+    pub fn reset(&mut self) {
+        self.hp[0].reset();
+        self.hp[1].reset();
+        self.measure_again();
         self.quick = 0.0;
         self.slow = 0.0;
     }
@@ -272,6 +355,8 @@ mod rate_const {
     pub const BODY: f32 = per(BODY_S);
     pub const BODY_LEN: u32 = (BODY_S * SAMPLE_RATE) as u32;
     pub const FALL: f32 = per(FALL_S);
+    pub const RISE_GAP: u32 = (RISE_GAP_S * SAMPLE_RATE) as u32;
+    pub const RISE_MIN: u32 = (RISE_MIN_S * SAMPLE_RATE) as u32;
     pub const SLOW_UP: f32 = per(SLOW_UP_S);
     pub const SLOW_DOWN: f32 = per(SLOW_DOWN_S);
 }

@@ -284,6 +284,80 @@ fn a_song_that_starts_on_a_hit_has_its_glue_from_the_third_bar() {
     }
 }
 
+/// A sound that rises from nothing is taken as the same sound steady is,
+/// and no more: a fade-in, straight or 30 dB a second, of the bed. Against
+/// the mean of the fifth of a second behind it a rising level stands 4 to 5
+/// dB over all the way up, and the fade was held at 3.4 to 3.7 dB of the 4
+/// at `50%` for as long as it rose (and for seconds after: the slow stage
+/// had followed), where the bed takes 1.6 once it is there. The first fifth
+/// of a second is the cold start's and is left out; it is 40 dB under the
+/// sound the fade arrives at.
+#[test]
+fn a_rise_from_silence_is_taken_as_the_same_sound_steady() {
+    let n = secs(14.0);
+    let x = bed(n, 0.1);
+    for amount in [0.5f32, 1.0] {
+        let steady = gains(&mut Glue::new(amount), &x);
+        let steady = -least(&steady[secs(2.0)..]);
+        assert!(steady > 1.0, "glue({amount}) takes {steady} dB off the steady bed, nothing to compare");
+        for fade in [2.0f32, 8.0] {
+            let over = secs(fade) as f32;
+            let straight: Vec<f32> = x.iter().enumerate().map(|(i, v)| v * (i as f32 / over).min(1.0)).collect();
+            // From 60 dB down, as many dB each second.
+            let by_db: Vec<f32> =
+                x.iter().enumerate().map(|(i, v)| v * 10f32.powf(-3.0 * (1.0 - (i as f32 / over).min(1.0)))).collect();
+            for (what, y) in [("straight", straight), ("in dB", by_db)] {
+                // `gains` reads the gain off the samples that are not near
+                // nothing: the same ones in the fade as in the bed.
+                let g = gains(&mut Glue::new(amount), &y);
+                let rising = -least(&g[secs(0.2)..secs(fade)]);
+                let after = -least(&g[secs(fade)..secs(fade + 2.0)]);
+                let there = -least(&g[secs(fade + 4.0)..]);
+                eprintln!("glue({amount}), {fade} s {what}: {rising:.2} dB rising, {after:.2} after, {there:.2} there, {steady:.2} steady");
+                assert!(
+                    rising < steady + 0.1 && after < steady + 0.1,
+                    "glue({amount}), a {fade} s fade, {what}: {rising} dB taken while it rises and {after} dB in the two seconds after, {steady} dB off the same sound steady"
+                );
+                // It is still at work on the way up, and once there it is the glue it always was.
+                assert!(
+                    rising > 0.5 * steady,
+                    "glue({amount}), a {fade} s fade, {what}: only {rising} dB while it rises"
+                );
+                assert!(
+                    (there - steady).abs() < 0.05,
+                    "glue({amount}), a {fade} s fade, {what}: {there} dB once there, {steady} steady"
+                );
+            }
+        }
+    }
+}
+
+/// A hit is not a rise: a song that opens on a kick, or on the bed with a
+/// burst a quarter of a second in, is read against the mean of what there
+/// was, as before the rise had a rule of its own. (The figures are the ones
+/// the cold start had: 0.63 dB off the first kick at `50%`, 2.66 off the
+/// second; the first burst over the bed 3.0.)
+#[test]
+fn a_hit_at_the_start_is_not_taken_for_a_rise() {
+    let beat = (SAMPLE_RATE * 60.0 / 126.0) as usize;
+    let mut x = bed(8 * beat, 0.05);
+    let k = kick(0.5);
+    for b in 0..8 {
+        for (i, v) in k.iter().enumerate() {
+            x[b * beat + i] += v;
+        }
+    }
+    let g = gains(&mut Glue::new(0.5), &x);
+    let (first, second) = (-least(&g[..beat]), -least(&g[beat..2 * beat]));
+    eprintln!("kicks from the first sample: {first:.2} dB off the first, {second:.2} off the second");
+    assert!(first > 0.4 && first < 0.9, "{first} dB off a kick that opens the song");
+    assert!(second > 2.3 && second < 3.0, "{second} dB off the second kick");
+    let g = gains(&mut Glue::new(0.5), &hits(secs(2.0), 0.1));
+    let burst = -least(&g[secs(0.25)..secs(0.45)]);
+    eprintln!("a burst a quarter of a second into the bed: {burst:.2} dB");
+    assert!(burst > 2.5, "{burst} dB off the first burst over the bed: it was let through as a rise");
+}
+
 /// The detector's highpass edited live, `hp=0` to `hp=120`, on the kick
 /// loop: the new glue keeps what the old one was taking, but not its
 /// reference, which was read with the kick's body in it and would leave the
@@ -308,7 +382,7 @@ fn a_glue_whose_detector_is_edited_measures_the_song_again() {
     let mut before = gains(&mut old, &x[..at * bar]);
     let mut edited = Glue::new(0.5);
     edited.set_hp(120.0);
-    edited.keep(&old);
+    edited.keep(&old, true);
     before.extend(gains(&mut edited, &x[at * bar..]));
     let mut always = Glue::new(0.5);
     always.set_hp(120.0);
@@ -325,6 +399,66 @@ fn a_glue_whose_detector_is_edited_measures_the_song_again() {
     // And nothing steps at the edit: the first 5 ms take what the old one did.
     let edge = (-before[at * bar - 1], -before[at * bar + secs(0.005)]);
     assert!((edge.0 - edge.1).abs() < 0.5, "{:?} dB taken either side of the edit", edge);
+}
+
+/// What a kept glue does with the old one's reading of the song. Where it
+/// hears what the old one heard, it keeps it: in a break 12 dB under the
+/// drop it goes on leaving the break alone. Where what stands in front of it
+/// was edited (here 6 dB down), the old reading is of another sound: kept,
+/// the kick loop had half its glue in the bar after the edit and was not
+/// back for twenty bars (1.33 dB at the most, 2.69 twenty bars on, 2.78
+/// settled). It measures again, and the bar after the edit is within half
+/// a dB of the settled one; nothing steps at the edit either way.
+#[test]
+fn a_kept_glue_measures_again_only_behind_an_edit() {
+    let beat = (SAMPLE_RATE * 60.0 / 126.0) as usize;
+    let bar = 4 * beat;
+    let (bars, at) = (24, 12);
+    let mut x = bed(bars * bar, 0.05);
+    let k = kick(0.5);
+    for b in 0..bars * 4 {
+        for (i, v) in k.iter().enumerate() {
+            x[b * beat + i] += v;
+        }
+    }
+    let taken = |g: &[f32], b: usize| (-least(&g[b * bar..(b + 1) * bar]), -mean(&g[b * bar..(b + 1) * bar]));
+    let settled = taken(&gains(&mut Glue::new(0.5), &x), at);
+    assert!(settled.0 > 1.0, "{} dB at the most settled, nothing to compare", settled.0);
+    for (what, scale) in [("6 dB down", 0.5f32), ("12 dB down", 0.25), ("6 dB up", 2.0)] {
+        let mut old = Glue::new(0.5);
+        let mut g = gains(&mut old, &x[..at * bar]);
+        let mut edited = Glue::new(0.5);
+        edited.keep(&old, false);
+        let turned: Vec<f32> = x[at * bar..].iter().map(|v| v * scale).collect();
+        g.extend(gains(&mut edited, &turned));
+        let (most, mean_) = taken(&g, at);
+        eprintln!(
+            "{what} in front: bar 1 after the edit {most:.2}/{mean_:.2}, settled {:.2}/{:.2}",
+            settled.0, settled.1
+        );
+        assert!(
+            (most - settled.0).abs() < 0.5,
+            "{what} in front: {most} dB at the most in the bar after, {} settled",
+            settled.0
+        );
+        assert!(
+            (mean_ - settled.1).abs() < 0.5,
+            "{what} in front: {mean_} dB on average in the bar after, {} settled",
+            settled.1
+        );
+        let edge = (-g[at * bar - 1], -g[at * bar + secs(0.005)]);
+        assert!((edge.0 - edge.1).abs() < 0.5, "{what} in front: {:?} dB taken either side of the edit", edge);
+    }
+    // The same sound in front: a break after the drop stays under the
+    // threshold across the edit.
+    let mut y = x[..at * bar].to_vec();
+    y.extend(bed(4 * bar, 0.0125));
+    let mut old = Glue::new(0.5);
+    gains(&mut old, &y[..(at + 1) * bar]);
+    let mut same = Glue::new(0.6);
+    same.keep(&old, true);
+    let in_break = -mean(&gains(&mut same, &y[(at + 1) * bar..])[bar..]);
+    assert!(in_break < 0.2, "{in_break} dB taken in a break after a glue was turned in it");
 }
 
 /// A written release holds as long as it says; none follows the programme.
@@ -617,10 +751,75 @@ fn a_live_edit_of_the_glue_does_not_step_the_level() {
     assert!(settled > 0.2 && settled < 1.2, "glue(90%) against glue(100%), settled: {settled} dB");
 }
 
+/// A node written in front of the glue that moves the level, while the song
+/// plays: `gain(0.5)`, 6 dB down, before a glue that is taking 4.6 dB of a
+/// held chord. The glue's reading of the song is of the sound 6 dB up; kept,
+/// the chord stood 6 dB under a reference that takes a minute to come down,
+/// and the glue let go of 3 dB of what it was taking over the second after
+/// the edit and stayed there. It measures again behind an edit: from the
+/// crossfade on, the chord is where a session that always had the `gain`
+/// has it, within half a dB at every 20 ms of the next two seconds. Neither
+/// a step nor a swell.
+///
+/// And an edit behind the glue leaves its reading alone: a chord 15 dB under
+/// the note in the middle of each bar is under the threshold, and a
+/// `highpass` written after the glue while the chord sounds alone does not
+/// make the glue take the chord for the song (measured again there, it
+/// would take 4.6 dB of it).
+#[test]
+fn a_live_edit_in_front_of_the_glue_does_not_leave_it_slack() {
+    let pad = "tempo 126\ninstrument pad {\n  osc saw(110) as a\n  a > lowpass(1500) as f\n  f > adsr(0.005, 0.01, 1.0, 0.005) as amp\n  amp > out\n}\npattern hold { C3 ..*15 }\ntrack pad { play hold using pad level 0.3 out > master }\n";
+    let first = format!("{pad}master {{ in > glue(100%) > out }}\n");
+    let edit = format!("{pad}master {{ in > gain(0.5) > glue(100%) > out }}\n");
+    let at = 3 * BAR + BAR / 2;
+    let (always, none) = render_live(&edit, &edit, at, 6);
+    let (edited, swaps) = render_live(&first, &edit, at, 6);
+    assert!(none.is_empty() && swaps.len() == 1, "swaps: {none:?} without the edit, {swaps:?} with it");
+    let w = secs(0.02);
+    let from = swaps[0] + BLOCK_SIZE;
+    // The output stage keeps the gain it found for the song as it was first
+    // loaded (an edit does not level the song again), so the edited session
+    // plays the `gain`'s 6 dB under one loaded with it: that much is the
+    // edit itself, and what is left is the glue's.
+    let apart: Vec<f32> =
+        (0..100).map(|k| from + k * w).map(|i| db(2.0 * rms(&edited[i..i + w]) / rms(&always[i..i + w]))).collect();
+    let worst = apart.iter().cloned().fold(0.0f32, |m, v| if v.abs() > m.abs() { v } else { m });
+    eprintln!(
+        "gain(0.5) written before the glue: {:.2} dB at 20 ms, {:.2} at 1 s, {worst:.2} at the most",
+        apart[0], apart[50]
+    );
+    assert!(
+        worst.abs() < 0.5,
+        "after a gain written before the glue the chord is {worst} dB from where the glue settles ({:.2} dB a second on)",
+        apart[50]
+    );
+
+    let two = format!(
+        "{}{}pattern once {{ - - - - - - - - C3 .. .. .. - - - - }}\ntrack loud {{ play once using stab level 0.3 out > master }}\n",
+        pad.replace("level 0.3", "level 0.06"),
+        &pad[pad.find("instrument").unwrap()..pad.find("pattern").unwrap()].replace("instrument pad", "instrument stab")
+    );
+    let first = format!("{two}master {{ in > glue(100%) > out }}\n");
+    let edit = format!("{two}master {{ in > glue(100%) > highpass(25hz) > out }}\n");
+    let (still, _) = render_live(&first, &first, at, 6);
+    let (edited, swaps) = render_live(&first, &edit, at, 6);
+    assert_eq!(swaps.len(), 1, "{swaps:?}");
+    let (plain, _) = render_live(&two, &two, at, 6);
+    // The edit lands on the bar line, in the chord alone.
+    let from = swaps[0] + BLOCK_SIZE + secs(0.1);
+    let quiet = from..from + secs(0.3);
+    let under = db(rms(&plain[quiet.clone()]) / rms(&plain[3 * BAR + BAR / 2..3 * BAR + BAR / 2 + BAR / 8]));
+    assert!(under < -10.0, "the chord alone is {under} dB from the loud note: not under the threshold");
+    let more = db(rms(&still[quiet.clone()]) / rms(&edited[quiet.clone()]));
+    eprintln!("a highpass written after the glue, in a quiet note: {more:.2} dB more taken than without the edit");
+    assert!(more < 0.3, "after an edit behind the glue a quiet note is {more} dB under where it was");
+}
+
 /// The glue is found again wherever the edit left it: a node written in
 /// front of it on the master, and a glue on a bus whose amount is turned,
-/// go on from the old one's state. (A track's own chain does not: an edited
-/// track is a new track.) Started again it
+/// go on from what the old one was taking (and, where nothing in front of
+/// it was edited, from its reading of the song). (A track's own chain does
+/// not: an edited track is a new track.) Started again it
 /// would give back the 4 dB it was taking in one sample.
 ///
 /// A `mono` is the other way round: it starts from nothing. The old engine

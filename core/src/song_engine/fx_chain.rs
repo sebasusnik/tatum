@@ -25,6 +25,9 @@ const LATE_REST: u32 = (0.25 * crate::SAMPLE_RATE) as u32;
 /// FX chain processing helper: a chain of NodeKind applied in series.
 pub(super) struct FxChain {
     pub(super) nodes: Vec<NodeKind>,
+    /// What each node was made from, as written: how `keep` tells whether
+    /// the nodes in front of a `glue` are the ones the old chain had there.
+    steps: Vec<ChainStep>,
     /// Dry/wet per node. 0 bypasses: the node is not processed at all, which
     /// is what makes a rig of switched-off effects free rather than merely
     /// silent. Kept beside the nodes rather than inside them so every node
@@ -66,7 +69,7 @@ impl FxChain {
         // yet for its dry side to cross over.
         let late = nodes.iter().zip(&wet).map(|(n, w)| if n.is_late() && *w > 0.0 { 1.0 } else { 0.0 }).collect();
         let rested = alloc::vec![0; nodes.len()];
-        Self { nodes, target: wet.clone(), wet, bypassed, late, rested }
+        Self { nodes, steps: steps.to_vec(), target: wet.clone(), wet, bypassed, late, rested }
     }
 
     /// Set one node's dry/wet by position. Returns false if there is no such
@@ -146,6 +149,12 @@ impl FxChain {
     /// from what the first `glue` of `old` held, the second from the second,
     /// and the same for `mono`, wherever in the chain they stand now: a node
     /// written in front of the glue does not start it again.
+    ///
+    /// What the glue was taking always carries over. Its reading of the
+    /// song's level does only where everything in front of it is written as
+    /// it was: behind a node that is new or was turned (a `gain`, an eq, a
+    /// filter) the old reading is of another sound, and the glue measures
+    /// again from there.
     pub(super) fn keep(&mut self, old: &FxChain) {
         for i in 0..self.nodes.len() {
             if !self.nodes[i].keeps() {
@@ -153,8 +162,10 @@ impl FxChain {
             }
             let kind = core::mem::discriminant(&self.nodes[i]);
             let nth = self.nodes[..i].iter().filter(|n| core::mem::discriminant(*n) == kind).count();
-            if let Some(was) = old.nodes.iter().filter(|n| core::mem::discriminant(*n) == kind).nth(nth) {
-                self.nodes[i].keep(was);
+            let was = old.nodes.iter().enumerate().filter(|(_, n)| core::mem::discriminant(*n) == kind).nth(nth);
+            if let Some((j, was)) = was {
+                let same_input = self.steps[..i] == old.steps[..j];
+                self.nodes[i].keep(was, same_input);
             }
         }
     }
