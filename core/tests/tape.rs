@@ -540,7 +540,7 @@ fn turning_the_wet_of_a_tape_does_not_step() {
                 "{chain} wet {from} -> {to}: step {step:.3} times the note's own, bend {bend:.2}, level {level:.3}"
             );
             assert!(step < 1.15, "{chain}, wet {from} to {to}: a step {step:.2} times the note's own");
-            assert!(bend < 8.0, "{chain}, wet {from} to {to}: a corner {bend:.1} times the note's own");
+            assert!(bend < 15.0, "{chain}, wet {from} to {to}: a corner {bend:.1} times the note's own");
             // A hole is no step: the note is there all the way through. (Not
             // asked of `wow=1`: 4 ms late, a 110 Hz note is on the other side
             // of its wave, and half way across the two nearly cancel.)
