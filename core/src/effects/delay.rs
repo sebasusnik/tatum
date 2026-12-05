@@ -37,7 +37,7 @@ const MOD_HEADROOM_SECONDS: f32 = WOW_SECONDS + FLUTTER_SECONDS * 3.0 + 0.0005;
 /// line is the one written a step ago. A time shorter than the swing (under
 /// some 3.7 ms at full wow) is held here for the part of each cycle that
 /// would take it lower: the bend rests there, without a click.
-const MIN_MOD_DELAY: usize = 2;
+pub(crate) const MIN_MOD_DELAY: usize = 2;
 /// The line of a `delay(...)` in a chain, in seconds: a whole note at 60
 /// BPM. Every chain delay holds this much, whatever its division and the
 /// song's tempo (1.4 MB at 44.1 kHz, two channels of `f32`), so that a
@@ -129,7 +129,8 @@ impl DelaySync {
 /// The wow is a slow sine whose own rate wanders; the flutter is three sines
 /// at rates that never line up, plus a little lowpassed noise, so it trembles
 /// without repeating. All of it is seeded: a render is the same every time.
-struct Drift {
+/// The `tape` node moves its own read point with the same two.
+pub(crate) struct Drift {
     wow_phase: f32,
     wow_drift_phase: f32,
     flutter_phase: [f32; 3],
@@ -139,7 +140,7 @@ struct Drift {
 }
 
 impl Drift {
-    fn new(channel: usize) -> Self {
+    pub(crate) fn new(channel: usize) -> Self {
         let right = channel == 1;
         Self {
             // The right channel starts elsewhere in every cycle, so the two
@@ -153,6 +154,18 @@ impl Drift {
         }
     }
 
+    /// Start somewhere else in every cycle, drawn from `turn`: what a `tape`
+    /// inside an instrument does for each note, so they are not all bent
+    /// along one curve.
+    pub(crate) fn start_at(&mut self, turn: &mut Rng) {
+        let mut draw = || TWO_PI * turn.next_f32().clamp(0.0, 0.999);
+        self.wow_phase = draw();
+        self.wow_drift_phase = draw();
+        for phase in self.flutter_phase.iter_mut() {
+            *phase = draw();
+        }
+    }
+
     #[inline]
     fn advance(phase: &mut f32, inc: f32) {
         *phase += inc;
@@ -163,7 +176,7 @@ impl Drift {
 
     /// One step: the wow and the flutter, each about -1..1 (the flutter's
     /// noise can, rarely, take it a little past).
-    fn next(&mut self, sample_rate: f32, flutter_on: bool) -> (f32, f32) {
+    pub(crate) fn next(&mut self, sample_rate: f32, flutter_on: bool) -> (f32, f32) {
         let c = self.channel;
         let rate = 1.0 + WOW_DRIFT_AMOUNT * math::sin(self.wow_drift_phase);
         Self::advance(&mut self.wow_drift_phase, TWO_PI * WOW_DRIFT_HZ[c] / sample_rate);
@@ -399,7 +412,7 @@ impl Delay {
     /// The sample `offset` steps behind the write head (which is written
     /// after the read, so offset 1 is the newest sample in the line).
     #[inline]
-    fn tap(buf: &[f32], write_pos: usize, offset: usize) -> f32 {
+    pub(crate) fn tap(buf: &[f32], write_pos: usize, offset: usize) -> f32 {
         if write_pos >= offset {
             buf[write_pos - offset]
         } else {
@@ -412,7 +425,7 @@ impl Delay {
     /// reads. The delay is `d` whole samples and `t` (0..=1) of one more, `d`
     /// within `MIN_MOD_DELAY..=len - 3`.
     #[inline]
-    fn read_cubic(buf: &[f32], write_pos: usize, (d, t): (usize, f32)) -> f32 {
+    pub(crate) fn read_cubic(buf: &[f32], write_pos: usize, (d, t): (usize, f32)) -> f32 {
         let s0 = Self::tap(buf, write_pos, d - 1);
         let s1 = Self::tap(buf, write_pos, d);
         let s2 = Self::tap(buf, write_pos, d + 1);

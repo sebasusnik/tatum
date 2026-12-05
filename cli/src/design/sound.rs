@@ -1456,6 +1456,35 @@ mod tests {
         rendered(&s.text(), "v");
     }
 
+    /// The tape's knob and its arguments come from the node table: the page
+    /// offers it, it opens in its units, turns within its ranges, an
+    /// argument taken off follows the knob again, and what is saved plays.
+    #[test]
+    fn a_tape_opens_turns_and_saves() {
+        assert!(graph_kinds().iter().any(|k| k.name == "tape"), "the page offers it");
+        let mut s = round_trips(
+            "instrument v {\n  osc saw(110) as a\n  a > adsr(0.01, 0.2, 0.7, 0.2) as amp\n  amp > tape(60%, top=8khz, hiss=-50db, wow=30%) as deck\n  deck > out\n}\n",
+        );
+        let t = s.text();
+        assert!(t.contains("tape(0.6, top=8000hz, wow=0.3, hiss=-50db) as deck"), "{t}");
+        let worn = rendered(&t, "v");
+        apply(&mut s, "deck.amount=1\ndeck.top=3000\ndeck.drive=4\ndeck.low=80").expect("turns");
+        let t = s.text();
+        assert!(t.contains("tape(1, drive=4, top=3000hz, low=80hz, wow=0.3, hiss=-50db) as deck"), "{t}");
+        assert_ne!(rendered(&t, "v"), worn, "the knobs are heard");
+        apply(&mut s, "deck.top=90000\ndeck.hiss=0\ndeck.wow=4\ndeck.amount=7").expect("held");
+        let t = s.text();
+        assert!(t.contains("tape(1, drive=4, top=20000hz, low=80hz, wow=1, hiss=-20db) as deck"), "{t}");
+        rendered(&t, "v");
+        apply(&mut s, "-deck.drive\n-deck.top\n-deck.low\n-deck.wow\n-deck.hiss").expect("unsets");
+        assert!(s.text().contains("tape(1) as deck"), "{}", s.text());
+        round_trips(&s.text());
+        // Added from the page, it is the plain one, and takes a knob.
+        apply(&mut s, "+node tape reel\n+wire deck reel\nreel.flutter=0.4").expect("applies");
+        assert!(s.text().contains("tape(flutter=0.4) as reel"), "{}", s.text());
+        rendered(&s.text(), "v");
+    }
+
     /// The random sources come from the node table like any other node: the
     /// page offers them, a sound made with them opens, its knobs turn within
     /// their ranges, its ports wire, and what is saved plays.

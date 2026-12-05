@@ -462,6 +462,7 @@ master { in > eq(low=1.5, mid=1.0, high=1.2) > compressor(-10, ratio=4, attack=2
 | `panenv(depth, attack=, release=)` | 0..1, ms, ms | pans by the signal's own envelope: the hit lands to one side and the decay walks back |
 | `vowel(a, o, bars=, mix=)` | vowels a e i o u, bars, 0..1 | formant filter; one vowel holds, two morph: `vowel(a, o, bars=2)` |
 | `chorus(mix, rate=, depth=, delay=, bbd=)` | 0..1, Hz, ms, ms, 0..1 (or %) | `chorus(0.5)` is the clean one; the arguments make it slow or fast, short or long, and `bbd` gives the copy a bucket-brigade line's dark, soft sound. See "The chorus" below |
+| `tape(amount, drive=, top=, low=, wow=, flutter=, hiss=)` | 0..1 (or %), gain, Hz, Hz, 0..1, 0..1, dB | a tape machine: one knob for the whole, an argument for each part. See "The tape" below |
 | `bitcrush(bits, rate)` | bits, sample-rate reduction 0..1 | |
 | `compressor(threshold_db, ratio=, attack=, release=, makeup=)` | dB, ratio, ms, ms, dB | `makeup` must carry `db`, up to `12db` |
 | `glue(amount, ratio=, attack=, release=, hp=)` | 0..1 (or %), n:1, ms, ms, Hz | bus compressor for the master with no threshold to set; see "Finishing the master" below |
@@ -589,6 +590,98 @@ it is felt more: 2.7 dB in the worst third of an octave. The chorus moves the wh
 bass included: put `mono(120hz)` after it, or keep it off the bass. The `chorus_mix` of
 `keys` and `fm` is the default chorus and takes none of these; turn it to 0 and put a
 `chorus(...)` on the track's chain to choose.
+
+### The tape
+
+`tape(amount)` is what a tape machine, or the desk and DAT of a 1990s studio, does to the
+sound that passes through it: for a track's chain, a bus or the master. `amount` is one
+knob for the whole, 0 to 1 or a percentage: 0 is a wire (with a 20 Hz low cut), 30% a
+good machine, 60% a worn one, 100% a tired cassette. Each part has an argument of its
+own, and one that is written keeps its value whatever the knob says.
+
+| | 30% | 60% | 100% | |
+|---|---|---|---|---|
+| `drive=` | 0.45 | 0.9 | 1.5 | gain into a soft ceiling, 0 to 10; 0 takes it out |
+| `top=` | 13.9 kHz | 9.7 kHz | 6 kHz | the roll-off at the top, 1 to 20 kHz |
+| `low=` | 29 Hz | 38 Hz | 50 Hz | the low cut, 5 to 400 Hz, with the head bump over it |
+| `wow=` | 7.5% | 15% | 25% | slow drift of the speed, a share |
+| `flutter=` | 6% | 12% | 20% | fast tremble of the speed, a share |
+| `hiss=` | -69 dB | -60 dB | -48 dB | the hiss, under the signal's peaks; -100 is none |
+
+- **The ceiling** rounds what is loud and leaves what is quiet at its level (a `saturate`
+  lifts it). A 220 Hz sine at -12 dBFS through `tape(60%)` comes out 0.1 dB down with
+  0.7% of harmonics, at -6 dBFS 0.4 dB down with 1.8%, at full scale 1.5 dB down with
+  5.6%; at 100% the same sine has 1.4%, 4.2% and 11.8%. It is a little lopsided, so the
+  second harmonic is there beside the third (and is the larger of the two under about
+  -10 dBFS at 60%). The highs reach it first, as on tape: what is over 4 kHz goes in 8 dB up and
+  is brought back after, so at -6 dBFS and 60% an 8 kHz sine loses 1.9 dB where a 200 Hz
+  one loses 0.4, and quiet highs lose nothing. It runs at four times the sample rate, as
+  `saturate` and `clip` do. How hard a sound meets it depends on the level it arrives
+  at: on a quiet track turn `drive=` up, or put the tape on the bus.
+- **The band**: `top=` is 3 dB down where it is written and falls at 12 dB an octave
+  (never over 0.45 of the engine's rate). `low=` is a 12 dB low cut, and just over it
+  the bump a playback head leaves, `3 dB × amount`: at 60%, +1.6 dB at 50 Hz and -2.5 dB
+  at 30 Hz; at 100%, +3 dB at 60 Hz and -7 dB at 30 Hz. A kick tuned under the corner
+  loses its bottom: `low=20hz` keeps it.
+- **Wow and flutter** are the `delay` node's, here on the whole signal: at `wow=1` the
+  pitch drifts up to ±25 cents at about 0.5 Hz, at `flutter=1` it trembles up to ±14 at
+  about 7 Hz. The knob keeps them small: ±2.4 cents at 30%, ±4.8 at 60%, ±8 at 100%.
+  Left and right are carried by one tape, so they drift together, and apart only by half
+  a percent of the swing: enough for a mono sound to breathe between the speakers (what
+  is not shared is 25 dB under the sound at 60%), too little to cost the mono sum more
+  than 0.05 dB. `wow=0, flutter=0` holds the transport still.
+- **It is late** by the transport's swing, and nothing in the song makes up for it:
+  0.3 ms at 30%, 0.6 ms at 60%, 1 ms at 100%, 3.7 ms at `wow=1` (0.1 ms with `wow=0,
+  flutter=0`). On the master that is nothing. On one track or bus, that part is that
+  late against the rest of the song: a kick and its sub layer on another track drift
+  0.3 to 1 ms apart, and two layers of one sound with a `tape(60%)` on one of them comb
+  from about 800 Hz. Put the tape where both layers pass, or hold the transport still.
+- **Hiss** is written in dB under the signal, not under full scale: it stands that far
+  under the peaks the signal has had over the last seconds, so it is the same hiss on a
+  quiet track and a loud bus, and whatever the song is levelled to afterwards. It is the
+  same on every render, different left and right, and drawn from the name of the track,
+  bus or master the node stands in (and its own name, `as deck`), not from its place in
+  the chain. It stays between notes, as a machine's does, and is shut once the signal
+  has fallen as far under its own peaks as the hiss stands: after a note ends it is gone
+  in half a second, and the node is at exact zero within a second and a half at every
+  setting of the knob (the low cut rings that long; longer with `low=` under 10 Hz).
+  After silence the next sound finds a machine that has heard nothing: its hiss goes by
+  that sound's level, not by what played before. Silence in is silence out, so a
+  track with a tape goes quiet and is skipped like any other. It is real hiss, far under
+  the sound: at -60 dB it is not what fills the space between a pad's partials. For that
+  much air, write it: `hiss=-30db`.
+
+```
+track pad { play chords using strings out > chorus(0.5, rate=0.5hz, depth=1.85ms, delay=3.5ms, bbd=50%) > tape(60%) > master }
+```
+
+A pad through a tired machine: the Juno's slow chorus, then the tape. The chorus moves
+each side against the other; the tape then rounds the sum, takes the top off at 9.7 kHz,
+lets the whole of it drift by a few cents and lays a hiss under it. On the master,
+`master { in > tape(30%) > out }` is the path of a whole record; before a `glue`, not
+after it.
+
+`wet=` under 1 blends the tape's colour with the clean sound: the ceiling, the band and
+the hiss are mixed in by that much, and the transport carries both, so there is no comb
+at any `wet` (half and half with the wow at its most, a sine stays within 0.4 dB of its
+level). The wow and flutter are therefore whole at any `wet` above 0, and the lateness
+too: for less drift write `wow=` and `flutter=`. Turned while it plays (a knob, a pad,
+`auto ... wet`), a tape comes in and goes out without a step: leaving `wet` 0 it first
+runs for as long as it is late, then the sound crosses to its late copy in 5 ms, then
+the colour comes up in 10 ms. With `wow=1` that crossing is between a sound and itself
+4 ms later, and a low note dips for those 5 ms.
+
+Inside an instrument every voice has a machine of its own, started with the note: the
+notes of a chord do not push each other into the ceiling, each has its own hiss, and
+each finds the wow at a place of its own in its turn, so the notes are not all bent
+along one curve. A voice ends with its envelope, so there the hiss does not stay between
+notes: it follows the note down and ends with it (50 dB under the note at its last
+sample with `hiss=-20db`). For one machine over the whole part, and a hiss that stays,
+put it on the track's chain.
+
+It costs about 2.8 times a `saturate`: 80 ns a stereo sample at 44.1 kHz (84 with a
+`wet=` under 1), a third of a percent of one core, on a chain. Inside an instrument that
+is for every sounding voice, and each voice holds 6.5 KB for it.
 
 ### Finishing the master
 

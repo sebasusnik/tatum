@@ -114,6 +114,36 @@ fn analog_on_every_instrument_still_fits() {
     }
 }
 
+/// `src` with `node` written at the end of its master chain.
+fn on_the_master(src: &str, node: &str) -> String {
+    match src.find("\nmaster {").and_then(|at| src[at..].find("> out").map(|out| at + out)) {
+        Some(out) => format!("{}> {node} {}", &src[..out], &src[out..]),
+        None => format!("{src}\nmaster {{ in > {node} > out }}\n"),
+    }
+}
+
+/// A `tape` at the end of the master chain: four times the rate for its
+/// ceiling, a moving read, two filters and the hiss, on every sample of the
+/// song. What it costs is printed next to the song without it and next to a
+/// `saturate` in the same place, and the song still has its room to spare.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "release only: debug is ~5x slower than the build you would play with")]
+fn a_tape_on_the_master_still_fits() {
+    println!();
+    for (n, p) in [("dub_techno", "../examples/dub_techno.synth"), ("liquid_dnb", "../examples/liquid_dnb.synth")] {
+        let src = std::fs::read_to_string(p).unwrap_or_else(|e| panic!("{p}: {e}"));
+        let plain = report_source(n, p, &src);
+        let sat = report_source(&format!("{n} saturate"), p, &on_the_master(&src, "saturate(0.3)"));
+        let used = report_source(&format!("{n} tape"), p, &on_the_master(&src, "tape(60%)"));
+        println!(
+            "{n}: a tape on the master takes {:+.2}% of the budget more, a saturate {:+.2}%",
+            (used - plain) * 100.0,
+            (sat - plain) * 100.0
+        );
+        assert!(used < 0.5, "{n} with a tape: the median block took {:.0}% of the callback budget", used * 100.0);
+    }
+}
+
 /// Nanoseconds a sample of a hall takes with noise going through it: the
 /// best of five runs of two seconds.
 fn hall_ns(set: impl Fn(&mut tatum_core::effects::hall::Hall)) -> f64 {

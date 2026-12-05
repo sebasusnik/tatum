@@ -74,6 +74,7 @@ pub(super) fn compile_fx_chain(
             Err(e) => return Err(CompileError::new(format!("{}: {}", owner, e.message))),
         }
     }
+    super::graph::tape_seeds(owner, &mut specs, chain.iter().map(|n| n.label.as_deref()));
     Ok(specs)
 }
 

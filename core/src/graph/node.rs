@@ -4,6 +4,7 @@ use crate::primitives::filter::{BiquadFilter, FilterType, LadderFilter, SvfFilte
 use crate::primitives::lfo::Lfo;
 use crate::primitives::noise::NoiseGen;
 use crate::effects::saturator::Saturator;
+use crate::effects::tape::Tape;
 use crate::effects::chorus::Chorus;
 use crate::effects::phaser::Phaser;
 use crate::effects::formant::Formant;
@@ -368,6 +369,12 @@ pub enum NodeSpec {
     Saturator {
         drive: f32,
     },
+    /// A tape machine: each of its arguments at its value, and what its hiss
+    /// is drawn from (the name of what it stands in, not its place there).
+    Tape {
+        set: crate::effects::tape::Settings,
+        seed: u32,
+    },
     Chorus {
         mix: f32,
         /// Hz of the sweep.
@@ -726,6 +733,7 @@ impl NodeSpec {
             NodeSpec::Vca => NodeKind::Vca,
             NodeSpec::Pan { pos } => NodeKind::Pan { pos, by: 0.0 },
             NodeSpec::Saturator { drive } => NodeKind::Saturator(Saturator::new(drive)),
+            NodeSpec::Tape { set, seed } => NodeKind::Tape(Box::new(Tape::new(set, seed))),
             NodeSpec::Chorus { mix, rate, depth, delay, bbd } => {
                 let mut c = Box::new(Chorus::new());
                 c.set_mix(mix);
@@ -875,7 +883,7 @@ impl NodeSpec {
     /// The nodes a note has to be told its number and its moment: what they
     /// play is drawn from those. See [`NodeKind::strike`].
     pub fn is_random(&self) -> bool {
-        matches!(self, NodeSpec::Rand { .. } | NodeSpec::Wander { .. } | NodeSpec::Dust { .. })
+        matches!(self, NodeSpec::Rand { .. } | NodeSpec::Wander { .. } | NodeSpec::Dust { .. } | NodeSpec::Tape { .. })
     }
 
     /// The nodes whose sweep is written in bars (`bars=`, a filter's
@@ -2243,6 +2251,8 @@ pub enum NodeKind {
     /// every node is as large as the largest kind. Boxed, a node is a few
     /// hundred bytes, which is what lets a voice keep its nodes allocated.
     Chorus(Box<Chorus>),
+    /// Boxed for the same reason: its lines live inline (6 KB).
+    Tape(Box<Tape>),
     Bitcrusher(Bitcrusher),
     Compressor(Compressor),
     Limiter(Limiter),
@@ -2274,7 +2284,7 @@ impl NodeKind {
     /// late, and not the same few at every frequency.
     #[inline]
     pub fn is_late(&self) -> bool {
-        matches!(self, NodeKind::Saturator(_) | NodeKind::Clip(_))
+        matches!(self, NodeKind::Saturator(_) | NodeKind::Clip(_) | NodeKind::Tape(_))
     }
 
     /// For such a node, the sound it was last given brought down the same
@@ -2288,7 +2298,20 @@ impl NodeKind {
         match self {
             NodeKind::Saturator(s) => Some(s.dry_stereo()),
             NodeKind::Clip(c) => Some(c.dry_stereo()),
+            NodeKind::Tape(t) => Some(t.dry_stereo()),
             _ => None,
+        }
+    }
+
+    /// How many samples late a node is when that is more than a chain's
+    /// crossing can take for nothing: a `tape`, whose read point rests a
+    /// swing behind (0.3 to 4 ms). 0 for every other node, the few samples of
+    /// a `saturate` among them.
+    #[inline]
+    pub fn latency(&self) -> u32 {
+        match self {
+            NodeKind::Tape(t) => t.latency(),
+            _ => 0,
         }
     }
 
@@ -2332,6 +2355,7 @@ impl NodeKind {
 
             NodeKind::Saturator(sat) => sat.process(inputs[0]),
             NodeKind::Chorus(chorus) => chorus.process(inputs[0]),
+            NodeKind::Tape(t) => t.process(inputs[0]),
             NodeKind::Bitcrusher(bc) => {
                 let (l, _) = bc.process_stereo(inputs[0], inputs[0]);
                 l
@@ -2444,6 +2468,7 @@ impl NodeKind {
             NodeKind::Ladder(m) => m.process_stereo(l, r),
             NodeKind::Svf(m) => m.process_stereo(l, r),
             NodeKind::Chorus(c) => c.process_stereo(l, r),
+            NodeKind::Tape(t) => t.process_stereo(l, r),
             // Explicit, because the dual-mono fallback would step the capture's
             // read position twice per stereo sample.
             NodeKind::Capture(c) => c.process_stereo(l, r),
@@ -2777,6 +2802,7 @@ impl NodeKind {
             NodeKind::Rand(r) => *r = RandState::new(spec, hit),
             NodeKind::Dust(d) => *d = DustState::new(spec, hit),
             NodeKind::Wander(w) => *w = WanderState::new(spec, clock),
+            NodeKind::Tape(t) => t.strike(hit),
             _ => {}
         }
     }
@@ -2823,6 +2849,7 @@ impl NodeKind {
                 h.reset();
                 spec.set_hall(h);
             }
+            (NodeKind::Tape(t), NodeSpec::Tape { set, seed }) => t.renew(*set, *seed),
             (NodeKind::Chorus(c), NodeSpec::Chorus { mix, rate, depth, delay, bbd }) => {
                 c.reset();
                 c.set_mix(*mix);
@@ -2877,6 +2904,7 @@ impl NodeKind {
             | NodeKind::Output => {}
             NodeKind::Saturator(s) => s.reset(),
             NodeKind::Chorus(c) => c.reset(),
+            NodeKind::Tape(t) => t.reset(),
             NodeKind::Bitcrusher(bc) => bc.reset(),
             NodeKind::Compressor(comp) => comp.reset(),
             NodeKind::Limiter(lim) => lim.reset(),
@@ -2971,6 +2999,7 @@ mod renew_tests {
             grain: 0.6,
         });
         renews_like_new(NodeSpec::Saturator { drive: 2.0 });
+        renews_like_new(NodeSpec::Tape { set: crate::effects::tape::Settings::new(0.8, [None; 6]), seed: 7 });
         renews_like_new(NodeSpec::ParamEq { band: Band::Bell, freq: 300.0, gain_db: -6.0, q: 2.0 });
         renews_like_new(NodeSpec::Clip { drive: 4.0, ceiling: 0.7, exact: false });
         renews_like_new(NodeSpec::Clip { drive: 4.0, ceiling: 0.7, exact: true });

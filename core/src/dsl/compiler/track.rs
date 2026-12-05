@@ -113,6 +113,11 @@ pub(super) fn compile_track(
     }
 
     check_unique_labels(&format!("track '{}'", track.name), &insert_fx_labels)?;
+    super::graph::tape_seeds(
+        &format!("track '{}'", track.name),
+        &mut insert_fx,
+        insert_fx_labels.iter().map(|l| l.as_deref()),
+    );
 
     let delay_send = track.delay_send.unwrap_or_else(|| defaults.map(|d| d.delay_send).unwrap_or(0.0));
     let reverb_send = track.reverb_send.unwrap_or_else(|| defaults.map(|d| d.reverb_send).unwrap_or(0.0));
