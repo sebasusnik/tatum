@@ -370,6 +370,13 @@ pub enum NodeSpec {
     },
     Chorus {
         mix: f32,
+        /// Hz of the sweep.
+        rate: f32,
+        /// ms the tap sweeps each way, and ms where it rests.
+        depth: f32,
+        delay: f32,
+        /// The bucket-brigade character, 0 to 1.
+        bbd: f32,
     },
     Bitcrusher {
         bits: f32,
@@ -713,9 +720,13 @@ impl NodeSpec {
             NodeSpec::Vca => NodeKind::Vca,
             NodeSpec::Pan { pos } => NodeKind::Pan { pos, by: 0.0 },
             NodeSpec::Saturator { drive } => NodeKind::Saturator(Saturator::new(drive)),
-            NodeSpec::Chorus { mix } => {
+            NodeSpec::Chorus { mix, rate, depth, delay, bbd } => {
                 let mut c = Box::new(Chorus::new());
                 c.set_mix(mix);
+                c.set_rate(rate);
+                c.set_delay_ms(delay);
+                c.set_depth_ms(depth);
+                c.set_bbd(bbd);
                 NodeKind::Chorus(c)
             }
             NodeSpec::Bitcrusher { bits, rate } => {
@@ -2793,9 +2804,13 @@ impl NodeKind {
                 h.set_mod(*depth);
                 h.set_pre_delay(*predelay);
             }
-            (NodeKind::Chorus(c), NodeSpec::Chorus { mix }) => {
+            (NodeKind::Chorus(c), NodeSpec::Chorus { mix, rate, depth, delay, bbd }) => {
                 c.reset();
                 c.set_mix(*mix);
+                c.set_rate(*rate);
+                c.set_delay_ms(*delay);
+                c.set_depth_ms(*depth);
+                c.set_bbd(*bbd);
             }
             _ => *self = spec.instantiate(),
         }
@@ -2914,7 +2929,8 @@ mod renew_tests {
             drive: 3.0,
         });
         renews_like_new(NodeSpec::Capture { samples: 4_000, start_samples: 0, speed: 0.5, reverse: true, mix: 1.0 });
-        renews_like_new(NodeSpec::Chorus { mix: 0.5 });
+        renews_like_new(NodeSpec::Chorus { mix: 0.5, rate: 1.2, depth: 5.0, delay: 25.0, bbd: 0.0 });
+        renews_like_new(NodeSpec::Chorus { mix: 0.5, rate: 0.5, depth: 1.8, delay: 3.5, bbd: 0.7 });
         renews_like_new(NodeSpec::Hall { size: 0.7, damp: 0.4, low: 0.3, depth: 0.8, predelay: 12.0 });
         renews_like_new(NodeSpec::Saturator { drive: 2.0 });
         renews_like_new(NodeSpec::ParamEq { band: Band::Bell, freq: 300.0, gain_db: -6.0, q: 2.0 });

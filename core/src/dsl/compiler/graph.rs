@@ -683,7 +683,14 @@ pub(super) fn node_def_to_spec(
         }
         "chorus" => {
             let mix = float_param_at(&node.params, 0).unwrap_or(0.3);
-            Ok(NodeSpec::Chorus { mix })
+            use crate::effects::chorus::{DELAY_MS, DEPTH_MS, LFO_HZ};
+            Ok(NodeSpec::Chorus {
+                mix,
+                rate: named_param(&node.params, "rate").unwrap_or(LFO_HZ),
+                depth: named_param(&node.params, "depth").unwrap_or(DEPTH_MS),
+                delay: named_param(&node.params, "delay").unwrap_or(DELAY_MS),
+                bbd: named_param(&node.params, "bbd").unwrap_or(0.0),
+            })
         }
         "bitcrush" => {
             let bits = float_param_at(&node.params, 0).unwrap_or(8.0);

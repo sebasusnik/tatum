@@ -409,7 +409,7 @@ master { in > eq(low=1.5, mid=1.0, high=1.2) > compressor(-10, ratio=4, attack=2
 | `autowah(sens, base=, range=, peak=, attack=, release=, down=, wobble=, wobble_hz=)` | 0..1, Hz, Hz, 0..1, ms, ms, 0/1, Hz, Hz | envelope filter: the signal sweeps a resonant filter with its own loudness, no LFO. Add `lowpass`, `bandpass` or `highpass` as a word for the mode: `autowah(0.8, base=250, range=2500, peak=0.8, bandpass)`. `wobble` makes each hit ring the cutoff back and forth |
 | `panenv(depth, attack=, release=)` | 0..1, ms, ms | pans by the signal's own envelope: the hit lands to one side and the decay walks back |
 | `vowel(a, o, bars=, mix=)` | vowels a e i o u, bars, 0..1 | formant filter; one vowel holds, two morph: `vowel(a, o, bars=2)` |
-| `chorus(mix)` | 0..1 | |
+| `chorus(mix, rate=, depth=, delay=, bbd=)` | 0..1, Hz, ms, ms, 0..1 (or %) | `chorus(0.5)` is the clean one; the arguments make it slow or fast, short or long, and `bbd` gives the copy a bucket-brigade line's dark, soft sound. See "The chorus" below |
 | `bitcrush(bits, rate)` | bits, sample-rate reduction 0..1 | |
 | `compressor(threshold_db, ratio=, attack=, release=, makeup=)` | dB, ratio, ms, ms, dB | `makeup` must carry `db`, up to `12db` |
 | `glue(amount, ratio=, attack=, release=, hp=)` | 0..1 (or %), n:1, ms, ms, Hz | bus compressor for the master with no threshold to set; see "Finishing the master" below |
@@ -493,6 +493,50 @@ bus is an eighth of the memory and nothing per note. A song meant for a
 microcontroller (the 512 KB of "a simple song") has room for neither: the
 send's delay (the top-level `delay` line) is the small one, its line cut to
 a quarter note at the song's slowest tempo.
+
+### The chorus
+
+`chorus(mix)` mixes the sound with a copy of itself whose delay sweeps, which bends the
+copy's pitch up and down against the original. In a chain it is stereo: left and right
+sweep in opposite directions, as the two lines of a Juno do. Four named arguments, all
+optional; with none written it plays exactly as it always has.
+
+- `rate=` — how fast it sweeps, in Hz. 1.2 as it comes, 0.01 to 20.
+- `depth=` — how far the copy's delay sweeps each way, in ms. 5 as it comes, 0 to 20. It
+  is a time and not a share because that is what sets the pitch: the copy is detuned by
+  up to about `11 cents × rate × depth` (64 cents at 1.2 Hz and 5 ms, 10 at 0.5 Hz and
+  1.85 ms), so a slow chorus can be deep and a fast one has to be shallow. A depth
+  written longer than `delay` is held 2 samples short of it.
+- `delay=` — where the copy rests, in ms. 25 as it comes (a doubling, almost a slap), 1
+  to 40. The analog ones are short, 3 to 8 ms: tighter, and less of a second voice.
+- `bbd=` — a share, 0..1 or a percentage, of what a bucket-brigade delay chip does to the
+  copy it carries, and only to the copy: a soft ceiling (`tanh`: quiet sound passes, a
+  full-scale sine comes out 1.8 dB down at 100%), a 12 dB lowpass that falls from 18 kHz
+  to 10 kHz at 50% and 6 kHz at 100% (3 dB down at those; never past 0.45 of the engine's
+  rate), and a 6 dB low cut at `100 Hz × bbd` that keeps the copy out of the bass. 0 is
+  the clean chorus. There is no hiss: a real unit's noise floor is there when nothing
+  plays, and here silence in is silence out.
+
+Recipes, from the figures usually measured on a Juno-60 (its lines rest at about 3.5 ms):
+
+```
+chorus(0.5, rate=0.5hz, depth=1.85ms, delay=3.5ms, bbd=50%)    # I: slow and wide, 10 cents
+chorus(0.5, rate=0.85hz, depth=1.85ms, delay=3.5ms, bbd=50%)   # II: the same, faster, 17 cents
+chorus(0.5, rate=9.75hz, depth=0.2ms, delay=3.5ms, bbd=50%)    # I+II: a fast shimmer, 21 cents
+chorus(0.5, rate=0.3hz, depth=8ms, bbd=70%)                    # long, slow and dark: an ambient pad
+```
+
+The sweep is a sine (the Juno's is a triangle, which holds the detune steady instead of
+passing through it). In mono the two sides add up to nearly what each has: summed over a
+sweep, `chorus(0.5)` loses 1.1 dB against the mean of the sides and no third of an octave
+more than 1.4 dB, `chorus(0.3)` 0.3 dB, and with `bbd=50%` 0.7 dB; at any one moment each
+side and the sum are combed, as with any chorus (at a mix of 0.5 a notch can be complete,
+at 0.3 it is 8 dB deep), and `bbd` makes those notches shallower towards the top. A short
+`delay` spaces the notches wider (286 Hz apart at 3.5 ms, 40 Hz at 25 ms), so in the bass
+it is felt more: 2.7 dB in the worst third of an octave. The chorus moves the whole band,
+bass included: put `mono(120hz)` after it, or keep it off the bass. The `chorus_mix` of
+`keys` and `fm` is the default chorus and takes none of these; turn it to 0 and put a
+`chorus(...)` on the track's chain to choose.
 
 ### Finishing the master
 
@@ -2040,6 +2084,8 @@ never moves" instead of only "this parses". Each one came from a real session.
 | `master_limiter` | the master chain has a `limiter` | it is left out: the engine limits every song on its true peak, after the gain that levels it, so a limiter before that gain would limit a level that is about to change |
 | `chorus_beats` | a voice whose notes are **all** above ~530 Hz goes through `chorus_mix`, counting the octaves an `arp` lifts them by | a chorus reads a delay line whose length is moving, which resamples: the copy comes out detuned by about ±3.8%, and it then beats against the dry signal at `f × 0.038`. That is 3 Hz on a low E and 42 Hz on a C#6, and past about 20 Hz the ear stops hearing two tones and starts hearing roughness — which on a clean tone is indistinguishable from distortion. Chord tops are exempt, because the beat is buried under the notes below them — but **not** when an `arp` is playing them, since an arp sounds them one at a time and there is nothing underneath. A non-poly `keys` voice is exempt too: its chorus never runs |
 | `delay_too_long` | a `delay(...)` whose division, at the slowest tempo the song can play (its `tempo`, a scene's, the bottom of a tempo knob), is longer than its line: 4 s in a chain, 2 s inside an instrument | the division is halved until it fits, so `delay(1/1)` at 40 BPM plays as a half note: on the grid, but not what was written. A warning and not an error because the slowest tempo is often the bottom of a knob nobody turns that far |
+
+| `chorus_beats` | a voice whose notes are **all** above ~530 Hz goes through `chorus_mix`, counting the octaves an `arp` lifts them by | a chorus reads a delay line whose length is moving, which resamples: the copy comes out detuned by about ±3.8%, and it then beats against the dry signal at `f × 0.038`. That is 3 Hz on a low E and 42 Hz on a C#6, and past about 20 Hz the ear stops hearing two tones and starts hearing roughness — which on a clean tone is indistinguishable from distortion. Chord tops are exempt, because the beat is buried under the notes below them — but **not** when an `arp` is playing them, since an arp sounds them one at a time and there is nothing underneath. A non-poly `keys` voice is exempt too: its chorus never runs. A `chorus(...)` in the track's chain is judged by its own `rate=` and `depth=`: at 0.5 Hz and 1.85 ms the copy is 0.6% off and nothing up to 3.4 kHz is flagged |
 | `unused_module` / `unused_pattern` | defined but never played | usually a typo in a `using` or `play` name. A file with no `arrange` is a rig rather than a song, so three or more unplayed patterns come as one line: there they are the palette, not a mistake |
 | `bass_into_compressor` | the master chain boosts `eq(low=)` by 3 dB or more **before** a `compressor` | below 200 Hz a mix is mostly kick, so the shelf feeds the compressor's detector the kick and the compressor ducks the whole song once a beat. It sounds like a compressor working, which is why nobody goes looking. Move the `eq` after the `compressor` |
 | `makeup_at_the_ceiling` | a `compressor` asks for `makeup` within 5% of its 4.0 maximum (+12 dB) | the knob stops there, so turning it further does nothing — and the reflex when the mix is still quiet is to turn it further. Raise the levels feeding it instead; `level` reaches 4.0 too |
