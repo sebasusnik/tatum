@@ -163,7 +163,7 @@ fn chorus_amount(song: &Song, track: &TrackDef, m: &ModuleDef) -> Option<(f32, f
         .into_iter()
         .flat_map(|t| t.routing.iter())
         .filter(|r| r.kind == "chorus")
-        .filter_map(|r| {
+        .map(|r| {
             // The mix is the first argument when it is positional; written
             // only with named ones (`chorus(rate=8hz)`) the node plays at
             // the table's default.
@@ -180,7 +180,7 @@ fn chorus_amount(song: &Song, track: &TrackDef, m: &ModuleDef) -> Option<(f32, f
             let held =
                 (asked * depth_samples() / DEPTH_MS).min(delay / DELAY_MS * 5.0 * depth_samples() - 2.0).max(0.0);
             let depth = held * DEPTH_MS / depth_samples();
-            Some((mix, detune_ratio(rate, depth), true))
+            (mix, detune_ratio(rate, depth), true)
         });
     core::iter::once((own, detune_ratio(LFO_HZ, DEPTH_MS), false))
         .chain(in_chain)
