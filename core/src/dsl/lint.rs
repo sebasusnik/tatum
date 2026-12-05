@@ -683,7 +683,7 @@ pub fn lint_song(song: &Song) -> Vec<Lint> {
             out.push(lint(
                 "hall_in_instrument",
                 format!(
-                    "instrument '{}' has a `hall`: one reverb for every voice (3.4 MB for the instrument), and its tail is cut when the note's envelope ends",
+                    "instrument '{}' has a `hall`: one reverb for every voice (about 3.4 MB each at 44.1 kHz, sixteen voices), and its tail is cut when the note's envelope ends",
                     inst.name
                 ),
                 "A hall wants to be one reverb for the whole part. Take it out of the instrument and use the send (`reverb_send` on the track, with the top-level `reverb` line) or a track chain after `out`: `out > hall(0.5) > master`, where the tail rings out.",
@@ -710,7 +710,11 @@ pub fn lint_song(song: &Song) -> Vec<Lint> {
     for pat in &song.patterns {
         let mut bare: Vec<&str> = Vec::new();
         let mut chords_elsewhere = false;
+        let mut plain_notes = false;
         for step in pat.rows.iter().flatten() {
+            if matches!(step, Step::Note(_)) {
+                plain_notes = true;
+            }
             if let Step::Chord(c) = step {
                 match &c.bare_symbol {
                     Some(sym) => {
@@ -724,7 +728,9 @@ pub fn lint_song(song: &Song) -> Vec<Lint> {
                 }
             }
         }
-        if bare.is_empty() || chords_elsewhere {
+        // only a pattern that mixes such a token with plain notes may have
+        // meant it as a note: `C7 .. F7 .. G7 ..` is a progression
+        if bare.is_empty() || chords_elsewhere || !plain_notes {
             continue;
         }
         let first = bare[0];

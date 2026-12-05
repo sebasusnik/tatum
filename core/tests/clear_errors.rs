@@ -30,6 +30,10 @@ fn a_step_res_over_one_is_an_error_with_its_line() {
     assert!(errs[0].message.contains("res = 1.1 is out of range (0..1)"), "{}", errs[0].message);
     let errs = dsl::parse(&lock_song("(res=-0.2)")).expect_err("res under 0");
     assert!(errs[0].message.contains("out of range (0..1)"), "{}", errs[0].message);
+    // one mistake, one error: a unit already has its own
+    let errs = dsl::parse(&lock_song("(res=80%)")).expect_err("res with a unit");
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert!(errs[0].message.contains("has a unit"), "{}", errs[0].message);
     // the ends and the middle still parse
     for ok in ["(res=0)", "(res=0.5)", "(res=1)", "(cutoff=0.4, res=1, gate=0.5)"] {
         assert!(dsl::parse(&lock_song(ok)).is_ok(), "{ok}");
@@ -69,6 +73,31 @@ fn a_reserved_word_as_a_node_name_says_so() {
     assert!(dsl::parse(&graph("lvl")).is_ok());
 }
 
+#[test]
+fn a_stray_keyword_on_an_instrument_line_is_not_called_a_name() {
+    let reserved =
+        |errs: &[dsl::error::ParseError]| errs.iter().filter(|e| e.message.contains("reserved word")).count();
+    // an instrument missing its `}`: the lines after it are not names
+    let src = "tempo 120\ninstrument x {\n  osc saw(110) as o1\n  o1 > out\n\npattern p { C3 - - - }\npattern q { C3 - - - }\ntrack t { play p using x out > master }\n";
+    let errs = dsl::parse(src).expect_err("unclosed");
+    assert_eq!(reserved(&errs), 0, "{errs:?}");
+    // `pan` without its parentheses
+    let src =
+        "tempo 120\ninstrument x {\n  osc saw(110) as o1\n  o1 > adsr(0.01, 0.1, 0.5, 0.1) as e\n  e > pan > out\n}\n";
+    let errs = dsl::parse(src).expect_err("pan");
+    assert_eq!(reserved(&errs), 0, "{errs:?}");
+    assert!(errs.iter().any(|e| e.message.contains("pan(0.3)")), "{errs:?}");
+    // `level 0.8`, written like `gain 0.8`
+    let src = "tempo 120\ninstrument x {\n  osc saw(110) as o1\n  level 0.8\n  o1 > out\n}\n";
+    let errs = dsl::parse(src).expect_err("level 0.8");
+    assert_eq!(reserved(&errs), 0, "{errs:?}");
+    // a reserved word named on a one-line block leaves the `}` alone
+    let src = "tempo 120\ninstrument x { osc saw(110) as level  level > out }\npattern p { C3 - - - }\ntrack t { play p using x out > master }\n";
+    let errs = dsl::parse(src).expect_err("one line");
+    assert_eq!(errs.len(), 2, "{errs:?}");
+    assert!(errs.iter().all(|e| e.line == 2), "{errs:?}");
+}
+
 // ── `E7` is a chord, and the design check says so ────────────────────────────
 
 fn chords(body: &str) -> String {
@@ -84,7 +113,10 @@ fn a_bare_octave_7_token_warns_unless_the_pattern_writes_chords() {
     assert!(w[0].0.contains("`E7`, `G7`") && w[0].0.contains("read as the chords"), "{}", w[0].0);
     assert!(w[0].1.contains("[E7]") && w[0].1.contains("E7/3"), "{}", w[0].1);
     // Eb9 is a note too (G9 is the top of MIDI)
-    assert_eq!(found(&chords("Eb9 .. - -"), "chord_or_note").len(), 1);
+    assert_eq!(found(&chords("C4 - Eb9 .. - -"), "chord_or_note").len(), 1);
+    // a progression of nothing but such chords is not warned
+    assert!(found(&chords("Eb9 .. - -"), "chord_or_note").is_empty());
+    assert!(found(&chords("C7 .. - - F7 .. - - G7 .. - - C7 .. - -"), "chord_or_note").is_empty());
     // a pattern that writes chords as chords is not warned
     assert!(found(&chords("Fm9 .. - - C7 .. - -"), "chord_or_note").is_empty());
     assert!(found(&chords("C7 .. - - Fm9 .. - -"), "chord_or_note").is_empty());
@@ -129,7 +161,7 @@ fn with_node(node: &str) -> String {
 fn hall_and_capture_inside_an_instrument_warn() {
     let w = found(&with_node("hall(0.5)"), "hall_in_instrument");
     assert_eq!(w.len(), 1, "{w:?}");
-    assert!(w[0].0.contains("3.4 MB") && w[0].0.contains("tail is cut"), "{}", w[0].0);
+    assert!(w[0].0.contains("about 3.4 MB each at 44.1 kHz") && w[0].0.contains("tail is cut"), "{}", w[0].0);
     assert!(w[0].1.contains("reverb_send") && w[0].1.contains("track chain"), "{}", w[0].1);
     let w = found(&with_node("capture(2)"), "capture_in_instrument");
     assert_eq!(w.len(), 1, "{w:?}");

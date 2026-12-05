@@ -599,6 +599,7 @@ impl Parser {
                 self.advance();
                 if matches!(self.peek(), Token::Eq) {
                     self.advance();
+                    let errors_before = self.errors.len();
                     if let Some(val) = self.parse_expr_value() {
                         match name.as_str() {
                             "cutoff" => plock.cutoff = Some(val),
@@ -606,7 +607,8 @@ impl Parser {
                             "res" => {
                                 // The resonance of every filter a lock reaches is 0..1;
                                 // out of it, the filter clamped it without a word.
-                                if !(0.0..=1.0).contains(&val) {
+                                // a value with a unit (`80%`) already has its error
+                                if self.errors.len() == errors_before && !(0.0..=1.0).contains(&val) {
                                     let sp = self.tokens[saved_pos].clone();
                                     self.errors.push(ParseError {
                                         line: sp.line,

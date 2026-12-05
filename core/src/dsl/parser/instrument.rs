@@ -25,6 +25,7 @@ impl Parser {
             return;
         }
 
+        self.reserved_names.clear();
         let mut inst = InstrumentDef {
             name,
             line,
@@ -347,17 +348,28 @@ impl Parser {
 
             _ => {
                 let s = self.span().clone();
+                // The reserved-word message is for a word being used as a
+                // NAME: one an `as` took in this instrument, or one written
+                // `word = ...`. Any other stray keyword is not a name, and
+                // saying so sends the reader the wrong way.
                 if let Some(word) = reserved_word(&s.token) {
-                    // One error for the line, not one per token of it.
-                    self.errors.push(ParseError { line: s.line, col: s.col, message: reserved_message(&word) });
-                    self.recover_to_line_end();
-                    return ChainElement::Ref(String::from("_error"));
+                    let a_name = self.reserved_names.contains(&word) || matches!(self.peek_ahead(1), Token::Eq);
+                    if a_name {
+                        // One error for the line, not one per token of it.
+                        self.errors.push(ParseError { line: s.line, col: s.col, message: reserved_message(&word) });
+                        // up to the end of the line or the block's `}`
+                        while !matches!(self.peek(), Token::Newline | Token::Eof | Token::RBrace) {
+                            self.pos += 1;
+                        }
+                        return ChainElement::Ref(String::from("_error"));
+                    }
                 }
-                self.errors.push(ParseError {
-                    line: s.line,
-                    col: s.col,
-                    message: format!("expected node or identifier in chain, got {:?}", s.token),
-                });
+                let message = if matches!(s.token, Token::Pan) {
+                    String::from("`pan` is a node only with its parentheses: `pan(0.3)`")
+                } else {
+                    format!("expected node or identifier in chain, got {:?}", s.token)
+                };
+                self.errors.push(ParseError { line: s.line, col: s.col, message });
                 self.advance();
                 ChainElement::Ref(String::from("_error"))
             }
@@ -375,10 +387,15 @@ impl Parser {
             if let Some(word) = reserved_word(&s.token) {
                 self.errors.push(ParseError { line: s.line, col: s.col, message: reserved_message(&word) });
                 self.advance();
+                self.reserved_names.push(word.clone());
                 return Some(word);
             }
         }
-        self.expect_ident()
+        let name = self.expect_ident();
+        if let (Some(n), true) = (&name, reserved_word(&s.token).is_some()) {
+            self.reserved_names.push(n.clone());
+        }
+        name
     }
 
     fn parse_inline_node_def(&mut self, kind: String) -> ChainElement {
