@@ -319,6 +319,12 @@ mod tests {
     }
 
     #[test]
+    fn a_choke_after_the_play_clause_stays_where_it_is() {
+        let text = "track hat { play h choke open }\n";
+        assert_eq!(rewrite(text, "hat", &clause("h rev")).unwrap(), "track hat { play h rev choke open }\n");
+    }
+
+    #[test]
     fn a_play_at_the_end_of_a_block_keeps_its_brace() {
         let text = "track t { level 0.5 play p}\n";
         assert_eq!(rewrite(text, "t", &clause("p rev")).unwrap(), "track t { level 0.5 play p rev}\n");

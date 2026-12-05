@@ -148,11 +148,12 @@ fn the_cut_is_a_fade_of_four_milliseconds_and_not_a_step() {
         assert!(g <= last + 1e-3 && g >= -1e-3, "the gain goes {last} -> {g} at {} samples", i - hit);
         last = g;
     }
-    let mid = (hit + fade / 2 - 8..hit + fade / 2 + 8)
+    let half = hit + fade / 2;
+    let mid = (half - fade / 16..half + fade / 16)
         .filter(|&i| plain[i].abs() > 0.01)
-        .map(|i| choked[i] / plain[i])
-        .fold(0.0f32, f32::max);
-    assert!((mid - 0.5).abs() < 0.1, "half way down at 2 ms, got {mid}");
+        .map(|i| (choked[i] / plain[i] - 0.5).abs())
+        .fold(1.0f32, f32::min);
+    assert!(mid < 0.05, "half way down at 2 ms: the nearest it comes to a half there is {mid} off");
 
     // No click: the wave moves no faster in a sample than the sine did.
     let calm = max_step(&plain[hit - ms(50.0)..hit]);
