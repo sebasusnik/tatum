@@ -1620,6 +1620,42 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    /// The delay's `damp`, `low` and `drive` come from the node table like
+    /// its `wow`: on the page with their ranges, turned, and written back as
+    /// the language writes them, the division kept in front and the
+    /// feedback the number it was.
+    #[test]
+    fn a_dub_delay_opens_turns_and_saves() {
+        let d = temp("dubdelay");
+        let path = d.join("sounds/keys/echoed.synth");
+        let text = "instrument echoed {\n  osc saw(110) as a\n  a > adsr(0.01, 0.2, 0.8, 0.3) as amp\n  amp > delay(3/16, 0.6, damp=0.3) as echo\n  amp > out\n  echo > out\n}\n";
+        let mut state = state_of(text, &path, Library::find(&path, None));
+        let r = sound_json(&state);
+        assert!(r.contains("\"kind\":\"delay\""), "{r}");
+        for arg in ["feedback", "wow", "flutter", "damp", "low", "drive"] {
+            assert!(r.contains(&format!("\"name\":\"{arg}\"")), "{arg} in {r}");
+        }
+        let r = post(&mut state, "/api/set", "echo.damp=0.5\necho.low=0.25\necho.drive=2\necho.feedback=0.7");
+        assert!(r.starts_with("{\"ok\":true"), "{}", &r[..r.len().min(400)]);
+        assert!(post(&mut state, "/api/save", "").starts_with("{\"ok\":true"));
+        let saved = std::fs::read_to_string(&path).expect("saved");
+        assert!(saved.contains("delay(3/16, 0.7, damp=0.5, low=0.25, drive=2) as echo"), "{saved}");
+        let compiled = tatum_core::dsl::compiler::compile(
+            &tatum_core::dsl::parse(&format!(
+                "tempo 120\n{saved}pattern p {{ C3 }}\ntrack t {{ play p using echoed }}\n"
+            ))
+            .expect("parses"),
+        )
+        .expect("compiles");
+        drop(compiled);
+        // A value past an argument's range does not reach the text.
+        for (bad, never) in [("echo.damp=3", "damp=3"), ("echo.drive=50", "drive=50"), ("echo.low=-1", "low=-1")] {
+            let r = post(&mut state, "/api/set", bad);
+            assert!(!r.contains(never), "{bad}: {}", &r[..r.len().min(200)]);
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     /// `glue` and `mono` come from the node table like any other node: added
     /// from the page, their arguments turned and checked against their
     /// ranges, written back as the language writes them.

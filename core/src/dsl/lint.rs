@@ -707,6 +707,143 @@ pub fn lint_song(song: &Song) -> Vec<Lint> {
         }
     }
 
+    // ── delay_too_long: a division its line cannot hold at the slowest tempo ──
+    //
+    // A warning and not an error: the slowest tempo may be the bottom of a
+    // tempo knob nobody turns that far, the song plays right at the tempo it
+    // is written at, and a tempo set live can go under anything the text
+    // says, so the delay has to do something sensible there in any case.
+    let slowest = super::compiler::slowest_tempo(song);
+    let mut delays: Vec<(String, &[super::ast::Param], f32)> = Vec::new();
+    let chain_max = crate::effects::delay::CHAIN_MAX_SECONDS;
+    for t in &all_tracks {
+        for r in t.routing.iter().filter(|r| r.kind == "delay") {
+            delays.push((format!("track '{}'", t.name), &r.params, chain_max));
+        }
+    }
+    for b in &song.bus_chains {
+        for n in b.chain.iter().filter(|n| n.kind == "delay") {
+            delays.push((format!("'{}'", b.bus_name), &n.params, chain_max));
+        }
+    }
+    for n in song.master.iter().flat_map(|m| m.chain.iter()).filter(|n| n.kind == "delay") {
+        delays.push((String::from("the master"), &n.params, chain_max));
+    }
+    for inst in &song.instruments {
+        for n in inst.nodes.iter().filter(|n| n.kind == "delay") {
+            delays.push((format!("instrument '{}'", inst.name), &n.params, crate::effects::delay::VOICE_MAX_SECONDS));
+        }
+    }
+    let mut told: Vec<String> = Vec::new();
+    for (owner, params, longest) in delays {
+        let (num, den) = params
+            .iter()
+            .find_map(|p| match p {
+                super::ast::Param::RhythmDiv(a, b) => Some((*a, *b)),
+                _ => None,
+            })
+            .unwrap_or((1, 4));
+        if den == 0 {
+            continue;
+        }
+        let division = num as f32 / den as f32;
+        let asked = crate::effects::delay::division_seconds(division, slowest);
+        if asked <= longest {
+            continue;
+        }
+        let plays = crate::effects::delay::fitted_seconds(division, slowest, longest);
+        let message = format!(
+            "{owner}: delay({num}/{den}) is {asked:.2} s at {slowest:.0} BPM, the slowest this song can play, and its line holds {longest:.0} s: it plays {plays:.2} s there, the division halved until it fits"
+        );
+        // A scene that plays the track again brings the same chain.
+        if !told.contains(&message) {
+            told.push(message.clone());
+            out.push(lint(
+                "delay_too_long",
+                message,
+                "Write a shorter division, or keep the tempo (a scene's `tempo`, the bottom of a tempo knob's range) above where it fits. A halved division is still on the grid, so this is a different echo, not a wrong one.",
+            ));
+        }
+    }
+
+    // ── hall_in_instrument / capture_in_instrument: a per-voice cost ──
+    //
+    // A graph is built once per voice (sixteen of them: eight that play and
+    // eight for a stolen voice to fade out in), so a node with a big buffer
+    // costs that many times over, and the voice ends with the note's
+    // envelope, which cuts what rings after it.
+    for inst in &song.instruments {
+        let has = |name: &str| inst.nodes.iter().any(|n| crate::nodes::lookup(&n.kind).is_some_and(|d| d.name == name));
+        if has("hall") {
+            out.push(lint(
+                "hall_in_instrument",
+                format!(
+                    "instrument '{}' has a `hall`: one reverb for every voice (about 3.4 MB each at 44.1 kHz, sixteen voices), and its tail is cut when the note's envelope ends",
+                    inst.name
+                ),
+                "A hall wants to be one reverb for the whole part. Take it out of the instrument and use the send (`reverb_send` on the track, with the top-level `reverb` line) or a track chain after `out`: `out > hall(0.5) > master`, where the tail rings out.",
+            ));
+        }
+        if has("capture") {
+            out.push(lint(
+                "capture_in_instrument",
+                format!(
+                    "instrument '{}' has a `capture`: one recording window for each of its sixteen voices (`capture(2)` at 120 BPM is 22.6 MB for the instrument), and every note clears its own",
+                    inst.name
+                ),
+                "Unless each note has to hold its own loop, put `capture` after the instrument: on the track's chain (`out > capture(2) > master`) or on a bus, where it is one window of 1.4 MB.",
+            ));
+        }
+    }
+
+    // ── chord_or_note: `E7` is the chord, not the note of octave 7 ──
+    //
+    // A token like `E7` or `Eb9` is both a note of the top octaves and a
+    // chord symbol, and the language reads it as the chord. A pattern that
+    // has another chord symbol is plainly writing chords; one that has none
+    // may have meant the notes.
+    for pat in &song.patterns {
+        let mut bare: Vec<&str> = Vec::new();
+        let mut chords_elsewhere = false;
+        let mut plain_notes = false;
+        for step in pat.rows.iter().flatten() {
+            if matches!(step, Step::Note(_)) {
+                plain_notes = true;
+            }
+            if let Step::Chord(c) = step {
+                match &c.bare_symbol {
+                    Some(sym) => {
+                        if !bare.contains(&sym.as_str()) {
+                            bare.push(sym);
+                        }
+                    }
+                    None => {
+                        chords_elsewhere |= c.notes.first().is_some_and(|n| matches!(n.note, NoteRef::Midi(_)));
+                    }
+                }
+            }
+        }
+        // only a pattern that mixes such a token with plain notes may have
+        // meant it as a note: `C7 .. F7 .. G7 ..` is a progression
+        if bare.is_empty() || chords_elsewhere || !plain_notes {
+            continue;
+        }
+        let first = bare[0];
+        out.push(lint(
+            "chord_or_note",
+            format!(
+                "pattern '{}' writes {} bare: read as the chord{} (root and quality, from octave 3), not as {} of the top octaves",
+                pat.name,
+                bare.iter().map(|b| format!("`{b}`")).collect::<Vec<_>>().join(", "),
+                if bare.len() == 1 { "" } else { "s" },
+                if bare.len() == 1 { "a note" } else { "notes" },
+            ),
+            &format!(
+                "For the note write it in brackets, `[{first}]`; for the chord on purpose, give it an octave, `{first}/3`, which is never a note. A pattern that writes other chord symbols (`Fm9`, `Dbmaj7`) is not warned."
+            ),
+        ));
+    }
+
     // ── unused definitions ──
     for m in &song.module_defs {
         if !all_tracks.iter().any(|t| t.using_instrument == m.name) {

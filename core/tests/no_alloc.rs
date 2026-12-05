@@ -864,3 +864,55 @@ fn the_master_bus_never_allocates() {
     assert_eq!(n, 0, "the master bus allocated {} times over 6000 blocks", n);
     assert!(heard, "rendered silence, so the test proved nothing");
 }
+
+const DUB_DELAY: &str = r#"
+tempo 126
+scale A minor
+instrument stab {
+  osc saw(110) as a
+  a > lowpass(1.2khz, 0.2) as f
+  f > adsr(0.002, 0.12, 0, 0.1) as amp
+  amp > delay(1/16, 0.4, damp=40%, drive=1) as slap
+  amp > out
+  slap > out
+}
+module beats kit { hihat_level 0.8 }
+pattern s { C3 - - - - - E3 - - - - - G3 - - - }
+pattern h { hat: - - X - - - X - - - X - - - X - }
+bus echo
+echo { in > delay(3/16, 0.7, damp=50%, low=30%, drive=3, wow=30%, flutter=10%) > master }
+track stab { play s using stab level 0.5 out > echo }
+track hats { play h using kit level 0.4 out > delay(1/8, 0.5, damp=20%, wet=0.4) > master }
+scene fast { tempo 126 track stab { play s using stab } track hats { play h using kit } }
+scene slow { tempo 98 track stab { play s using stab } track hats { play h using kit } }
+arrange { fast x2 slow x2 fast x2 }
+"#;
+
+/// The delay with its division, its `damp`, `low` and `drive`: on a bus, on
+/// a track's chain and inside a voice (made again on every note), through
+/// two changes of tempo, each of which sets every line's time again.
+#[test]
+fn the_dub_delay_never_allocates() {
+    let mut engine = SongEngine::from_source(DUB_DELAY).expect("compiles");
+    engine.start();
+    let mut l = [0.0f32; BLOCK_SIZE];
+    let mut r = [0.0f32; BLOCK_SIZE];
+    for _ in 0..64 {
+        engine.process_block_stereo(&mut l, &mut r);
+    }
+    reset();
+    counting(true);
+    let mut heard = false;
+    for _ in 0..8000 {
+        engine.process_block_stereo(&mut l, &mut r);
+        heard |= l.iter().any(|v| *v != 0.0);
+    }
+    engine.set_tempo(110.0);
+    for _ in 0..500 {
+        engine.process_block_stereo(&mut l, &mut r);
+    }
+    counting(false);
+    let n = allocs();
+    assert_eq!(n, 0, "the delay allocated {} times over 8500 blocks", n);
+    assert!(heard, "rendered silence, so the test proved nothing");
+}

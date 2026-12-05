@@ -15,6 +15,7 @@ examples/detroit.synth	chords	-3.87
 examples/detroit.synth	shine	-3.50
 examples/detroit.synth	under	-10.98
 examples/liquid_dnb.synth	air	-3.81
+examples/liquid_dnb.synth	ghost	-3.22
 examples/liquid_dnb.synth	glass	-12.15	chorus 7.68
 examples/liquid_dnb.synth	haze	-3.65
 examples/liquid_dnb.synth	lead	-21.37
