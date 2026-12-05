@@ -281,7 +281,10 @@ impl Tape {
         self.shut = math::clamp(ratio, 1.0e-5, 0.1);
     }
 
-    /// Turn `amount` or one of `ARGS` while it plays.
+    /// Turn `amount` or one of `ARGS` while it plays. Nothing in the engine
+    /// calls this yet: a knob or an `auto` reaches a chain node's `wet`, and
+    /// a tape's `drive` must not answer to the `drive` meant for a `saturate`
+    /// further down the chain.
     pub fn set_named(&mut self, name: &str, value: f32) -> bool {
         let known = self.set.set(name, value);
         if known {

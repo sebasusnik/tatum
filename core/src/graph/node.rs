@@ -2642,7 +2642,6 @@ impl NodeKind {
                 true
             }
             (NodeKind::Capture(c), n) => c.set_named(n, value),
-            (NodeKind::Tape(t), n) => t.set_named(n, value),
             (NodeKind::Limiter(l), "limiter") => {
                 l.set_threshold(value);
                 true
