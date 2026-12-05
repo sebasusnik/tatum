@@ -76,7 +76,7 @@ fn the_send_reverb_holds_210_kb() {
 }
 
 /// `air` and `grain` hold nothing a plain hall does not (their numbers are
-/// in the hall itself, about 300 bytes of its 2776); an `attack` is paid for when one is
+/// in the hall itself, a few hundred bytes); an `attack` is paid for when one is
 /// asked for and not before: its line, 300 ms a side, 103 KB at 44.1 kHz.
 #[test]
 fn only_an_attack_costs_a_hall_memory() {

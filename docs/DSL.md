@@ -55,12 +55,13 @@ reverb size=0.65 damp=0.5 predelay=15 low=20% mod=30%
 | `mod` | 0..100% | 30% | how far the tank breathes: 0 stands still; a pass through a breathing line bends pitch by up to 2 cents at 30% and 8 at 100%, so high settings waver like a chorus |
 | `sidechain` | 0..1 | 0 | how far the return ducks against the kick |
 | `attack` | 0..300 ms | 0 | the tail builds up over this time instead of standing whole 40 ms after the sound: the sound enters the reverb as eight copies spread over the time, each stronger than the last. A hit then stands clear of its reverb without the gap a `predelay` opens (at `attack=200` a noise hit's reverb is 19 dB under it 40 ms on and loudest 220 ms on; without, 7 dB under from the start). The decay is the same |
-| `air` | 0..100% | 0 | how far the highs outlast the middle. `damp` alone can only shorten them (0.9 of the middle's time at best); at `air=100%` they last 1.5 times the middle's time at 6 kHz (more above it, 2.3 times at the very top) whatever `damp` says, and part of the way below 100%. The shelf turns at 3 kHz and is gentle, so 2-3 kHz lengthen too, by less |
+| `air` | 0..100% | 0 | how far the highs outlast the middle. `damp` alone can only shorten them (0.9 of the middle's time at best); at `air=100%` they last 1.5 times the middle's time at 6 kHz (a little more above it, about 1.7 times at the very top) whatever `damp` says, and part of the way below 100%. The shelf turns at 3 kHz and is gentle, so 2-3 kHz lengthen too, by less |
 | `grain` | 0..100% | 0 | how much of an early digital reverb it is, four things at once: the output stops at 14 kHz falling to 9 kHz at 100% (24 dB an octave); what goes round the tank keeps few bits (7 at 100%), a grit some 60 dB under the sound that rides the tail and ends with it, in zeros; the tank is fed the sound itself instead of the diffuser's 4096 echoes and heard through 4 places a side instead of 16, so a click's first 150 ms come back as separate echoes (on a hit of a few ms that is slight); and its lines breathe up to three times as far and twice as fast, read coarsely, so high notes waver and the highs die a little sooner |
 
 `attack`, `air` and `grain` change nothing unless they are written: a song without them
 renders the samples it did. They cost no memory, except `attack`, whose line (103 KB) is
-made only for a reverb that asks for one. An edit to `air` or `grain` while the song
+made only for a reverb that asks for one (a `hall` with an `attack` inside an instrument
+is sixteen reverbs and so sixteen lines: 1.65 MB more for that instrument). An edit to `air` or `grain` while the song
 plays glides; an edit to `attack` moves its copies at once.
 
 **A 90s box.** The reverbs of the first digital racks were band-limited, a little coarse,
@@ -728,7 +729,7 @@ Two ways to get ambience, usable together:
   ambience, or to compress a group (`drums` above).
 - **Not inside an instrument**: a `hall()` in an `instrument` graph is one
   reverb per voice -- sixteen halls made with the instrument, 3.4 MB of it whatever it
-  plays, each sounding voice running its own -- and its tail is cut when the note's
+  plays (5 MB with an `attack`: 1.65 MB of lines, and every note clears its own), each sounding voice running its own -- and its tail is cut when the note's
   envelope ends, since the voice ends there. A `reverb()` there is the same shape on a
   smaller scale (about 0.1 MB a voice, so no warning), with the same cut tail. Put it after the track's `out`, on a bus or
   on the send, where one reverb serves the whole part and the tail rings out.
@@ -2241,7 +2242,7 @@ never moves" instead of only "this parses". Each one came from a real session.
 
 | `chorus_beats` | a voice whose notes are **all** above ~530 Hz goes through `chorus_mix`, counting the octaves an `arp` lifts them by | a chorus reads a delay line whose length is moving, which resamples: the copy comes out detuned by about ±3.8%, and it then beats against the dry signal at `f × 0.038`. That is 3 Hz on a low E and 42 Hz on a C#6, and past about 20 Hz the ear stops hearing two tones and starts hearing roughness — which on a clean tone is indistinguishable from distortion. Chord tops are exempt, because the beat is buried under the notes below them — but **not** when an `arp` is playing them, since an arp sounds them one at a time and there is nothing underneath. A non-poly `keys` voice is exempt too: its chorus never runs. A `chorus(...)` in the track's chain is judged by its own `rate=` and `depth=`: at 0.5 Hz and 1.85 ms the copy is 0.6% off and nothing up to 3.4 kHz is flagged |
 | `chord_or_note` | a pattern writes a bare token that is a chord symbol and also a note of the top octaves (`E7`, `G7`, `Eb9`: octave 7, or 9 up to G9), has no other chord symbol, and has plain notes beside it | the language reads it as the chord, from octave 3, so `E7` meant as the note plays a four-note chord from octave 3 instead. Write `[E7]` for the note, `E7/3` for the chord |
-| `hall_in_instrument` | an `instrument` graph has a `hall` | the graph is built once per voice: one reverb each (about 3.4 MB each at 44.1 kHz), and its tail is cut when the note's envelope ends. Use `reverb_send` or a track chain after `out` |
+| `hall_in_instrument` | an `instrument` graph has a `hall` | the graph is built once per voice: one reverb each (about 3.4 MB each at 44.1 kHz, 5 MB with an `attack`), and its tail is cut when the note's envelope ends. Use `reverb_send` or a track chain after `out` |
 | `capture_in_instrument` | an `instrument` graph has a `capture` | one recording window per voice: `capture(2)` at 120 BPM is 22.6 MB for the instrument, and every note clears its own. Put it on the track's chain or a bus |
 | `unused_module` / `unused_pattern` | defined but never played | usually a typo in a `using` or `play` name. A file with no `arrange` is a rig rather than a song, so three or more unplayed patterns come as one line: there they are the palette, not a mistake |
 | `bass_into_compressor` | the master chain boosts `eq(low=)` by 3 dB or more **before** a `compressor` | below 200 Hz a mix is mostly kick, so the shelf feeds the compressor's detector the kick and the compressor ducks the whole song once a beat. It sounds like a compressor working, which is why nobody goes looking. Move the `eq` after the `compressor` |

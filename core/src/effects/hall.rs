@@ -136,8 +136,10 @@ const BUILD_LINE: usize = 13231;
 
 /// `air` 1: at `AIR_HZ` the sound lasts `AIR_RATIO` times the middle's time,
 /// at whatever rate the engine runs. The shelf is one pole at 3 kHz and
-/// rises slowly, so above that place the sound lasts longer still (2.3
-/// times at the very top at 44.1 kHz), and never more than `AIR_MOST` times.
+/// rises slowly, so above that place the sound lasts a little longer still
+/// (about 1.7 times at the very top at 44.1 kHz, 1.6 at 22.05 kHz: one pole
+/// has not much further to rise there), and never more than `AIR_MOST`
+/// times, a bound no setting reaches at those rates.
 const AIR_HZ: f32 = 6000.0;
 const AIR_RATIO: f32 = 1.5;
 const AIR_MOST: f32 = 3.0;
@@ -155,6 +157,13 @@ const GRAIN_TOP: [f32; 2] = [14_000.0, 9_000.0];
 const GRAIN_KEPT: u32 = 7;
 /// And under this (-120 dB) a number is nothing: the tail ends in zeros.
 const GRAIN_FLOOR: f32 = 1e-6;
+/// The output's lowpass is not switched under a sound: below this much
+/// `grain` it is heard in part, in proportion, and that share moves no
+/// faster than from nothing to all of it in `GRAIN_CROSS` seconds. So a
+/// `grain` that glides up from 0 or down to it under a tail crosses into
+/// the filter and out of it instead of stepping.
+const GRAIN_WHOLE: f32 = 0.02;
+const GRAIN_CROSS: f32 = 0.005;
 
 /// Seconds for the tail to fall 60 dB at `size`: 0.6 s at 0, 0.9 at 0.3,
 /// 1.8 at 0.65, 4.4 at 0.88, 14.5 at 1. The law is that of the comb reverb
@@ -359,6 +368,49 @@ impl Loss {
     const NONE: Loss = Loss { mid: 1.0, high: 1.0, low_less_one: 0.0 };
 }
 
+/// `attack`'s line, a side each, with where the copies sit along it. The
+/// places live with the line they are read from, and a hall holds both or
+/// neither, so no hall can read a line it does not hold (a live edit hands
+/// this over whole: see [`Hall::adopt`]).
+struct Build {
+    line: [Line; 2],
+    at: [[usize; N - 1]; 2],
+    /// The attack in samples, under the line's length. 0: none now, and the
+    /// line only records.
+    span: usize,
+}
+
+impl Build {
+    fn new() -> Self {
+        let line = || Line::new(crate::at_rate(BUILD_LINE));
+        Self { line: [line(), line()], at: [[1; N - 1]; 2], span: 0 }
+    }
+
+    /// The longest attack the line has room for, in samples.
+    fn longest() -> usize {
+        crate::at_rate(BUILD_LINE) - 1
+    }
+
+    fn aim(&mut self, span: usize) {
+        let span = span.min(Self::longest());
+        self.span = span;
+        self.at =
+            core::array::from_fn(|side| core::array::from_fn(|k| ((BUILD_AT[side][k] * span as f32) as usize).max(1)));
+    }
+
+    /// The sound and its seven later copies.
+    #[inline(always)]
+    fn up(&mut self, side: usize, x: f32, gain: &[f32; N]) -> f32 {
+        let line = &mut self.line[side];
+        let mut sum = gain[0] * x;
+        for k in 1..N {
+            sum += gain[k] * line.read(self.at[side][k - 1]);
+        }
+        line.write(x);
+        sum
+    }
+}
+
 pub struct Hall {
     wait: [Wait; 2],
     diffuser: [[Line; N]; STEPS],
@@ -372,6 +424,8 @@ pub struct Hall {
     goal: [Loss; N],
     step: [Loss; N],
     ramping: bool,
+    /// The ramp starts or ends where `air` has the highs over the middle.
+    airy: bool,
     /// Something other than a gliding setting changed the goal (freeze).
     dirty: bool,
     /// One-pole lowpass states of the two shelves of each line.
@@ -389,26 +443,27 @@ pub struct Hall {
     moving: [f32; 4],
     phase: [f32; 4],
 
-    /// `attack`: the line the copies are read from (empty until an attack
-    /// is asked for: 103 KB at 44.1 kHz), where each copy sits, and their
-    /// gains. `build_span` is the attack in samples, 0 without one.
-    build: [Line; 2],
-    build_at: [[usize; N - 1]; 2],
+    /// `attack`: the line the copies are read from (none until an attack
+    /// is asked for: 103 KB at 44.1 kHz) and the copies' gains.
+    build: Option<Build>,
     build_gain: [f32; N],
-    build_span: usize,
 
     /// `grain`, from the setting as it is now. How much of the cut to
     /// `GRAIN_KEPT` bits is taken; how much of the tank's feed is the
     /// diffuser's and how much the sound as it came (one echo, not 4096);
     /// how loud the four places a side that stay are heard, and the rest;
     /// and the two stages of the output's lowpass (b0, a1, a2) with their
-    /// states, a pair a side.
+    /// states, a pair a side. `top_in` is how much of the output is heard
+    /// through that lowpass now and `top_to` where that is going (see
+    /// `GRAIN_WHOLE`).
     grainy: bool,
     cut: f32,
     feed: [f32; 2],
     heard: [f32; 2],
     top: [[f32; 3]; 2],
     top_z: [[f32; 4]; 2],
+    top_in: f32,
+    top_to: f32,
 
     /// The settings as asked for and as they are now, gliding: size, damp,
     /// low, mod, air, grain.
@@ -454,6 +509,7 @@ impl Hall {
             goal: [Loss::NONE; N],
             step: [Loss::NONE; N],
             ramping: false,
+            airy: false,
             dirty: false,
             high_lp: [0.0; N],
             low_lp: [0.0; N],
@@ -468,16 +524,16 @@ impl Hall {
             moved: [0.0; 4],
             moving: [0.0; 4],
             phase: [0.0, 0.25, 0.5, 0.75],
-            build: [Line { buf: Vec::new(), pos: 0 }, Line { buf: Vec::new(), pos: 0 }],
-            build_at: [[1; N - 1]; 2],
+            build: None,
             build_gain: core::array::from_fn(|k| BUILD_SIGNS[k] * math::sqrt((k + 1) as f32 / 36.0)),
-            build_span: 0,
             grainy: false,
             cut: 0.0,
             feed: [1.0, 0.0],
             heard: [1.0; 2],
             top: [[1.0, 0.0, 0.0]; 2],
             top_z: [[0.0; 4]; 2],
+            top_in: 0.0,
+            top_to: 0.0,
             asked: [0.3, 0.6, DEFAULT_LOW, DEFAULT_MOD, 0.0, 0.0],
             now: [0.3, 0.6, DEFAULT_LOW, DEFAULT_MOD, 0.0, 0.0],
             glide: 1.0 - math::exp(-(TICK as f32) / (GLIDE * SAMPLE_RATE)),
@@ -535,14 +591,13 @@ impl Hall {
     /// this takes), so it is asked for where the hall is made, not while it
     /// plays; moved under a sound, the copies jump to their new places.
     pub fn set_attack(&mut self, ms: f32) {
-        let span =
-            ((math::clamp(ms, 0.0, MAX_ATTACK) * (SAMPLE_RATE / 1000.0)) as usize).min(crate::at_rate(BUILD_LINE) - 1);
-        if span > 0 && self.build[0].buf.is_empty() {
-            self.build = [Line::new(crate::at_rate(BUILD_LINE)), Line::new(crate::at_rate(BUILD_LINE))];
+        let span = (math::clamp(ms, 0.0, MAX_ATTACK) * (SAMPLE_RATE / 1000.0)) as usize;
+        if span > 0 && self.build.is_none() {
+            self.build = Some(Build::new());
         }
-        self.build_span = span;
-        self.build_at =
-            core::array::from_fn(|side| core::array::from_fn(|k| ((BUILD_AT[side][k] * span as f32) as usize).max(1)));
+        if let Some(build) = &mut self.build {
+            build.aim(span);
+        }
     }
 
     /// Silence before the reverb, in milliseconds, up to 100. Given before
@@ -564,16 +619,24 @@ impl Hall {
     /// damp, low, mod, air and grain glide to the new line's, the pre-delay
     /// crosses, and the tail goes on. An attack this one never had comes
     /// with the line `wanted` made for it, so nothing is allocated here.
+    ///
+    /// Both are whole halls afterwards, and `wanted` may go on being played
+    /// (the engine a live edit retires plays through it to the end of the
+    /// crossfade). Nothing else changes hands, and what does goes whole:
+    /// `wanted` gives its attack up with its line and plays on without one;
+    /// where this one has a line already it keeps it, with the sound it
+    /// has recorded, and only takes the new places (none, for a line with
+    /// no attack). The filters' states, the tank and the glides stay where
+    /// they are, each with the settings it runs on.
     pub fn adopt(&mut self, wanted: &mut Hall) {
         for (which, &value) in wanted.asked.iter().enumerate() {
             self.ask(which, value);
         }
         self.set_wait(wanted.wait[0].delay);
-        if self.build[0].buf.is_empty() {
-            core::mem::swap(&mut self.build, &mut wanted.build);
+        match (self.build.as_mut(), wanted.build.as_ref()) {
+            (Some(mine), theirs) => mine.aim(theirs.map_or(0, |build| build.span)),
+            (None, _) => self.build = wanted.build.take(),
         }
-        self.build_span = wanted.build_span;
-        self.build_at = wanted.build_at;
     }
 
     /// Hold the tail: the lines lose nothing, stop moving and take no new
@@ -627,6 +690,7 @@ impl Hall {
         self.ramping = false;
         self.dirty = false;
         self.grain();
+        self.top_in = self.top_to;
     }
 
     /// What `grain` as it is now asks of the tank's feed, its steps and the
@@ -635,8 +699,14 @@ impl Hall {
         let grain = self.now[GRAIN];
         self.grainy = grain > 0.0;
         if !self.grainy {
+            // The lowpass stops with what it held, and nothing would empty
+            // it: it starts from rest when `grain` comes back, not from the
+            // tail of however long ago.
+            self.top_z = [[0.0; 4]; 2];
+            (self.top_in, self.top_to) = (0.0, 0.0);
             return;
         }
+        self.top_to = (grain / GRAIN_WHOLE).min(1.0);
         self.cut = grain * grain;
         // Two feeds that share no echo: their powers add, to one.
         let turn = grain * 0.25 * math::TWO_PI;
@@ -675,18 +745,6 @@ impl Hall {
         x
     }
 
-    /// `attack`: the sound and its seven later copies.
-    #[inline(always)]
-    fn built_up(&mut self, side: usize, x: f32) -> f32 {
-        let line = &mut self.build[side];
-        let mut sum = self.build_gain[0] * x;
-        for k in 1..N {
-            sum += self.build_gain[k] * line.read(self.build_at[side][k - 1]);
-        }
-        line.write(x);
-        sum
-    }
-
     /// Once a tick: the settings glide towards what was asked, and the
     /// moving lines get their next stretch.
     fn tick(&mut self) {
@@ -701,8 +759,14 @@ impl Hall {
         }
         if changed || self.dirty {
             // A tick's worth of straight line to the new losses. Between two
-            // sets of losses that cannot grow, neither can any mix of them.
+            // sets of losses that cannot grow, neither can any mix of them,
+            // as long as the highs are not over the middle (`high` at most
+            // 1): then a line's most is `mid`, and that is mixed. With
+            // `air` it is `mid * high`, and two straight lines multiplied
+            // bulge (to 1.02, into or out of a freeze): `airy` has the ramp
+            // hold the highs at what the middle leaves room for.
             self.goal = self.losses();
+            self.airy = (0..N).any(|i| self.loss[i].high > 1.0 || self.goal[i].high > 1.0);
             let per = 1.0 / TICK as f32;
             for i in 0..N {
                 let (at, to) = (self.loss[i], self.goal[i]);
@@ -744,13 +808,15 @@ impl Hall {
 
         let (in_l, in_r) = if self.frozen { (0.0, 0.0) } else { (in_l, in_r) };
         let (mut l, mut r) = (self.wait[0].process(in_l) * 0.5, self.wait[1].process(in_r) * 0.5);
-        if self.build_span > 0 {
-            (l, r) = (self.built_up(0, l), self.built_up(1, r));
-        } else if !self.build[0].buf.is_empty() {
-            // An attack taken away may be asked for again: it then finds
-            // the sound that came before it, not what it last held.
-            self.build[0].write(l);
-            self.build[1].write(r);
+        if let Some(build) = &mut self.build {
+            if build.span > 0 {
+                (l, r) = (build.up(0, l, &self.build_gain), build.up(1, r, &self.build_gain));
+            } else {
+                // An attack taken away may be asked for again: it then finds
+                // the sound that came before it, not what it last held.
+                build.line[0].write(l);
+                build.line[1].write(r);
+            }
         }
         // With `grain`, and not while frozen (a tail cut on every pass
         // would not stand).
@@ -810,6 +876,16 @@ impl Hall {
                 self.loss[i].high += self.step[i].high;
                 self.loss[i].low_less_one += self.step[i].low_less_one;
             }
+            if self.airy {
+                // The highs along their straight line, counted back from
+                // where it ends, and never more than the middle leaves
+                // room for: `mid * high` stays under 1 all the way.
+                let left = self.until_tick as f32;
+                for i in 0..N {
+                    let straight = self.goal[i].high - self.step[i].high * left;
+                    self.loss[i].high = straight.min((1.0 - f32::EPSILON) / self.loss[i].mid);
+                }
+            }
         }
         for i in 0..N {
             let loss = self.loss[i];
@@ -850,7 +926,15 @@ impl Hall {
                 r += self.tank[k / 2].read(self.taps[1][k]) * TAP_SIGNS[1][k] * heard;
             }
             let (l, r) = ((l + early.0) * LEVEL, (r + early.1) * LEVEL);
-            return (self.under_the_top(0, l), self.under_the_top(1, r));
+            let under = (self.under_the_top(0, l), self.under_the_top(1, r));
+            if self.top_in != self.top_to {
+                let most = 1.0 / (GRAIN_CROSS * SAMPLE_RATE);
+                self.top_in += math::clamp(self.top_to - self.top_in, -most, most);
+            }
+            if self.top_in >= 1.0 {
+                return under;
+            }
+            return (l + self.top_in * (under.0 - l), r + self.top_in * (under.1 - r));
         }
         for k in 0..2 * N {
             l += self.tank[k / 2].read(self.taps[0][k]) * TAP_SIGNS[0][k];
@@ -869,7 +953,7 @@ impl Hall {
                 line.reset();
             }
         }
-        for line in self.tank.iter_mut().chain(&mut self.build) {
+        for line in self.tank.iter_mut().chain(self.build.iter_mut().flat_map(|build| &mut build.line)) {
             line.reset();
         }
         self.top_z = [[0.0; 4]; 2];
@@ -928,6 +1012,46 @@ mod tests {
             }
         }
         assert!(most < 0.996, "the most any line gives back: {most}");
+    }
+
+    /// Into a freeze and out of it the losses move in a straight line, and
+    /// with `air` a line's most is the product of two of them, `mid` and
+    /// `high`: it never passes 1 on the way (it reached 1.02 at size 0 with
+    /// `air` 1, where the two are furthest from the 1 and 1 of a freeze).
+    #[test]
+    fn no_line_gives_back_more_on_the_way_into_a_freeze() {
+        for (size, air) in [(0.0, 1.0), (1.0, 1.0), (0.3, 0.5), (0.0, 0.0)] {
+            let mut h = Hall::new();
+            h.set_room_size(size);
+            h.set_damping(0.0);
+            h.set_air(air);
+            let mut most = 0.0f32;
+            let mut run = |h: &mut Hall, n: u32| {
+                for _ in 0..n {
+                    h.process(0.3, -0.2);
+                    for loss in h.loss {
+                        // The high shelf is at most `high` where that is over
+                        // 1, at most 1 where it is not.
+                        most = most.max(loss.mid * loss.high.max(1.0));
+                    }
+                }
+            };
+            run(&mut h, 100);
+            for frozen in [true, false, true, false] {
+                h.set_freeze(frozen);
+                run(&mut h, 3 * TICK + 5);
+                assert_eq!(h.loss[N - 1].high, h.goal[N - 1].high, "the ramp did not land");
+            }
+            // (A straight line of 32 additions ends a rounding off its
+            // goal for its last sample, 7 parts in 10^7 over 1 here, with
+            // `air` or without.)
+            assert!(most <= 1.000_002, "size {size} air {air}: a line gives back {most} on the way");
+            // And out of the freeze it is where the settings put it.
+            let settled = h.losses();
+            for i in 0..N {
+                assert_eq!((h.loss[i].mid, h.loss[i].high), (settled[i].mid, settled[i].high));
+            }
+        }
     }
 
     /// The mix never gives back more than it was given: its scale, squared

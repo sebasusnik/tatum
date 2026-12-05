@@ -171,7 +171,7 @@ fn air_lets_the_highs_outlast_the_middle() {
 /// seconds, then every half second is quieter than the one before, and the
 /// last is at least 6.5 dB under the first, and 4 dB at the top alone (the
 /// slowest there is, size 1 with `air` 1, is 60 dB in 14.5 s for the middle
-/// and in 32.6 s at the very top: 14.5 and 6.4 dB over 3.5 s).
+/// and in about 24 s at the very top: 14.5 and 8.6 dB over 3.5 s).
 #[test]
 fn no_shape_makes_it_grow() {
     for size in [0.0, 1.0] {
@@ -379,6 +379,113 @@ fn an_adopted_attack_keeps_the_tail() {
     }
     let b = steps_of_20_ms(&hit(&mut old, secs(0.4)), 14);
     assert!(b[11] > b[2] + 6.0, "no build-up after the edit: {b:.1?}");
+}
+
+/// After one hall has taken another's settings both are whole halls and both
+/// play on: with an attack on either, on both or on neither, and whichever
+/// way the attack moves. (The one that gave its line away kept its attack
+/// and read a line it no longer held: the engine a live edit retires plays
+/// through that hall to the end of the crossfade.)
+#[test]
+fn both_halls_play_on_after_one_adopts_the_other() {
+    for (had, wants) in [(0.0, 120.0), (120.0, 0.0), (120.0, 250.0), (0.0, 0.0), (300.0, 300.0)] {
+        for played in [false, true] {
+            let mut old = hall(0.7, 0.3, had, 0.0, 0.0);
+            let mut wanted = hall(0.7, 0.3, wants, 0.5, 0.5);
+            let mut noise = Noise(4);
+            if played {
+                for _ in 0..secs(0.5) {
+                    old.process(noise.next(), noise.next());
+                }
+            }
+            old.adopt(&mut wanted);
+            // And again from a second new hall, as a second edit would.
+            let mut again = hall(0.7, 0.3, had, 0.0, 0.0);
+            let mut heard = [0.0f32; 3];
+            for _ in 0..secs(0.5) {
+                let x = (noise.next(), noise.next());
+                for (k, h) in [&mut old, &mut wanted].into_iter().enumerate() {
+                    let (l, r) = h.process(x.0, x.1);
+                    assert!(l.is_finite() && r.is_finite(), "attack {had} to {wants}");
+                    heard[k] = heard[k].max(l.abs());
+                }
+            }
+            old.adopt(&mut again);
+            for _ in 0..secs(0.5) {
+                let x = (noise.next(), noise.next());
+                for (k, h) in [&mut old, &mut wanted, &mut again].into_iter().enumerate() {
+                    let (l, r) = h.process(x.0, x.1);
+                    assert!(l.is_finite() && r.is_finite(), "attack {had} to {wants} and back");
+                    heard[k] = heard[k].max(l.abs());
+                }
+            }
+            assert!(heard.iter().all(|&top| top > 0.01 && top < 40.0), "attack {had} to {wants}: peaks {heard:?}");
+        }
+    }
+}
+
+/// `grain` taken to 0 and brought back, however long after, starts from
+/// rest: its output lowpass stopped with the tail of that moment in it and
+/// nothing emptied it, so the first samples of the next `grain` were that
+/// old sound (0.28 into silence for noise of 1, half a minute later).
+#[test]
+fn grain_brought_back_starts_from_rest() {
+    let mut h = hall(0.3, 0.6, 0.0, 0.0, 1.0);
+    let mut noise = Noise(9);
+    for _ in 0..secs(1.0) {
+        h.process(noise.next(), noise.next());
+    }
+    h.set_grain(0.0);
+    for _ in 0..secs(1.0) {
+        h.process(noise.next(), noise.next());
+    }
+    let mut last = (1.0, 1.0);
+    for _ in 0..secs(30.0) {
+        last = h.process(0.0, 0.0);
+    }
+    assert_eq!(last, (0.0, 0.0), "the hall is not silent half a minute after the sound");
+    h.set_grain(0.5);
+    let mut top = 0.0f32;
+    for _ in 0..secs(0.5) {
+        let (l, r) = h.process(0.0, 0.0);
+        top = top.max(l.abs()).max(r.abs());
+    }
+    assert_eq!(top, 0.0, "`grain` brought back into silence is heard");
+}
+
+/// `grain` brought in or taken out under a tail does not step: the output
+/// crosses into its lowpass and out of it. Under a steady tone of 500 Hz
+/// the sharpest corner of the whole glide is, beyond the tone's own, under
+/// 5% of the tone's peak at every rate (0.3 to 3%: the tank's feed and
+/// places move with `grain` a tick at a time, and its grit comes in). A
+/// lowpass switched in from rest made one of 50 to 125% of it, the output
+/// falling to a tenth of itself in one sample. (Dropped at once on the way
+/// out it made one of 2%, which this measure does not tell from the rest.)
+#[test]
+fn grain_comes_and_goes_under_a_tail_without_a_step() {
+    let sharpest = |x: &[f32]| x.windows(3).map(|w| (w[2] - 2.0 * w[1] + w[0]).abs()).fold(0.0, f32::max);
+    for (from, to) in [(0.0, 0.5), (0.0, 1.0), (0.5, 0.0), (1.0, 0.0)] {
+        let mut h = hall(0.9, 1.0, 0.0, 0.0, from);
+        h.set_mod(0.0);
+        let tone = |h: &mut Hall, n: usize, t0: usize| -> Vec<f32> {
+            (0..n)
+                .map(|i| {
+                    let x = 0.5 * (std::f32::consts::TAU * 500.0 * (t0 + i) as f32 / SAMPLE_RATE).sin();
+                    h.process(x, x).0
+                })
+                .collect()
+        };
+        tone(&mut h, secs(1.0), 0);
+        let held = tone(&mut h, secs(0.2), secs(1.0));
+        let (peak, before) = (held.iter().fold(0.0f32, |m, v| m.max(v.abs())), sharpest(&held));
+        h.set_grain(to);
+        // The whole glide: half a second and more.
+        let across = sharpest(&tone(&mut h, secs(1.0), secs(1.2)));
+        assert!(
+            peak > 0.1 && across - before < 0.05 * peak,
+            "grain {from} to {to}: a corner of {across} in a tone of {peak} whose own is {before}"
+        );
+    }
 }
 
 const SONG: &str = r#"

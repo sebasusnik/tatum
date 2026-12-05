@@ -484,7 +484,7 @@ pub const NODES: &[NodeDefSpec] = &[
                  arg!("attack", 0.0, 300.0, 0.0, "ms over which the tail builds up instead of standing whole from the first 40 ms: the sound enters as eight copies spread over that time, each stronger than the last. 0: none, and the render is what it was"),
                  arg!("air", 0.0, 1.0, 0.0, "share by which the highs (over 3 kHz) outlast the middle: at 1 they last 1.5 times its time (at 6 kHz; more above it) whatever `damp` says, and part of the way below 1. 0: `damp` alone"),
                  arg!("grain", 0.0, 1.0, 0.0, "share of an early digital reverb in it: the top stops at 14 kHz falling to 9 at 1, the tank keeps few bits of each number (down to 7 at 1: a grit some 60 dB under the tail that rides it and ends with it), it is fed the sound itself and heard through 4 places a side so a click's first echoes come apart, and its lines breathe up to three times as far, twice as fast. 0: none")],
-        waveform: false, rhythm: false, in_chains: true, doc: "Hall reverb, wet only; use it on a bus or a track's chain: `hall(0.6, damp=40%, predelay=20ms)`. Inside an instrument it is one reverb for every voice (3.4 MB per instrument) and its tail is cut when the note's envelope ends. Starts on the sound (1 ms), a dense, moving tail with nothing in common between left and right. A box of the early nineties: `hall(0.8, damp=20%, attack=120ms, grain=60%)`. The same reverb as the send's (the top-level `reverb` line)." },
+        waveform: false, rhythm: false, in_chains: true, doc: "Hall reverb, wet only; use it on a bus or a track's chain: `hall(0.6, damp=40%, predelay=20ms)`. Inside an instrument it is one reverb for every voice (3.4 MB per instrument, 5 MB with an `attack`, whose line every voice has its own) and its tail is cut when the note's envelope ends. Starts on the sound (1 ms), a dense, moving tail with nothing in common between left and right. A box of the early nineties: `hall(0.8, damp=20%, attack=120ms, grain=60%)`. The same reverb as the send's (the top-level `reverb` line)." },
 ];
 
 /// A modulation input on a node inside an `instrument` graph: `src > a.fm`.
@@ -822,7 +822,7 @@ pub const SEND_REVERB: &[InstrumentSetting] = &[
         name: "air",
         range: "0%..100% (or 0..1)",
         default: "0",
-        doc: "How far the highs (over 3 kHz) outlast the middle: at 100% they last 1.5 times its time (at 6 kHz; more above it, 2.3 times at the very top) whatever `damp` says, and part of the way below 100%. With `damp` alone they never last longer than 0.9 of it. 0: `damp` alone.",
+        doc: "How far the highs (over 3 kHz) outlast the middle: at 100% they last 1.5 times its time (at 6 kHz; a little more above it, about 1.7 times at the very top) whatever `damp` says, and part of the way below 100%. With `damp` alone they never last longer than 0.9 of it. 0: `damp` alone.",
     },
     InstrumentSetting {
         name: "grain",

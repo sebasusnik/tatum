@@ -899,3 +899,101 @@ fn a_tempo_edited_down_live_keeps_the_delay_its_division() {
         }
     }
 }
+
+/// Where a hall can stand: the send's reverb (the `reverb` line), a `hall`
+/// on a track's chain, and a `hall` inside an instrument. `ATTACK` is where
+/// its attack is written, in each one's own words.
+const HALLS: [(&str, &str, &str); 3] = [
+    (
+        "the reverb line",
+        " attack=MS",
+        r#"
+tempo 120
+scale A minor
+reverb size=0.9 damp=0.3ATTACK
+module keys pad { voice_mode poly attack 300ms release 400ms cutoff 600hz }
+pattern hold { [1.2 3.2 5.2]:0.8 ..*15 }
+track pad { play hold using pad level 0.3 reverb_send 0.9 out > master }
+"#,
+    ),
+    (
+        "a hall on a track",
+        ", attack=MSms",
+        r#"
+tempo 120
+scale A minor
+module keys pad { voice_mode poly attack 300ms release 400ms cutoff 600hz }
+pattern hold { [1.2 3.2 5.2]:0.8 ..*15 }
+track pad { play hold using pad level 0.3 out > hall(0.9, damp=30%ATTACK) > master }
+"#,
+    ),
+    (
+        "a hall in an instrument",
+        ", attack=MSms",
+        r#"
+tempo 120
+instrument wash { osc saw(110) > adsr(0.3, 0.1, 0.8, 0.4) > hall(0.9, damp=30%ATTACK) > out }
+pattern hold { C2 ..*15 }
+track pad { play hold using wash level 0.3 out > master }
+"#,
+    ),
+];
+
+/// An `attack` written, taken away or changed on a hall of a playing song,
+/// while its tail rings: the song plays on through the swap and to the end
+/// of the crossfade, and from there it is the edited song. `attack` is the
+/// one setting of the hall that owns memory (its line), and the send's
+/// reverb crosses the swap by trading settings with the new engine's: it
+/// took the new one's line and left it the attack, and the engine being
+/// retired, which plays on through the crossfade with that hall, read a line
+/// it no longer held (the audio thread panicked on the bar after
+/// `attack=120` was typed on the `reverb` line of a song that had none).
+#[test]
+fn an_attack_edited_while_the_tail_rings_plays_on() {
+    let rms = |x: &[f32]| (x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32).sqrt();
+    let ms = |t: f32| (t * SAMPLE_RATE / 1000.0) as usize;
+    for (place, word, song) in HALLS {
+        let with = |attack: u32| {
+            let written = if attack == 0 { String::new() } else { word.replace("MS", &attack.to_string()) };
+            song.replace("ATTACK", &written)
+        };
+        // One edit, on bar 4: written, taken away, changed. And all three in
+        // a row, so each also starts from a hall an edit has been through.
+        for attacks in [&[0, 120][..], &[120, 0], &[120, 250], &[0, 120, 250, 0, 250]] {
+            let what = format!("{place}, attack {attacks:?}");
+            let texts: Vec<String> = attacks.iter().map(|&a| with(a)).collect();
+            let edits: Vec<(usize, &str)> =
+                texts[1..].iter().enumerate().map(|(k, text)| ((3 + k) * BAR + 100, text.as_str())).collect();
+            let bars = 4 + edits.len() + 3;
+            let reference = render_straight(&texts[0], bars);
+            let (l, r, swaps) = render_live(&texts[0], &edits, bars);
+            assert_eq!(swaps, (4..4 + edits.len()).collect::<Vec<_>>(), "{what}");
+            let at = 4 * BAR;
+            assert_eq!(first_difference(&reference.0[..at - BLOCK_SIZE], &l[..at - BLOCK_SIZE]), None, "{what}");
+            let top = reference.0.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+            assert!(
+                l.iter().chain(&r).all(|v| v.is_finite() && v.abs() < 2.0 * top),
+                "{what}: not the song any more (its peak unedited is {top})"
+            );
+            // The send's reverb crosses with its tail: right after the
+            // first swap the song is as loud as it was.
+            if place == "the reverb line" {
+                let kept = rms(&l[at..at + ms(90.0)]) / rms(&reference.0[at..at + ms(90.0)]);
+                assert!(kept > 0.84 && kept < 1.19, "{what}: the tail after the swap is {kept} of the unedited one");
+            }
+            // Three bars after the last edit it is the edited song: as the
+            // last text sounds played from the start (at the level the
+            // session set when it loaded the first).
+            let mut straight = SongEngine::from_source(texts.last().unwrap()).unwrap();
+            straight.set_output_gain(tatum_core::dsl::isolate::output_gain(&texts[0]).unwrap());
+            straight.start();
+            let (want, _) = straight.render_steps(bars * 16);
+            let last = (bars - 1) * BAR..bars * BAR;
+            let (now, want) = (rms(&l[last.clone()]), rms(&want[last]));
+            assert!(
+                now > 1e-4 && (now / want - 1.0).abs() < 0.1,
+                "{what}: after the edits {now}, the edited song {want}"
+            );
+        }
+    }
+}
