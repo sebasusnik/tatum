@@ -112,9 +112,11 @@ impl SongEngine {
             let idle = self.instruments.get(inst_idx).is_none_or(|i| i.is_idle());
             let skip = !self.tracks[ti].sounding() || (self.track_silent[ti] && (last || idle));
             if skip {
-                // Its chain and mix may be awake to read this.
-                track_bufs_l[ti][a..b].fill(0.0);
-                track_bufs_r[ti][a..b].fill(0.0);
+                // Its chain and its mix read this when they are awake.
+                if self.tracks[ti].sounding() && !self.track_asleep[ti] {
+                    track_bufs_l[ti][a..b].fill(0.0);
+                    track_bufs_r[ti][a..b].fill(0.0);
+                }
                 continue;
             }
             if self.track_asleep[ti] && !idle {
@@ -485,9 +487,11 @@ impl SongEngine {
             }
         }
 
-        // What is left of the period once this part is done, and with it
-        // whether the period's last stretch without an event starts here.
+        // What is left of the period once this part is done (it ends on
+        // the grid, or before a scene's first sample), and with it whether
+        // the period's last stretch without an event starts here.
         let left = (BLOCK_SIZE - self.grid_pos).saturating_sub(len);
+        let left = self.scene_change_within(left).unwrap_or(left);
         if !self.period_rested && !self.event_within(left) {
             self.rest_tracks();
             self.period_rested = true;
@@ -602,7 +606,6 @@ impl SongEngine {
         // The lanes that reach the mix, once a period and as they will stand
         // at its end, which is where a whole block has always read them.
         if first {
-            let left = self.scene_change_within(left).unwrap_or(left);
             self.apply_automation(super::automation::Reach::Mix, left);
             self.lanes_ran = true;
         }

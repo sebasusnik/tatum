@@ -212,6 +212,77 @@ track d { play four using kit level 0.5 }
 }
 
 #[test]
+fn a_voice_with_something_late_after_its_envelope() {
+    // A `saturate` runs at four times the rate and comes out a few samples
+    // late: when the envelope has run out the voice still holds those, and
+    // it is let go at the end of a stretch, not of whatever call it was in.
+    let src = r#"
+tempo 140
+instrument kick {
+  pitch_osc sine(300, 55, 0.995) as body
+  body > perc(0.001, 0.12) as env
+  env > saturate(2.0) as sat
+  sat > out
+}
+module beats kit { }
+pattern k { x:0.95 - - - x:0.8 - - - x:0.9 - - - x:0.8 - x:0.5 - }
+pattern hats { hat: x x x x x x x x x x x x x x x x }
+track kick { play k using kick level 0.7 }
+track hats { play hats using kit level 0.3 }
+"#;
+    assert_same_at_any_size("a late node after the envelope", src, bars(140.0, 2.0));
+}
+
+#[test]
+fn a_muted_arp_beside_keys_with_an_lfo() {
+    // A muted track's arp is given its chord and stands still, about to
+    // fire, until the period is over: the engine renders that stretch a
+    // sample at a time, and the keys beside it retune on every one.
+    let src = r#"
+tempo 150
+humanize 0.03 timing 0.007
+module keys drone { voice_mode poly detune 0.2 cutoff 726hz resonance 0.3 lfo_target cutoff lfo_waveform triangle lfo_sync bars_12 lfo_depth 0.2 }
+module keys bells { cutoff 2khz }
+module beats kit { }
+pattern low { [E2 B2]:0.5 ..*7 [F2 C3]:0.5 ..*7 }
+pattern up { [E3 B3 E4]:0.55 ..*5 - - [F3 C4 F4]:0.55 ..*3 - - - - }
+pattern four { kick: x - - - x - - - x - - - x - - - }
+track drone { play low using drone level 0.4 }
+track arp { play up using bells level 0.0 arp up rate=16 gate=0.4 octaves=2 }
+track drums { play four using kit level 0.6 }
+"#;
+    assert_same_at_any_size("a muted arp", src, bars(150.0, 2.0));
+}
+
+#[test]
+fn a_track_with_nothing_to_play_that_gets_something() {
+    // The bass has a bar of rests in `a`: after a while of nothing it is
+    // put to rest, in a period the hats cut into stretches, and its
+    // oscillators stop where that falls. `b` gives it notes.
+    let src = r#"
+tempo 165
+swing 0.53
+humanize 0.10
+sidechain 0.2
+module beats kit { }
+module bass low { cutoff 0.5 }
+pattern beat {
+  kick: x - - - - - x - - - x - - - - -
+  hat: x x x x x x x x x x x x x x x x
+  snare: - - - - x - - - - - - - x - - x
+}
+pattern none { - - - - }
+pattern line { 1.1 - 1.3 - 1.5 - 1.3 - 1.1 - 1.3 - 1.5 - 1.3 - }
+track drums { play beat using kit level 0.8 }
+track bass { play line using low level 0.6 }
+scene a { track drums { play beat using kit level 0.8 } track bass { play none using low level 0.6 } }
+scene b { track drums { play beat using kit level 0.8 } track bass { play line using low level 0.6 } }
+arrange { b x1 a x1 b x1 a x1 b x1 }
+"#;
+    assert_same_at_any_size("rests then notes", src, bars(165.0, 5.0));
+}
+
+#[test]
 fn a_track_a_scene_drops_and_brings_back() {
     // The bass fades out over 10 ms when `a` comes round again, and its
     // oscillators run for as long as it is rendered: where they are when
