@@ -134,9 +134,13 @@ const BUILD_SIGNS: [f32; N] = [1.0, -1.0, 1.0, 1.0, -1.0, 1.0, -1.0, -1.0];
 pub const MAX_ATTACK: f32 = 300.0;
 const BUILD_LINE: usize = 13231;
 
-/// `air` 1: the very top lasts this many times the middle's time. The shelf
-/// is one pole at 3 kHz and gets there slowly: 4 to 8 kHz last 1.5 times.
-const AIR_RATIO: f32 = 2.25;
+/// `air` 1: at `AIR_HZ` the sound lasts `AIR_RATIO` times the middle's time,
+/// at whatever rate the engine runs. The shelf is one pole at 3 kHz and
+/// rises slowly, so above that place the sound lasts longer still (2.3
+/// times at the very top at 44.1 kHz), and never more than `AIR_MOST` times.
+const AIR_HZ: f32 = 6000.0;
+const AIR_RATIO: f32 = 1.5;
+const AIR_MOST: f32 = 3.0;
 
 /// `grain`: the reverb as a box of the early nineties made it.
 /// Its output stops at this many Hz, from a little grain to all of it (four
@@ -162,11 +166,9 @@ pub fn decay_seconds(size: f32) -> f32 {
 }
 
 /// How long the highs last against the middle at `damp`: 0.9 at 0, 0.24 at
-/// 0.6, 0.1 at 1; and `air` takes that towards 1.5 times the middle's time,
-/// all the way at 1.
-fn high_ratio(damp: f32, air: f32) -> f32 {
-    let damped = 0.9 * math::pow(0.1 / 0.9, math::clamp(damp, 0.0, 1.0));
-    damped + (AIR_RATIO - damped) * math::clamp(air, 0.0, 1.0)
+/// 0.6, 0.1 at 1.
+fn high_ratio(damp: f32) -> f32 {
+    0.9 * math::pow(0.1 / 0.9, math::clamp(damp, 0.0, 1.0))
 }
 
 /// How long the lows last against the middle at `low`: 1 at 0, 0.25 at 1.
@@ -377,6 +379,9 @@ pub struct Hall {
     low_lp: [f32; N],
     high_a: f32,
     low_a: f32,
+    /// The high shelf's lowpass at `AIR_HZ`: one less its real part, and
+    /// its imaginary part.
+    air_lp: [f32; 2],
 
     /// Where each moving line is off its length, in samples, and its step a
     /// sample until the next tick.
@@ -385,7 +390,7 @@ pub struct Hall {
     phase: [f32; 4],
 
     /// `attack`: the line the copies are read from (empty until an attack
-    /// is asked for: 106 KB at 44.1 kHz), where each copy sits, and their
+    /// is asked for: 103 KB at 44.1 kHz), where each copy sits, and their
     /// gains. `build_span` is the attack in samples, 0 without one.
     build: [Line; 2],
     build_at: [[usize; N - 1]; 2],
@@ -452,6 +457,12 @@ impl Hall {
             low_lp: [0.0; N],
             high_a: one_pole(HIGH_HZ),
             low_a: one_pole(LOW_HZ),
+            air_lp: {
+                // `a / (1 - (1 - a) z^-1)` at `w`.
+                let (a, w) = (one_pole(HIGH_HZ), math::TWO_PI * AIR_HZ / SAMPLE_RATE);
+                let (re, im) = (1.0 - (1.0 - a) * math::cos(w), (1.0 - a) * math::sin(w));
+                [1.0 - a * re / (re * re + im * im), -a * im / (re * re + im * im)]
+            },
             moved: [0.0; 4],
             moving: [0.0; 4],
             phase: [0.0, 0.25, 0.5, 0.75],
@@ -503,8 +514,8 @@ impl Hall {
         self.ask(MOD, depth);
     }
 
-    /// How much longer the highs last: at 1, 1.5 times the middle's time
-    /// whatever `damp` says.
+    /// How much longer the highs last: at 1, 1.5 times the middle's time at
+    /// 6 kHz whatever `damp` says.
     pub fn set_air(&mut self, air: f32) {
         self.ask(AIR, air);
     }
@@ -585,15 +596,24 @@ impl Hall {
             return [Loss::NONE; N];
         }
         let seconds = decay_seconds(self.now[SIZE]);
-        let (high, low) = (high_ratio(self.now[DAMP], self.now[AIR]), low_ratio(self.now[LOW]));
+        let (high, low) = (high_ratio(self.now[DAMP]), low_ratio(self.now[LOW]));
+        let (air, [re, im]) = (self.now[AIR], self.air_lp);
         core::array::from_fn(|i| {
             // 60 dB in `seconds` is e^-6.9078 over that time.
             let passes = -6.907_755 * self.tank_len[i] as f32 / SAMPLE_RATE / seconds;
-            Loss {
-                mid: math::exp(passes),
-                high: math::exp(passes * (1.0 / high - 1.0)),
-                low_less_one: math::exp(passes * (1.0 / low - 1.0)) - 1.0,
+            let mut high = math::exp(passes * (1.0 / high - 1.0));
+            if air > 0.0 {
+                // The shelf gain `1 + u` whose blend, `1 + u (1 - LP)`, is at
+                // `AIR_HZ` what the ratio asks: `|1 + u (re - j im)| = want`,
+                // a quadratic in `u`. Then towards it by `air`: between two
+                // gains that cannot grow, neither can one in between.
+                let want = math::exp(passes * (1.0 / AIR_RATIO - 1.0));
+                let d = re * re + im * im;
+                let u = (math::sqrt(re * re + d * (want * want - 1.0)) - re) / d;
+                let aired = (1.0 + u).min(math::exp(passes * (1.0 / AIR_MOST - 1.0)));
+                high += (aired - high) * air;
             }
+            Loss { mid: math::exp(passes), high, low_less_one: math::exp(passes * (1.0 / low - 1.0)) - 1.0 }
         })
     }
 
@@ -636,8 +656,12 @@ impl Hall {
             let [b0, a1, a2] = self.top[stage];
             let z = &mut self.top_z[side];
             let y = b0 * x + z[2 * stage];
-            z[2 * stage] = math::flush(2.0 * b0 * x - a1 * y + z[2 * stage + 1]);
-            z[2 * stage + 1] = math::flush(b0 * x - a2 * y);
+            let (first, second) = (2.0 * b0 * x - a1 * y + z[2 * stage + 1], b0 * x - a2 * y);
+            // Emptied together or not at all: with the second alone gone
+            // the first is `-a1 y`, which grows when `a1` is over 1 (a top
+            // near half the rate), and the stage would hum at 1e-20 for ever.
+            let live = math::abs(first) + math::abs(second) >= 1e-20;
+            (z[2 * stage], z[2 * stage + 1]) = if live { (first, second) } else { (0.0, 0.0) };
             x = y;
         }
         x
@@ -714,6 +738,11 @@ impl Hall {
         let (mut l, mut r) = (self.wait[0].process(in_l) * 0.5, self.wait[1].process(in_r) * 0.5);
         if self.build_span > 0 {
             (l, r) = (self.built_up(0, l), self.built_up(1, r));
+        } else if !self.build[0].buf.is_empty() {
+            // An attack taken away may be asked for again: it then finds
+            // the sound that came before it, not what it last held.
+            self.build[0].write(l);
+            self.build[1].write(r);
         }
         // With `grain`, and not while frozen (a tail cut on every pass
         // would not stand).
@@ -857,7 +886,7 @@ mod tests {
     /// worked out from the numbers the hall runs on, every 1/400 of the band,
     /// for every corner of size, damp, low and air. With the mix orthogonal
     /// that is a loop that cannot grow. The most any line gives back is at
-    /// the top with size 1 and air 1: 60 dB in 2.25 times 14.5 s.
+    /// the top with size 1 and air 1: 60 dB in at most 3 times 14.5 s.
     #[test]
     fn no_line_gives_back_more_at_any_frequency() {
         let mut most = 0.0f64;
@@ -884,7 +913,7 @@ mod tests {
                 }
             }
         }
-        assert!(most < 0.995, "the most any line gives back: {most}");
+        assert!(most < 0.996, "the most any line gives back: {most}");
     }
 
     /// The mix never gives back more than it was given: its scale, squared

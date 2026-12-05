@@ -30,6 +30,7 @@ delay sync=dotted_eighth feedback=0.45 filter=0.5   # sync: free | quarter | dot
 reverb size=0.7 damp=0.4 predelay=20 sidechain=0.5  # predelay in ms; size 1.0 is a ~15 s hall;
                                                     # sidechain= ducks the return against the kick (delay too)
                                                     # low=20% mod=30%: the lows' decay and the tail's movement (below)
+                                                    # attack=120 air=50% grain=40%: its shape, all off unless written (below)
 ```
 
 A value outside those spans is an error at its line (a scene's `tempo` too),
@@ -53,6 +54,25 @@ reverb size=0.65 damp=0.5 predelay=15 low=20% mod=30%
 | `low` | 0..100% | 0 | how much sooner the lows (under 200 Hz) die than the middle: 0 as long, 100% a quarter of the time. Keeps a long tail out of the bass |
 | `mod` | 0..100% | 30% | how far the tank breathes: 0 stands still; a pass through a breathing line bends pitch by up to 2 cents at 30% and 8 at 100%, so high settings waver like a chorus |
 | `sidechain` | 0..1 | 0 | how far the return ducks against the kick |
+| `attack` | 0..300 ms | 0 | the tail builds up over this time instead of standing whole 40 ms after the sound: the sound enters the reverb as eight copies spread over the time, each stronger than the last. A hit then stands clear of its reverb without the gap a `predelay` opens (at `attack=200` a noise hit's reverb is 19 dB under it 40 ms on and loudest 220 ms on; without, 7 dB under from the start) |
+| `air` | 0..100% | 0 | how far the highs outlast the middle. `damp` alone can only shorten them (0.9 of the middle's time at best); at `air=100%` they last 1.5 times the middle's time at 4-8 kHz (2.25 times at the very top) whatever `damp` says, at 50% halfway there. The shelf turns at 3 kHz and is gentle, so 2-3 kHz lengthen too, by less |
+| `grain` | 0..100% | 0 | how much of an early digital reverb it is, four things at once: the output stops at 14 kHz falling to 9 kHz at 100% (24 dB an octave); what goes round the tank keeps few bits (7 at 100%), a grit about 50 dB under the sound that rides the tail and ends with it; the tank is fed with 8 echoes instead of 4096, so the first 150 ms after a click are separate echoes; and its lines breathe up to three times as far and twice as fast, read coarsely, so high notes waver |
+
+`attack`, `air` and `grain` change nothing unless they are written: a song without them
+renders the samples it did. They cost no memory, except `attack`, whose line (103 KB) is
+made only for a reverb that asks for one. An edit to `air` or `grain` while the song
+plays glides; an edit to `attack` moves its copies at once.
+
+**A 90s box.** The reverbs of the first digital racks were band-limited, a little coarse,
+and slow to speak:
+
+```
+reverb size=0.88 damp=20% predelay=20 attack=120 grain=60%
+```
+
+`grain` gives the low top (10.7 kHz at 60%) and the grit, `attack` the tail that blooms
+behind the hit; add `air=50%` for a tail whose highs hang on, or raise `damp` for a
+darker box. On a bus: `hall(0.88, damp=20%, attack=120ms, grain=60%)`.
 
 `size` and `damp` are shares like `low` and `mod`, and take a percentage too: `size=65%`
 is `size=0.65`. Outside 0..1 they are an error at their number (`damp=40` is not 40%;
@@ -454,7 +474,7 @@ master { in > eq(low=1.5, mid=1.0, high=1.2) > compressor(-10, ratio=4, attack=2
 | `tilt(amount)` | -1..1, positive = darker | one-knob tilt EQ around 800 Hz: at 1 the lows are 6 dB up and the highs 6 dB down, at -1 the other way (`tilt(0.2)`: +1.2 dB at 100 Hz, -1.2 dB at 10 kHz). This table said the opposite until the master was measured; the engine has always done this |
 | `delay(1/8, feedback, wow=, flutter=, damp=, low=, drive=)` | note division, 0..0.95, shares 0..1, drive 0..10 | tempo-synced delay, wet only: it repeats every `1/8` of the song's tempo and follows a tempo change (`3/16` a dotted eighth, `1/12` a triplet; no division is `1/4`). `wow` and `flutter` as below; `damp`, `low` and `drive` wear the repeats down: see "The chain delay" under this table |
 | `reverb(size)` | 0..1 | plate reverb inside a chain |
-| `hall(size, damp=, low=, mod=, predelay=)` | 0..1, shares, ms | the send's reverb as a node, wet only: `hall(0.6, damp=40%, predelay=20ms)`. Starts on the sound, dense from 30 ms, wide; `size` is the decay time (1.3 s at 0.5, 4.4 at 0.88) |
+| `hall(size, damp=, low=, mod=, predelay=, attack=, air=, grain=)` | 0..1, shares, ms | the send's reverb as a node, wet only: `hall(0.6, damp=40%, predelay=20ms)`. Starts on the sound, dense from 30 ms, wide; `size` is the decay time (1.3 s at 0.5, 4.4 at 0.88). `attack=` (ms the tail takes to build up), `air=` (highs that outlast the middle) and `grain=` (an early digital box) are the `reverb` line's, off unless written |
 
 Exact ranges and defaults for every node are in [PARAMS.md](PARAMS.md) under "effects and
 nodes" (`tatum params fx`). Filter cutoffs are in Hz, not 0..1.

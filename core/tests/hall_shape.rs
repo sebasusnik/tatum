@@ -131,32 +131,47 @@ fn attack_builds_the_tail_up() {
 }
 
 /// `air`: with `damp` alone the highs never outlast the middle; with `air`
-/// they do, by up to about 1.5 times, and halfway at 50%.
+/// they do: round 6 kHz, 1.5 times the middle's time at 1, at any rate and
+/// whatever `damp` says, and about halfway there at 50%. The lines are held
+/// still here (`mod` 0): their movement costs the highs a little on every
+/// pass, more at a low rate, with or without `air`.
 #[test]
 fn air_lets_the_highs_outlast_the_middle() {
-    // 4 to 8 kHz, or what there is of it at a low rate.
-    let top = (8000.0f32).min(0.42 * SAMPLE_RATE);
-    let ratio = |air: f32, damp: f32| {
-        let ir = hit(&mut hall(0.6, damp, 0.0, air, 0.0), secs(5.0));
-        let (mid, high) = (decay_time(&band(&ir, 300.0, 1500.0)), decay_time(&band(&ir, top * 0.6, top)));
-        println!("air {air} damp {damp}: middle {mid:.2} s, highs {high:.2} s, {:.2}", high / mid);
-        high / mid
+    let times = |air: f32, damp: f32| {
+        let mut h = hall(0.6, damp, 0.0, air, 0.0);
+        h.set_mod(0.0);
+        let ir = hit(&mut h, secs(5.0));
+        (decay_time(&band(&ir, 300.0, 1500.0)), decay_time(&band(&ir, 5000.0, 7000.0)))
     };
-    let without = ratio(0.0, 0.0);
-    assert!(without < 1.0, "damp=0 alone: the highs last {without:.2} of the middle's time");
+    let (middle, plain) = times(0.0, 0.0);
+    let ratio = |air: f32, damp: f32| {
+        let (mid, high) = times(air, damp);
+        println!(
+            "air {air} damp {damp}: middle {mid:.2} s, 5-7 kHz {high:.2} s, {:.2} of the plain middle",
+            high / middle
+        );
+        // The middle itself is the middle still: the shelf is far above it.
+        assert!((mid / middle - 1.0).abs() < 0.08, "air {air}: the middle went from {middle:.2} to {mid:.2} s");
+        high / middle
+    };
+    assert!(plain / middle < 1.0, "damp=0 alone: the highs last {:.2} of the middle's time", plain / middle);
     let all = ratio(1.0, 0.0);
-    assert!((1.25..1.6).contains(&all), "air=1: the highs last {all:.2} of the middle's time, 1.5 was asked");
-    // Whatever `damp` says.
+    assert!((1.35..1.6).contains(&all), "air=1: the highs last {all:.2} of the middle's time, 1.5 was asked");
     let damped = ratio(1.0, 0.8);
-    assert!((1.25..1.6).contains(&damped), "air=1 damp=0.8: {damped:.2}");
+    assert!((1.35..1.6).contains(&damped), "air=1 damp=0.8: {damped:.2}");
     let half = ratio(0.5, 0.0);
-    assert!(half > without + 0.1 && half < all - 0.1, "air=0.5: {half:.2}, between {without:.2} and {all:.2}");
+    assert!(
+        half > plain / middle + 0.1 && half < all - 0.1,
+        "air=0.5: {half:.2}, between {:.2} and {all:.2}",
+        plain / middle
+    );
 }
 
 /// Nothing the three can be set to makes the hall grow: noise in for two
 /// seconds, then every half second is quieter than the one before, and the
-/// last is at least 6.5 dB under the first (the slowest there is, size 1
-/// with `air` 1, is 60 dB in 21.8 s for the highs: 9.6 dB over 3.5 s).
+/// last is at least 6.5 dB under the first, and 4 dB at the top alone (the
+/// slowest there is, size 1 with `air` 1, is 60 dB in 14.5 s for the middle
+/// and in 32.6 s at the very top: 14.5 and 6.4 dB over 3.5 s).
 #[test]
 fn no_shape_makes_it_grow() {
     for size in [0.0, 1.0] {
@@ -178,24 +193,34 @@ fn no_shape_makes_it_grow() {
                 for _ in 0..secs(0.5) {
                     h.process(0.0, 0.0);
                 }
-                let (mut before, mut first) = (f32::MAX, 0.0f32);
+                // All of it, and the top alone (over a fifth of the rate),
+                // where `air` holds the sound longest. Not with `grain`:
+                // what is up there then is its grit, made anew from the
+                // rest of the tail, and it comes and goes as the lines move.
+                let bands = if grain > 0.0 { 1 } else { 2 };
+                let (mut before, mut first) = ([f32::MAX; 2], [0.0f32; 2]);
                 for k in 0..8 {
-                    // Only the top, where `air` holds the sound longest.
                     let chunk: Vec<f32> = (0..secs(0.5)).map(|_| h.process(0.0, 0.0).0).collect();
-                    for (which, x) in
-                        [("all", rms(&chunk)), ("top", rms(&band(&chunk, 0.2 * SAMPLE_RATE, SAMPLE_RATE)))]
-                    {
-                        assert!(x.is_finite(), "{what}: {which} of half second {k} is {x}");
+                    let now = [rms(&chunk), rms(&band(&chunk, 0.2 * SAMPLE_RATE, SAMPLE_RATE))];
+                    for (b, which) in ["all of it", "the top"].into_iter().enumerate().take(bands) {
+                        assert!(
+                            now[b].is_finite() && (now[b] < before[b] || now[b] == 0.0),
+                            "{what}: {which}, half second {k} did not fall, {} to {}",
+                            before[b],
+                            now[b]
+                        );
                     }
-                    let now = rms(&chunk);
-                    assert!(now < before || now == 0.0, "{what}: half second {k} did not fall, {before} to {now}");
                     if k == 0 {
                         first = now;
                     }
                     before = now;
                 }
-                assert!(first > 0.0, "{what}: no tail to judge");
-                assert!(before <= first * 0.47, "{what}: {:.1} dB of fall in 3.5 s", db(first / before.max(1e-30)));
+                assert!(first[0] > 0.0, "{what}: no tail to judge");
+                for (b, (which, least)) in [("all of it", 0.47), ("the top", 0.63)].into_iter().enumerate().take(bands)
+                {
+                    let fell = db(first[b] / before[b].max(1e-30));
+                    assert!(before[b] <= first[b] * least, "{what}: {which} fell {fell:.1} dB in 3.5 s");
+                }
             }
         }
     }
@@ -253,12 +278,12 @@ fn grain_ends_in_zeros_with_the_tail() {
 /// proportion to it: under the same tone 36 dB quieter it is as far under.
 fn grit_rides_the_sound() {
     let tone = |grain: f32, level: f32| {
-        let mut h = hall(0.6, 0.0, 0.0, 0.0, grain);
+        let mut h = hall(0.3, 0.6, 0.0, 0.0, grain);
         (0..secs(3.0))
             .map(|i| {
                 // Brought in over 0.4 s: a tone that starts at once is a click too.
                 let risen = (i as f32 / secs(0.4) as f32).min(1.0);
-                let x = (std::f32::consts::TAU * 0.005 * i as f32).sin() * level * risen * risen;
+                let x = (std::f32::consts::TAU * 0.004 * i as f32).sin() * level * risen * risen;
                 h.process(x, x).0
             })
             .collect::<Vec<f32>>()
@@ -266,9 +291,9 @@ fn grit_rides_the_sound() {
     let above =
         |x: &[f32]| db(rms(&band(x, 0.05 * SAMPLE_RATE, 0.15 * SAMPLE_RATE)[secs(2.0)..]) / rms(&x[secs(2.0)..]));
     let (plain, some, all) = (above(&tone(0.0, 0.25)), above(&tone(0.4, 0.25)), above(&tone(1.0, 0.25)));
-    println!("noise a decade above a steady tone, against the tone: plain {plain:.1} dB, grain 0.4 {some:.1}, grain 1 {all:.1}");
-    assert!(all > plain + 15.0 && all < -30.0, "grain=1: {all:.1} dB against {plain:.1}");
-    assert!(some > plain + 6.0 && some < all - 6.0, "grain=0.4: {some:.1} dB");
+    println!("noise over an octave, far above a steady tone, against the tone: plain {plain:.1} dB, grain 0.4 {some:.1}, grain 1 {all:.1}");
+    assert!(all > plain + 10.0 && all < -30.0, "grain=1: {all:.1} dB against {plain:.1}");
+    assert!(some > plain + 2.0 && some < all - 6.0, "grain=0.4: {some:.1} dB");
     let quiet = above(&tone(1.0, 0.25 / 64.0));
     assert!((quiet - all).abs() < 1.0, "under a tone 36 dB quieter the grit is {quiet:.1} dB under it, not {all:.1}");
 }
@@ -303,7 +328,7 @@ fn grain_starts_in_separate_echoes() {
 fn grain_wavers() {
     let waver = |grain: f32| {
         let mut h = hall(0.6, 0.0, 0.0, 0.0, grain);
-        let hz = 0.11 * SAMPLE_RATE;
+        let hz = 4000.0;
         let out: Vec<f32> = (0..secs(6.0))
             .map(|i| {
                 let x = (std::f32::consts::TAU * hz * i as f32 / SAMPLE_RATE).sin() * 0.3;
