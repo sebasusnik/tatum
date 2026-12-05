@@ -116,7 +116,8 @@ fn the_highs_are_rounded_before_the_lows() {
 /// Made at four times the rate: what the ceiling makes past the top of the
 /// band is not folded back. A sine at 0.113 of the rate (5 kHz at 44.1)
 /// driven hard: what is left with the sine and its harmonics under half the
-/// rate taken away is 55 dB under it. Made at the rate itself it is 30.
+/// rate taken away is 71 dB under what comes out. Made at the rate itself
+/// it is 17.
 #[test]
 fn what_the_ceiling_makes_does_not_fold_back() {
     let n = 1 << 14;
@@ -141,7 +142,7 @@ fn what_the_ceiling_makes_does_not_fold_back() {
         k += 1.0;
     }
     let left = 10.0 * (y.iter().map(|v| v * v).sum::<f64>() / total).log10();
-    assert!(left < -55.0, "{left:.1} dB of what comes out is no harmonic of the sine");
+    assert!(left < -60.0, "{left:.1} dB of what comes out is no harmonic of the sine");
 }
 
 /// `top` is 3 dB down where it is written and falls at 12 dB an octave;
@@ -281,9 +282,10 @@ fn the_hiss_stands_under_the_signal_at_its_level() {
     assert!(none.iter().all(|v| *v == 0.0));
 }
 
-/// Silence in is silence out: nothing before the first sound, the hiss gone
-/// (to the bit) 0.7 s after the sound ends, and the whole node at exact
-/// zero within 1.5 s, at the hiss's loudest and with every part in.
+/// Silence in is silence out: nothing before the first sound, the hiss
+/// still there 0.2 s after the sound ends and everything under -120 dB at
+/// 0.7 s, and the whole node at exact zero within 1.5 s, at the hiss's
+/// loudest and with every part in.
 #[test]
 fn the_hiss_ends_with_the_signal_and_silence_stays_silent() {
     let mut t = Tape::new(Settings::new(1.0, [None, None, None, None, None, Some(-20.0)]), 7);
