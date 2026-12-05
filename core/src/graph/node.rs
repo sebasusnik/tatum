@@ -2235,7 +2235,7 @@ pub enum NodeKind {
     /// every node is as large as the largest kind. Boxed, a node is a few
     /// hundred bytes, which is what lets a voice keep its nodes allocated.
     Chorus(Box<Chorus>),
-    /// Boxed for the same reason: its lines live inline (3 KB).
+    /// Boxed for the same reason: its lines live inline (6 KB).
     Tape(Box<Tape>),
     Bitcrusher(Bitcrusher),
     Compressor(Compressor),

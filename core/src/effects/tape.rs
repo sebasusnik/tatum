@@ -43,7 +43,7 @@ impl Settings {
     /// at 1 a tired cassette.
     pub fn follow(amount: f32, i: usize) -> f32 {
         match i {
-            0 => 2.0 * amount,
+            0 => 1.5 * amount,
             1 => 20_000.0 * math::pow(0.3, amount),
             2 => 20.0 + 30.0 * amount,
             3 => 0.25 * amount,
@@ -80,9 +80,10 @@ impl Settings {
     }
 }
 
-/// The line the transport reads: the furthest the wow and flutter swing,
-/// both ways, and the cubic read's taps.
-const LINE: usize = (SAMPLE_RATE * 0.0045) as usize + 8;
+/// The line the transport reads: the furthest the wow and flutter swing
+/// (4 ms), each way from where the read point rests, and the cubic read's
+/// taps.
+const LINE: usize = (SAMPLE_RATE * 0.0085) as usize + 8;
 /// How often the wow and flutter are worked out, in samples (0.36 ms); the
 /// read point goes straight from one to the next. They move at 17 Hz at most.
 const CONTROL: usize = (SAMPLE_RATE / 2756.0) as usize;
@@ -274,7 +275,7 @@ impl Tape {
         self.wow = math::clamp(wow, 0.0, 1.0) * WOW_SECONDS * SAMPLE_RATE;
         self.flutter = math::clamp(flutter, 0.0, 1.0) * FLUTTER_SECONDS * SAMPLE_RATE;
         let swing = (self.wow + 3.0 * self.flutter) * (1.0 + STEREO);
-        self.centre_to = (MIN_MOD_DELAY as f32 + math::floor(swing) + 1.0).min((LINE - 4) as f32);
+        self.centre_to = (MIN_MOD_DELAY as f32 + math::floor(swing) + 1.0).min((LINE / 2 - 2) as f32);
         let ratio = if hiss > HISS_OFF_DB { math::pow(10.0, hiss.min(0.0) / 20.0) } else { 0.0 };
         self.hiss = ratio * HISS_UNIT * math::sqrt(SAMPLE_RATE / 44_100.0);
         self.shut = math::clamp(ratio, 1.0e-5, 0.1);

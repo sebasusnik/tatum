@@ -426,7 +426,7 @@ fn a_dry_wet_blend_does_not_comb() {
     // And with the wow at its most the dry side is where the tape rests.
     let mut t = only(0.0, &[(WOW, 1.0)]);
     let mut apart = 0.0f64;
-    let x = sine(200.0, 0.3, seconds(1.0));
+    let x = sine(60.0, 0.3, seconds(4.0));
     let mut wets = Vec::new();
     let mut dries = Vec::new();
     for v in &x {
@@ -436,6 +436,161 @@ fn a_dry_wet_blend_does_not_comb() {
     for (w, d) in wets[from..].iter().zip(&dries[from..]) {
         apart = apart.max((*w - *d).abs() as f64);
     }
-    // 3.6 ms of swing at 200 Hz is at most 2 * sin(pi * 200 * 0.0036) * 0.3.
-    assert!(apart < 0.47 && rms(&dries[from..]) > 0.2, "the dry side is {apart} from the tape");
+    // 3.5 ms of swing each way at 60 Hz is at most 2 * 0.3 * sin(pi * 60 *
+    // 0.0035) = 0.37 between the two; against the sound as it went in, 7 ms
+    // late at the most, it would be 0.58.
+    assert!(apart < 0.45 && rms(&dries[from..]) > 0.2, "the dry side is {apart} from the tape");
+}
+
+/// Not a test: the node's numbers, printed. `cargo test --profile ci -p
+/// tatum-core --test tape -- --ignored --nocapture`.
+#[test]
+#[ignore = "prints the node's measurements; asserts nothing"]
+fn measure() {
+    let knob = |amount: f32| Tape::new(Settings::new(amount, [None; 6]), 7);
+    println!("what the knob gives each argument:");
+    for a in [0.0f32, 0.3, 0.5, 0.6, 1.0] {
+        let v = Settings::new(a, [None; 6]).values;
+        println!(
+            "  tape({a}): drive {:.2}  top {:.0} Hz  low {:.0} Hz  wow {:.3}  flutter {:.3}  hiss {:.0} dB",
+            v[0], v[1], v[2], v[3], v[4], v[5]
+        );
+    }
+    println!("harmonics of a 220 Hz sine (ceiling alone), dB under the sine: level -> gain, 2nd, 3rd, 5th");
+    for a in [0.3f32, 0.6, 1.0] {
+        for amp in [0.0625f32, 0.125, 0.25, 0.5, 1.0] {
+            let (gain, y) = through(&mut only(0.0, &[(DRIVE, Settings::follow(a, 0))]), 220.0, amp);
+            let f = amp_at(&y, 220.0);
+            let h = |k: f32| db(amp_at(&y, 220.0 * k) / f);
+            let thd = db((2..10).map(|k| amp_at(&y, 220.0 * k as f32).powi(2)).sum::<f64>().sqrt() / f);
+            println!(
+                "  tape({a}) at {:+.0} dBFS: gain {gain:+.2} dB, 2nd {:.1}, 3rd {:.1}, 5th {:.1}, THD {thd:.1} dB = {:.2}%",
+                db(amp as f64),
+                h(2.0),
+                h(3.0),
+                h(5.0),
+                100.0 * 10f64.powf(thd / 20.0)
+            );
+        }
+    }
+    println!("level of a sine through the ceiling alone at tape(60%), dB: 200 Hz, 2 kHz, 8 kHz");
+    for amp in [0.05f32, 0.25, 0.5, 1.0] {
+        let g = |hz: f32| through(&mut only(0.0, &[(DRIVE, Settings::follow(0.6, 0))]), hz, amp).0;
+        println!("  at {:+.0} dBFS: {:+.2}  {:+.2}  {:+.2}", db(amp as f64), g(200.0), g(2000.0), g(8000.0));
+    }
+    println!("frequency response at -30 dBFS (every part in, hiss out), dB:");
+    let freqs = [20.0f32, 30.0, 40.0, 50.0, 60.0, 80.0, 100.0, 200.0, 1000.0, 4000.0, 6000.0, 8000.0, 10000.0, 14000.0];
+    println!("  Hz       {}", freqs.iter().map(|f| format!("{f:>7.0}")).collect::<String>());
+    for a in [0.0f32, 0.3, 0.6, 1.0] {
+        let row: String = freqs
+            .iter()
+            .map(|&hz| {
+                if hz > 0.45 * SAMPLE_RATE {
+                    return format!("{:>7}", "-");
+                }
+                let mut t = Tape::new(Settings::new(a, [None, None, None, Some(0.0), Some(0.0), Some(-100.0)]), 7);
+                format!("{:>+7.2}", through(&mut t, hz, 0.03).0)
+            })
+            .collect();
+        println!("  tape({a:<3}){row}");
+    }
+    println!("wow and flutter, the most a 1 kHz sine is bent each way over 20 s (20 ms readings), cents:");
+    for a in [0.3f32, 0.6, 1.0] {
+        let bend = |wow: f32, flutter: f32| {
+            let mut t = only(0.0, &[(WOW, wow), (FLUTTER, flutter)]);
+            let y: Vec<f32> = sine(1000.0, 0.5, seconds(20.0)).iter().map(|v| t.process(*v)).collect();
+            bend_cents(&y[seconds(0.2)..])
+        };
+        let (w, f) = (Settings::follow(a, 3), Settings::follow(a, 4));
+        println!(
+            "  tape({a}): wow alone {:.2}, flutter alone {:.2}, both {:.2}",
+            bend(w, 0.0),
+            bend(0.0, f),
+            bend(w, f)
+        );
+    }
+    println!(
+        "  wow=1 alone {:.1}, flutter=1 alone {:.1}",
+        {
+            let mut t = only(0.0, &[(WOW, 1.0)]);
+            let y: Vec<f32> = sine(1000.0, 0.5, seconds(20.0)).iter().map(|v| t.process(*v)).collect();
+            bend_cents(&y[seconds(0.2)..])
+        },
+        {
+            let mut t = only(0.0, &[(FLUTTER, 1.0)]);
+            let y: Vec<f32> = sine(1000.0, 0.5, seconds(20.0)).iter().map(|v| t.process(*v)).collect();
+            bend_cents(&y[seconds(0.2)..])
+        }
+    );
+    println!(
+        "mono sum against a side, a mono sound in (white noise, and noise falling 6 dB an octave from 2 kHz), dB:"
+    );
+    for (name, wow, flutter) in [
+        ("tape(30%)", 0.075, 0.06),
+        ("tape(60%)", 0.15, 0.12),
+        ("tape(100%)", 0.25, 0.2),
+        ("wow=1 flutter=1", 1.0, 1.0),
+    ] {
+        let mut line = format!("  {name}:");
+        for corner in [0.0f32, 2000.0] {
+            let mut t = only(0.0, &[(WOW, wow), (FLUTTER, flutter)]);
+            let (mut mid, mut side, mut sides) = (Vec::new(), Vec::new(), Vec::new());
+            let (mut held, a) =
+                (0.0, if corner > 0.0 { 1.0 - (-std::f32::consts::TAU * corner / SAMPLE_RATE).exp() } else { 1.0 });
+            for v in noise(seconds(20.0), 11) {
+                held += a * (v - held);
+                let (l, r) = t.process_stereo(held * 0.3, held * 0.3);
+                mid.push(0.5 * (l + r));
+                side.push(0.5 * (l - r));
+                sides.push(l);
+            }
+            let from = seconds(0.5);
+            line += &format!(
+                "  {} sum {:+.3}, sides apart {:.1}",
+                if corner > 0.0 { "falling:" } else { "white:" },
+                db(rms(&mid[from..]) / rms(&sides[from..])),
+                db(rms(&side[from..]) / rms(&sides[from..]))
+            );
+        }
+        println!("{line}");
+    }
+    println!("cost, ns a stereo sample (a second of noise, best of 20):");
+    let x = noise(seconds(1.0), 3);
+    let time = |f: &mut dyn FnMut(f32) -> f32| {
+        (0..20)
+            .map(|_| {
+                let t = std::time::Instant::now();
+                let mut acc = 0.0f32;
+                for v in &x {
+                    acc += f(*v * 0.3);
+                }
+                std::hint::black_box(acc);
+                t.elapsed().as_secs_f64() * 1e9 / x.len() as f64
+            })
+            .fold(f64::MAX, f64::min)
+    };
+    let mut sat = tatum_core::effects::saturator::Saturator::new(1.0);
+    let base = time(&mut |v| sat.process_stereo(v, v).0);
+    println!("  saturate(1): {base:.1}");
+    for (name, mut t) in [
+        ("tape(60%)", knob(0.6)),
+        ("tape(60%, hiss=-100db)", Tape::new(Settings::new(0.6, [None, None, None, None, None, Some(-100.0)]), 7)),
+        (
+            "tape(60%, wow=0, flutter=0)",
+            Tape::new(Settings::new(0.6, [None, None, None, Some(0.0), Some(0.0), None]), 7),
+        ),
+        (
+            "tape(60%, wow=0, flutter=0, hiss=-100db)",
+            Tape::new(Settings::new(0.6, [None, None, None, Some(0.0), Some(0.0), Some(-100.0)]), 7),
+        ),
+    ] {
+        let ns = time(&mut |v| t.process_stereo(v, v).0);
+        println!("  {name}: {ns:.1} ({:.2} times saturate)", ns / base);
+    }
+    let mut t = knob(0.6);
+    let ns = time(&mut |v| {
+        let w = t.process_stereo(v, v).0;
+        w + t.dry_stereo().0
+    });
+    println!("  tape(60%, wet=0.5), with its dry side: {ns:.1} ({:.2} times saturate)", ns / base);
 }

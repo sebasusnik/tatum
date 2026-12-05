@@ -1463,7 +1463,7 @@ mod tests {
     fn a_tape_opens_turns_and_saves() {
         assert!(graph_kinds().iter().any(|k| k.name == "tape"), "the page offers it");
         let mut s = round_trips(
-            "instrument v {\n  osc saw(110) as a\n  a > tape(60%, top=8khz, hiss=-50db, wow=30%) as deck\n  deck > out\n}\n",
+            "instrument v {\n  osc saw(110) as a\n  a > adsr(0.01, 0.2, 0.7, 0.2) as amp\n  amp > tape(60%, top=8khz, hiss=-50db, wow=30%) as deck\n  deck > out\n}\n",
         );
         let t = s.text();
         assert!(t.contains("tape(0.6, top=8000hz, wow=0.3, hiss=-50db) as deck"), "{t}");
