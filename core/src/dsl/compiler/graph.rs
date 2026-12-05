@@ -25,7 +25,9 @@ pub(super) fn compile_instrument(inst: &InstrumentDef, samples_per_bar: f32) -> 
     let mut osc_drift_seed = 1000u32; // unique drift seed per oscillator
                                       // The instrument's name as a number, for its random nodes: two
                                       // instruments written alike do not play the same bubbles.
-    let name_seed = inst.name.bytes().fold(0x811c_9dc5u32, |h, b| (h ^ b as u32).wrapping_mul(0x0100_0193));
+    let name_seed = name_hash(&inst.name);
+    // What each graph node draws its own chance from ([`node_key`]).
+    let mut keys = [0u32; crate::graph::MAX_GRAPH_NODES];
     let full = |line: Line| {
         CompileError::at(line.0, format!(
         "instrument '{}': more than {} nodes (an envelope counts twice, it brings its own VCA); split it into two instruments, or share a filter through `mix`",
@@ -74,7 +76,8 @@ pub(super) fn compile_instrument(inst: &InstrumentDef, samples_per_bar: f32) -> 
     let mut env_sources: Vec<(String, u8)> = Vec::new();
 
     // Create explicit nodes
-    for node_def in &inst.nodes {
+    for (at, node_def) in inst.nodes.iter().enumerate() {
+        let noises = noise_seed;
         let mut spec =
             node_def_to_spec(node_def, &mut noise_seed, &mut osc_drift_seed, samples_per_bar).map_err(|e| {
                 if e.line == 0 {
@@ -83,9 +86,18 @@ pub(super) fn compile_instrument(inst: &InstrumentDef, samples_per_bar: f32) -> 
                     e
                 }
             })?;
+        let key = node_key(inst, at);
         if let NodeSpec::Rand { seed, .. } | NodeSpec::Wander { seed, .. } | NodeSpec::Dust { seed, .. } = &mut spec {
-            *seed = crate::rng::stir(*seed, name_seed);
+            // Its own name and the instrument's, not its place among the
+            // nodes: another node declared before it leaves its curve alone.
+            // Nor does it take a number from the count the `noise` nodes
+            // share, so a noise declared after it is the noise it was.
+            *seed = crate::rng::stir(key ^ RANDOM_DRAW, name_seed);
+            noise_seed = noises;
         }
+        // An envelope is two nodes, itself and its VCA: the key is on both.
+        let first = builder.node_count();
+        keys.iter_mut().skip(first).take(2).for_each(|k| *k = key);
 
         if matches!(spec, NodeSpec::Env { .. }) {
             // Envelope+VCA pattern: an envelope in a signal chain means
@@ -190,6 +202,7 @@ pub(super) fn compile_instrument(inst: &InstrumentDef, samples_per_bar: f32) -> 
     template.output_gain = inst.gain.unwrap_or(1.0);
     template.analog = inst.analog.unwrap_or(0.0);
     template.seed = name_seed;
+    template.keys = keys;
     // `pan=` on a source puts that source somewhere; with one, a `pan` node
     // or a `spread`, the instrument is stereo.
     let mut pans = [0.0f32; crate::graph::MAX_GRAPH_NODES];
@@ -412,6 +425,41 @@ fn kick_spec_on(params: &[Param], note: f32) -> Result<NodeSpec, CompileError> {
 /// from.
 fn named_or_default(kind: &str, params: &[Param], name: &str) -> f32 {
     named_param(params, name).unwrap_or_else(|| crate::nodes::arg_at(kind, Some(name), 0).map_or(0.0, |a| a.default))
+}
+
+/// Which of all the streams the random sources could draw is the one they
+/// do. Any number gives streams of the same kind; this one was picked among
+/// them for what the sounds of `sounds/liquid` were made to, with the seeds
+/// they had before (which came from each node's place in the graph). With
+/// it the bubbles still measure as the record they were made after, at
+/// every rate (`core/tests/liquid_sounds.rs`: 36 of the first 1650 numbers
+/// do; the count of pings alone goes from 4.3 to 6.3 a second with the
+/// stream), and of those 36 it is the one that leaves
+/// `sounds/liquid_kit.synth` nearest what it was: no band of the whole
+/// song moves by over 0.35 dB, nor its `sheen` alone by over 0.4 dB of
+/// loudness, where the others take that part up to 7 dB down.
+const RANDOM_DRAW: u32 = 624;
+
+/// A name as a number (FNV-1a).
+fn name_hash(name: &str) -> u32 {
+    name.bytes().fold(0x811c_9dc5u32, |h, b| (h ^ b as u32).wrapping_mul(0x0100_0193))
+}
+
+/// What node `at` of an instrument draws its own chance from: its name
+/// (`as name`), or without one its kind and which of the unnamed nodes of
+/// that kind it is. Not its place among all the nodes, so adding, removing
+/// or moving another node leaves it what it was. What still moves it: a new
+/// name, and for unnamed nodes of one kind, their order among themselves.
+fn node_key(inst: &InstrumentDef, at: usize) -> u32 {
+    let unnamed = |n: &NodeDef| n.alias.as_deref().is_none_or(|a| a.starts_with("_anon_"));
+    let node = &inst.nodes[at];
+    match node.alias.as_deref() {
+        Some(alias) if !unnamed(node) => name_hash(alias),
+        _ => {
+            let nth = inst.nodes[..at].iter().filter(|n| n.kind == node.kind && unnamed(n)).count();
+            crate::rng::stir(name_hash(&node.kind) ^ 0x6b69_6e64, nth as u32)
+        }
+    }
 }
 
 pub(super) fn node_def_to_spec(

@@ -1533,6 +1533,17 @@ them with their parentheses (`rand()`), so a node or a track called `dust` stays
   The stream lasts as long as the note, and the note as long as its envelope: a dust
   with no `adsr` or `perc` after it plays nothing, and `tatum check` says so.
 
+What each of the three draws comes from its own name (`as tide`) and the instrument's,
+not from where it stands among the nodes: add a node, take one out or move one, and
+every `rand`, `wander` and `dust` that has a name plays what it played. Rename it, or
+the instrument, and it draws other values of the same kind. One written without a name
+(`wander(3hz, 1) > filt.cutoff`) is told from the others by its kind and which of the
+unnamed ones of that kind it is, so only another unnamed node of the same kind before
+it moves it. A `noise` is told apart by which of the instrument's noises it is, and the
+slow drift of an oscillator's pitch by which of its oscillators: one more `noise` or
+`osc` declared before gives the later ones another stream of the same noise or drift,
+and no other node does.
+
 Three ports go with them. `rate` on an `lfo` or a `dust` is octaves on top of its own
 rate, so `wander(0.3hz, 1) > d.rate` makes a dust come in swells, between half and twice
 its density; a dust stays between 0.01 and 2000 impulses a second whatever comes in. `draw` on a `rand` draws a new value each time what comes in rises through
@@ -1661,7 +1672,10 @@ card `n mod 8`, so a line of single notes is not always the same voice and a fou
 chord is four different ones; a `keys` or `fm` voice is its own card. The eight are
 spread over the whole span rather than left to chance, so eight voices never land on
 one tuning. What a card is comes from the instrument's name: two instruments written
-alike are not out of tune the same way, and a song renders the same every time.
+alike are not out of tune the same way, and a song renders the same every time. What
+is one oscillator's, envelope's or filter's own on a card comes from that node's name
+as well, as the random sources' values do: a node added to the graph leaves the tuning
+of the others where it was.
 
 *Over time.* The walks are slow -- smooth stretches of 0.6 to 2.4 s, nothing in them
 faster than about once a second -- and each voice takes its own, starting somewhere
