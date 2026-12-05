@@ -62,9 +62,11 @@ const RISE_STEP: f32 = 1.03;
 const RISE_BY: f32 = 1.26;
 const RISE_OVER_S: f32 = 0.5;
 /// What a rise that is known for one may still do: what it has reached goes
-/// up `RISE_FAST` dB a second at the most (a straight fade does 58 at the
-/// 150 ms it takes to know it, and less from there), and the level stands
-/// less than `RISE_HIT` (6 dB) over that. More is a hit landing on the rise.
+/// up `RISE_FAST` at the most, in dB a second (a straight fade does 58 at
+/// the 150 ms it takes to know it, and less from there), and the level
+/// stands less than `RISE_HIT` times over that, as a ratio of mean squares:
+/// 4 is 6 dB. More is a hit landing on the rise, or a sound that came in on
+/// it to stay.
 const RISE_FAST: f32 = 60.0;
 const RISE_HIT: f32 = 4.0;
 /// Seconds over which a glue reads what the nodes in front of it do to the
@@ -226,8 +228,10 @@ impl Glue {
         self.fed = 0.5 * (l * l + r * r);
     }
 
-    /// Behind an edit, for a sample of sound: the level as the old glue
-    /// would have read it.
+    /// Behind an edit, for a sample of sound that reaches the glue: the
+    /// level as the old glue would have read it. The second is counted in
+    /// these samples, from the first one after the edit at which something
+    /// entered the chain.
     #[inline]
     fn settle(&mut self, power: f32) -> f32 {
         let heard = rate_const::THROUGH_LEN - self.settling;
@@ -236,7 +240,9 @@ impl Glue {
         // 5 ms for that to ring out, 5 ms more to have something to read.
         // Until then, what enters the chain, by what the old nodes did to
         // it: with a `gain` in front that is the old reading to the sample.
-        if heard >= rate_const::LEVEL_LEN {
+        // The two means are of the same samples as when nothing is settling
+        // (see `gain`): the ones where something enters the chain.
+        if heard >= rate_const::LEVEL_LEN && self.fed > FLOOR {
             self.through[0] += (power - self.through[0]) * rate_const::THROUGH;
             self.through[1] += (self.fed - self.through[1]) * rate_const::THROUGH;
         }
@@ -261,7 +267,11 @@ impl Glue {
     #[inline]
     fn gain(&mut self, power: f32) -> f32 {
         let mut power = power;
-        if power > FLOOR && self.fed > FLOOR {
+        // Settling, a sample counts once something has entered the chain
+        // since the edit, whether or not anything enters it now: the tail of
+        // an echo over a silent input is sound to be read on the old scale
+        // like any other, and part of the second.
+        if power > FLOOR && (self.fed > FLOOR || (self.settling > 0 && self.through[1] > 0.0)) {
             if self.settling > 0 {
                 power = self.settle(power);
             } else {
@@ -426,17 +436,26 @@ impl Glue {
     /// song's level again.
     ///
     /// `same_input` false says that what stands in front of this glue in
-    /// its chain is not what stood in front of the old one (a `gain`, an eq,
-    /// a filter written in, taken out or turned): the sound arrives on
-    /// another scale. A reference read 6 dB higher, kept as it is, leaves
-    /// the glue weak for a minute, since a reference falls slowly; and
-    /// forgotten, the quiet part of a song becomes the reference of a glue
-    /// edited in it. So the reference is kept and the scale is found: the
-    /// old glue knows what its nodes did to what entered the chain
-    /// (`through`), this one learns what the new ones do, and for a second
-    /// of sound it reads the level by the ratio of the two, as the old one
-    /// would have. Then what it holds goes over to its own scale. With the
-    /// same sound in front as before, nothing moves at all.
+    /// its chain is not what stood in front of the old one (an eq, a filter,
+    /// an echo written in, taken out or turned; for a `gain` the chain knows
+    /// the ratio and calls `keep_scaled`): the sound arrives on another
+    /// scale. A reference read 6 dB higher, kept as it is, leaves the glue
+    /// weak for a minute, since a reference falls slowly; and forgotten, the
+    /// quiet part of a song becomes the reference of a glue edited in it. So
+    /// the reference is kept and the scale is found: the old glue knows what
+    /// its nodes did to what entered the chain (`through`), this one learns
+    /// what the new ones do, and for a second of sound it reads the level by
+    /// the ratio of the two, as the old one would have. Then what it holds
+    /// goes over to its own scale.
+    ///
+    /// The two ratios are of two different seconds. Where the nodes do the
+    /// same to any sound in the detector's band they are the same number
+    /// and nothing moves; behind an eq, a filter in the band, a saturator,
+    /// an echo or another glue they differ by what the music of the two
+    /// seconds differs by, and the reference ends up to 2 dB from where it
+    /// was (measured: a drop after a break up to 1 dB short at `50%`). Which
+    /// is why the chain only says `false` when something in front did
+    /// change.
     ///
     /// (The old engine cannot be asked: after the swap its instruments are
     /// the new engine's, and what it plays out under the crossfade is only
@@ -482,6 +501,35 @@ impl Glue {
         // a written release and no slow stage.
         self.quick = old.reduction_db();
         self.slow = old.slow;
+    }
+
+    /// `keep` where what stands in front of this glue differs from what
+    /// stood in front of `old` only by a `gain`, written in, taken out or
+    /// turned: the sound arrives `by` times what it was (in amplitude), and
+    /// that is known without listening. Everything is carried as with the
+    /// same input, and what is held of the level goes over to the new scale
+    /// on the spot: the glue is the one it would be had the `gain` always
+    /// been what it is now.
+    pub fn keep_scaled(&mut self, old: &Glue, by: f32) {
+        self.keep(old, true);
+        for hp in self.hp.iter_mut() {
+            hp.scale(by);
+        }
+        if self.hp_hz != old.hp_hz {
+            return;
+        }
+        let by = by * by;
+        self.through[0] *= by;
+        // One that is settling still holds the song on the scale of the
+        // glue before it, and reads by `through`: that is all there is to
+        // move.
+        if self.settling == 0 {
+            for held in
+                [&mut self.level, &mut self.body, &mut self.reference, &mut self.top, &mut self.base, &mut self.ceiling]
+            {
+                *held *= by;
+            }
+        }
     }
 
     /// Forget the level of the song so far: a cold start, but for what it

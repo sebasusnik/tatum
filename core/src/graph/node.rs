@@ -2581,9 +2581,11 @@ impl NodeKind {
     /// stopped, where a copy of the old one's memory is heard twice.)
     ///
     /// `same_input` is whether what stands in front of this node in its
-    /// chain is what stood in front of `old`: where it is not, a `glue`
-    /// keeps its reading of the song and finds the scale the sound now
-    /// arrives on.
+    /// chain is what stood in front of `old`: where it is, a `glue` carries
+    /// over whole; where it is not, it keeps its reading of the song and
+    /// finds the scale the sound now arrives on by listening. (A `gain`
+    /// edited in front is neither: the chain knows the ratio and calls
+    /// `Glue::keep_scaled` itself.)
     pub fn keep(&mut self, old: &NodeKind, same_input: bool) {
         if let (NodeKind::Glue(g), NodeKind::Glue(o)) = (self, old) {
             g.keep(o, same_input)

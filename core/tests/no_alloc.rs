@@ -836,8 +836,9 @@ fn the_master_bus_never_allocates() {
 
 /// A live edit of the master chain and of a bus's chain, with a `glue` in
 /// each: the new chains are built outside the count, and the handover, where
-/// each glue takes over from the old one (and finds the scale of the sound
-/// behind the `gain` written in front of it), allocates nothing.
+/// each glue takes over from the old one (and, on the master, finds the
+/// scale of the sound behind the filter turned and the `gain` written in
+/// front of it by listening for a second), allocates nothing.
 #[test]
 fn a_live_edit_of_a_chain_with_glue_never_allocates() {
     use tatum_core::live::{Applied, LivePlanner, LivePlayer};
@@ -852,7 +853,10 @@ fn a_live_edit_of_a_chain_with_glue_never_allocates() {
         player.process(&mut l, &mut r);
     }
     let edit = MASTER_BUS
-        .replace("mono(120hz) > glue(50%)", "mono(120hz) > gain(0.5) > glue(50%)")
+        .replace(
+            "highpass(25hz, 0.011) > mono(120hz) > glue(50%)",
+            "highpass(30hz, 0.011) > mono(120hz) > gain(0.5) > glue(50%)",
+        )
         .replace("glue(60%, hp=0)", "glue(70%, hp=0)");
     assert_ne!(edit, MASTER_BUS);
     let plan = planner.plan(&edit, player.generation()).expect("compiles");

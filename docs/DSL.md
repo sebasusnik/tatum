@@ -643,22 +643,39 @@ A live edit of the master chain or of a bus's chain makes a new chain; its `glue
 on from what the old one held (the first `glue` from the first, the second from the
 second, wherever they now stand), so turning `glue(40%)` into `glue(60%)` moves the level
 over the attack and does not step it, and neither does writing a `highpass(25hz)` in front
-of it. What carries over whole is the glue whose input is written as it was: turn its
-amount, or write a node *after* it, in a break, and the break is still under the drop's
-reference. An edit of anything in front of it in its chain (a node written in, taken out
-or turned: a `gain`, an eq, a filter; the first of two glues turned) puts the sound on
-another scale. The glue keeps its reference and finds the scale: it knows what the old
-nodes did to the level of what enters the chain, takes a second of sound to learn what
-the new ones do, and reads the song by the ratio of the two from the first sample. An
-edit that leaves the level where it was moves nothing (a subsonic highpass turned from
-25 to 30 Hz: within 0.05 dB of the glue with no edit), and a `gain(0.5)` written in is
-the same glue 6 dB down, to 0.02 dB, whether it lands on a kick, between two or in a
-break: the break is left alone and the drop after it is taken as it would have been (with
-the old reference carried as it was the kick loop had 1.33 dB at the most against 2.78,
-and was short for twenty bars). What the ratio is read on is the sound of that second: a
-filter that does one thing to the break and another to the drop, written in during the
-break (a highpass at 300 Hz), leaves the drop short by a part of what main left it short
-by (0.7 dB at `50%` and 1.4 at `100%`, against 1.2 and 2.1; 0.2 and 0.4 six bars on).
+of it. What happens to its reading of the song depends on what the edit did to the steps
+in front of it in its chain, as they are written:
+- **They are as they were** (the edit was of a node *after* the glue, of the glue's own
+  amount, ratio, attack or release, or of nothing in this chain): the glue carries over
+  whole. Nothing is measured and nothing moves, whatever stands in front, an eq, an echo
+  or another glue: edit in a break, and the break is still under the drop's reference.
+- **A `gain` was written in, taken out or turned** (alone, or with eqs, filters and `mono`
+  between it and the glue): the glue carries over whole and is put on the new scale by
+  the ratio as written. `gain(0.5)` written in is the same glue 6 dB down from the first
+  sample (0.002 dB), on a kick, between two or in a break. (With the old reference carried
+  as it was, a kick loop had 1.33 dB at the most against 2.78 and was short for twenty
+  bars.) A `gain` with a `saturate`, a `clip`, a compressor, an echo or a first `glue`
+  between it and the glue is not this case but the next: 6 dB more into those is not 6 dB
+  more out of them.
+- **Anything else in front was written in, taken out or turned** (an eq, a filter, a
+  saturator, an echo, the first of two glues): the sound arrives on another scale and the
+  glue reads its scale again. It knows what the old nodes did to the level of what
+  entered the chain, listens for the next second of sound to learn what the new ones do,
+  reads the song by the ratio of the two meanwhile, and then holds its reference on the
+  new scale. How good that is depends on what plays in that second. Where the node does
+  the same to everything in the glue's band it is exact (a subsonic highpass turned from
+  25 to 30 Hz: within 0.05 dB of the glue with no edit). Behind an eq, a filter in the
+  band, a saturator, an echo or another glue, the ratio is that of the second it was
+  read on, and the music of another second is not the same: a highpass at 300 Hz written
+  in during a break leaves the drop 0.7 dB short at `50%` and 1.4 at `100%` (1.2 and 2.1
+  with the reference carried as it was), 0.2 and 0.4 six bars on; a highpass at 1 kHz
+  that was already there, when another node in front of the glue is turned in the break,
+  1.0 and 1.45; behind a feedback echo with silence between the hits, 0.2 to 0.55 and
+  0.3 to 0.7 for ten seconds. So: up to about 1 dB short at `50%` and 1.5 at `100%` for
+  some bars (the reference comes back at 4.3 dB every 20 s), never a step, and in the
+  groove at most 0.9 dB more on the hit after the edit. To avoid it, edit such a chain
+  where the song is at its usual level, not in a break.
+
 Only an edit of the glue's own `hp=` makes it measure the song again from a cold start,
 keeping what it is taking (`hp=0` to `hp=120` on a kick loop at `50%`: the bar after the
 edit takes 2.70 dB at the most against 2.79 settled). The price of that one is the break:

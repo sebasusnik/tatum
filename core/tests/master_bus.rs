@@ -429,6 +429,55 @@ fn a_hit_at_the_end_of_a_rise_is_a_first_hit() {
     }
 }
 
+/// What the cap on how fast a rise may go (60 dB a second) does not catch by
+/// itself: a sound that lands on the rise and stays. The bed steps up 8 dB
+/// at the end of its rise and holds there. A level 6 dB over what the rise
+/// had reached ends the rise, with what it had reached as the reference, so
+/// the step is read as the same step after the bed steady: half a second in,
+/// 1.89 to 1.92 dB at `50%` against 1.88, and 4.89 to 4.92 at `100%` against
+/// 4.88. (Without that rule the step is followed up at 60 dB a second as
+/// more rise, 8 dB in 130 ms, and let go: 1.49 to 1.55 and 4.39 to 4.55.
+/// With kicks the cap alone does it: see the test above.)
+#[test]
+fn a_sound_that_lands_on_a_rise_and_stays_ends_it() {
+    let beat = (SAMPLE_RATE * 60.0 / 126.0) as usize;
+    let step = bed(16 * beat, 0.125);
+    for amount in [0.5f32, 1.0] {
+        let after = |intro: &[f32]| {
+            let mut y = intro.to_vec();
+            y.extend_from_slice(&step);
+            let t = taken(&mut Glue::new(amount), &y, |v| v);
+            let at = intro.len();
+            (most(&t[at..at + beat]), t[at + secs(0.5)])
+        };
+        let steady = after(&bed(secs(2.0), 0.05));
+        assert!(steady.1 > 1.0, "glue({amount}): {} dB half a second into the step, nothing to compare", steady.1);
+        for (rise, intro) in [
+            ("30 dB a second for 2 s", riser(&bed(secs(2.0), 0.05), 30.0)),
+            ("12 dB a second for 4 s", riser(&bed(secs(4.0), 0.05), 12.0)),
+            ("noise, 5 dB a second for 8 s", riser(&hiss(secs(8.0), 0.05, 1), 5.0)),
+        ] {
+            let risen = after(&intro);
+            eprintln!(
+                "glue({amount}), the bed 8 dB up after {rise}: {:.2} dB at the most, {:.2} half a second in; after the bed steady {:.2}, {:.2}",
+                risen.0, risen.1, steady.0, steady.1
+            );
+            assert!(
+                (risen.1 - steady.1).abs() < 0.1,
+                "glue({amount}), the bed 8 dB up after {rise}: {} dB half a second in, {} after the bed steady",
+                risen.1,
+                steady.1
+            );
+            assert!(
+                (risen.0 - steady.0).abs() < 0.25 + 0.25 * amount,
+                "glue({amount}), the bed 8 dB up after {rise}: {} dB at the most, {} after the bed steady",
+                risen.0,
+                steady.0
+            );
+        }
+    }
+}
+
 /// What counts as a rise does not turn on the rate the engine runs at, nor
 /// on the noise in the sound: a riser of 3.5 dB a second or more is one,
 /// of tones or of white noise from any of twelve seeds, and one of 2 dB a
@@ -738,6 +787,148 @@ fn a_glue_behind_an_edited_filter_keeps_its_place() {
             far < 0.02,
             "glue({amount}), two edits in front 300 ms apart: {far} dB from the glue nothing moved in front of"
         );
+    }
+}
+
+/// A `gain` in front of the glue, written in, taken out or turned, is known
+/// by what is written: the chain hands the glue the ratio (`keep_scaled`)
+/// and nothing is measured. Against the glue carried whole with nothing in
+/// front moved the reduction is the same at every sample, wherever the edit
+/// lands (0.002 dB apart at the most; 0.01 is the bound), and so it is for a
+/// glue that is itself still settling behind an edited filter.
+#[test]
+fn a_glue_behind_an_edited_gain_takes_the_ratio_as_written() {
+    let (x, beat) = loop_break_drop(12);
+    let bar = 4 * beat;
+    let in_break = 14 * bar;
+    for amount in [0.5f32, 1.0] {
+        for (place, at) in [
+            ("on a kick", 8 * bar),
+            ("100 ms after a kick", 8 * bar + secs(0.1)),
+            ("50 ms before a kick", 8 * bar + beat - secs(0.05)),
+            ("in the middle of a beat of the break", in_break + beat / 2),
+        ] {
+            let mut old = Glue::new(amount);
+            taken(&mut old, &x[..at], |v| v);
+            let mut whole = Glue::new(amount);
+            whole.keep(&old, true);
+            let whole = taken(&mut whole, &x[at..], |v| v);
+            assert!(most(&whole) > 1.0, "glue({amount}): nothing taken, nothing to compare");
+            for scale in [0.5f32, 0.25, 2.0, 0.8, -0.3, 3.3] {
+                let mut edited = Glue::new(amount);
+                edited.keep_scaled(&old, scale);
+                let t = taken(&mut edited, &x[at..], |v| v * scale);
+                let far = apart(&t, &whole);
+                assert!(
+                    far < 0.01,
+                    "glue({amount}), gain({scale}) written in front {place}: {far} dB from the glue nothing moved in front of"
+                );
+            }
+        }
+        // Turned 300 ms after a filter in front was: the glue it takes over
+        // from is still settling, and goes on settling.
+        let at = 8 * bar + beat / 2;
+        let next = at + secs(0.3);
+        let mut old = Glue::new(amount);
+        taken(&mut old, &x[..at], one_pole(25.0));
+        let run = |by: f32| {
+            let mut front = one_pole(30.0);
+            let mut first = Glue::new(amount);
+            first.keep(&old, false);
+            let mut t = taken(&mut first, &x[at..next], &mut front);
+            let mut second = Glue::new(amount);
+            if by == 1.0 {
+                second.keep(&first, true);
+            } else {
+                second.keep_scaled(&first, by);
+            }
+            t.extend(taken(&mut second, &x[next..], |v| by * front(v)));
+            t
+        };
+        let far = apart(&run(0.4), &run(1.0));
+        eprintln!("glue({amount}), a gain turned behind a filter that had just been: {far:.4} dB");
+        assert!(
+            far < 0.01,
+            "glue({amount}), a gain turned while the glue settles: {far} dB from the same with no gain"
+        );
+    }
+}
+
+/// A feedback echo of `seconds` in front of a glue.
+fn echo(seconds: f32, feedback: f32) -> impl FnMut(f32) -> f32 {
+    let mut line = vec![0.0f32; secs(seconds)];
+    let mut at = 0;
+    move |x| {
+        let y = x + feedback * line[at];
+        line[at] = y;
+        at = (at + 1) % line.len();
+        y
+    }
+}
+
+/// Behind an edit the second the glue listens for is a second of sound that
+/// reaches it, not of sound that enters the chain. A kick every two beats
+/// with silence between, through a feedback echo (94 ms, 0.8): for most of
+/// the time nothing enters the chain and the echo's tail reaches the glue.
+/// Counted only while a hit was sounding, the second took three bars, and
+/// the tails in it were read as they came against a reference still on the
+/// old scale: eight bars after the edit the hits were still 0.2 dB short.
+///
+/// With the same echo in front before and after (the chain does not send
+/// such an edit here any more, it carries the glue whole: this is the path
+/// of an edit that did change something, given nothing to find), against
+/// the glue carried whole: eight bars on it is the same to 0.01 dB. In
+/// between it is not: what an echo does to the level is not one number (a
+/// hit's front passes as it is, its end is mostly echo), the reading of a
+/// second depends on where in the hits that second fell, and the
+/// second hit after the edit is 0.2 to 0.55 dB short at `50%` (2.24 to 2.57
+/// against 2.78) and 0.3 to 0.7 at `100%` (4.81 to 5.21 against 5.50), which
+/// goes over the next ten seconds.
+#[test]
+fn a_glue_behind_an_edit_settles_in_a_second_of_sound_through_an_echo() {
+    let beat = (SAMPLE_RATE * 60.0 / 126.0) as usize;
+    let cell = 2 * beat;
+    let cells = 40;
+    let mut x = vec![0.0f32; cells * cell];
+    let k = kick(0.5);
+    for c in 0..cells {
+        x[c * cell..c * cell + k.len()].copy_from_slice(&k);
+    }
+    for amount in [0.5f32, 1.0] {
+        for (place, at) in [
+            ("on a hit", 12 * cell),
+            ("100 ms into a hit", 12 * cell + secs(0.1)),
+            ("in a tail", 12 * cell + secs(0.6)),
+        ] {
+            let mut front = echo(0.094, 0.8);
+            let mut old = Glue::new(amount);
+            taken(&mut old, &x[..at], &mut front);
+            let mut same = echo(0.094, 0.8);
+            x[..at].iter().for_each(|v| {
+                same(*v);
+            });
+            let mut whole = Glue::new(amount);
+            whole.keep(&old, true);
+            let whole = taken(&mut whole, &x[at..], &mut front);
+            let mut edited = Glue::new(amount);
+            edited.keep(&old, false);
+            let t = taken(&mut edited, &x[at..], &mut same);
+            let per = |g: &[f32], c: usize| most(&g[c * cell - at..(c + 1) * cell - at]);
+            eprintln!(
+                "glue({amount}), the same echo, edit {place}: hits 2, 3, 5 and 17 after it {:.2} {:.2} {:.2} {:.2} against {:.2} {:.2} {:.2} {:.2} carried whole",
+                per(&t, 14), per(&t, 15), per(&t, 17), per(&t, 29),
+                per(&whole, 14), per(&whole, 15), per(&whole, 17), per(&whole, 29),
+            );
+            assert!(per(&whole, 29) > 1.0, "glue({amount}): nothing taken, nothing to compare");
+            for (hit, bound) in [(14, 1.2 * amount), (17, 1.2 * amount), (29, 0.05)] {
+                let (now, was) = (per(&t, hit), per(&whole, hit));
+                assert!(
+                    (now - was).abs() < bound,
+                    "glue({amount}), the same echo, edit {place}: {now} dB off hit {} after it, {was} carried whole",
+                    hit - 12
+                );
+            }
+        }
     }
 }
 
@@ -1054,8 +1245,8 @@ fn a_live_edit_of_the_glue_does_not_step_the_level() {
 /// held chord. The glue's reading of the song is of the sound 6 dB up; kept,
 /// the chord stood 6 dB under a reference that takes a minute to come down,
 /// and the glue let go of 3 dB of what it was taking over the second after
-/// the edit and stayed there. Behind an edit it finds the scale the sound
-/// now arrives on: from the crossfade on, the chord is where a session that
+/// the edit and stayed there. A `gain` is taken by the ratio it is written
+/// with: from the crossfade on, the chord is where a session that
 /// always had the `gain` has it, within 0.1 dB at every 20 ms of the next
 /// two seconds (0.01 measured). Neither a step nor a swell.
 ///
