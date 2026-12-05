@@ -1,0 +1,444 @@
+//! What a tape machine does to what passes through it, one knob for the
+//! whole and an argument for each part.
+//!
+//! In the order the sound meets them: a soft ceiling that is a little
+//! lopsided and that the highs reach first (they are lifted on the way in
+//! and brought back after it, as a recorder's emphasis does), the transport
+//! (wow and flutter, the `delay` node's own, on the whole signal and nearly
+//! the same on both sides), the head (a low cut with a bump over it, and a
+//! gentle roll-off at the top), and hiss.
+//!
+//! The hiss is written against the signal, not against full scale: a track
+//! sits at whatever level its mix gives it and the song is levelled after
+//! the master, so a number against full scale would be a different hiss in
+//! every place. It stands a number of decibels under the peaks the signal
+//! has had lately, stays there between notes as a machine's does, and is
+//! shut once the signal has fallen under the hiss itself: silence in is
+//! silence out, half a second later.
+
+use crate::effects::delay::{Delay, Drift, FLUTTER_SECONDS, MIN_MOD_DELAY, WOW_SECONDS};
+use crate::math;
+use crate::primitives::halfband::Shaped;
+use crate::rng::{stir, Rng};
+use crate::SAMPLE_RATE;
+
+/// The arguments that follow `amount` when they are not written, in the
+/// order `Settings::values` holds them.
+pub const ARGS: [&str; 6] = ["drive", "top", "low", "wow", "flutter", "hiss"];
+/// `hiss` at or under this many dB is no hiss.
+pub const HISS_OFF_DB: f32 = -100.0;
+
+/// What a `tape(...)` is written with, each argument at its value: the one
+/// written, or the one `amount` gives it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Settings {
+    pub amount: f32,
+    pub values: [f32; 6],
+    /// Bit `i`: `ARGS[i]` was written, and no longer follows `amount`.
+    pub written: u8,
+}
+
+impl Settings {
+    /// What `amount` gives `ARGS[i]`: at 0 a wire but for a 20 Hz low cut,
+    /// at 1 a tired cassette.
+    pub fn follow(amount: f32, i: usize) -> f32 {
+        match i {
+            0 => 2.0 * amount,
+            1 => 20_000.0 * math::pow(0.3, amount),
+            2 => 20.0 + 30.0 * amount,
+            3 => 0.25 * amount,
+            4 => 0.2 * amount,
+            _ if amount > 0.0 => -78.0 + 30.0 * amount,
+            _ => HISS_OFF_DB,
+        }
+    }
+
+    pub fn new(amount: f32, written: [Option<f32>; 6]) -> Self {
+        let mut s = Self { amount, values: [0.0; 6], written: 0 };
+        for (i, w) in written.iter().enumerate() {
+            s.values[i] = w.unwrap_or_else(|| Self::follow(amount, i));
+            s.written |= (w.is_some() as u8) << i;
+        }
+        s
+    }
+
+    /// Turn one of them. `amount` takes with it every argument not written.
+    fn set(&mut self, name: &str, value: f32) -> bool {
+        if name == "amount" {
+            self.amount = math::clamp(value, 0.0, 1.0);
+            for i in 0..ARGS.len() {
+                if self.written & (1 << i) == 0 {
+                    self.values[i] = Self::follow(self.amount, i);
+                }
+            }
+            return true;
+        }
+        let Some(i) = ARGS.iter().position(|a| *a == name) else { return false };
+        self.values[i] = value;
+        self.written |= 1 << i;
+        true
+    }
+}
+
+/// The line the transport reads: the furthest the wow and flutter swing,
+/// both ways, and the cubic read's taps.
+const LINE: usize = (SAMPLE_RATE * 0.0045) as usize + 8;
+/// How often the wow and flutter are worked out, in samples (0.36 ms); the
+/// read point goes straight from one to the next. They move at 17 Hz at most.
+const CONTROL: usize = (SAMPLE_RATE / 2756.0) as usize;
+/// How much of the swing is not the same on both sides: one tape carries
+/// both channels, and what differs is the little the tape skews. 3% of the
+/// swing is 37 microseconds between the sides at `wow=35%`.
+const STEREO: f32 = 0.03;
+/// The emphasis: what is over `EMPHASIS_HZ` goes into the ceiling this many
+/// times louder again (8 dB), and is brought back after it.
+const EMPHASIS: f32 = 1.5;
+const EMPHASIS_HZ: f32 = 4_000.0;
+/// What makes the ceiling lopsided: the wave is rounded from a little off
+/// its middle, so it grows even harmonics too.
+const BIAS: f32 = 0.1;
+/// The hiss is white with what is under `TILT_HZ` 10 dB down.
+const TILT_HZ: f32 = 1_000.0;
+const TILT: f32 = 0.7;
+/// What brings that to a level of 1 at 44.1 kHz (measured: the test holds it).
+const HISS_UNIT: f32 = 1.790;
+/// Under this the signal is nothing (-120 dB), whatever the hiss is set to.
+const NOTHING: f32 = 1.0e-6;
+/// Samples the resting place of the read point moves in one, when the wow
+/// or the flutter is turned while it plays.
+const GLIDE: f32 = 1.0 / 64.0;
+
+fn warp(hz: f32) -> f32 {
+    let w = core::f32::consts::PI * hz.min(0.45 * SAMPLE_RATE) / SAMPLE_RATE;
+    math::sin(w) / math::cos(w)
+}
+
+/// How far a one-pole goes in a sample towards what it follows, for a time
+/// in seconds.
+fn per_sample(seconds: f32) -> f32 {
+    1.0 - math::exp(-1.0 / (seconds * SAMPLE_RATE))
+}
+
+/// A two-pole filter, trapezoidal, its corner warped to the engine's rate.
+#[derive(Clone, Copy, Default)]
+struct Svf {
+    k: f32,
+    a1: f32,
+    a2: f32,
+    a3: f32,
+    ic1: f32,
+    ic2: f32,
+}
+
+impl Svf {
+    fn set(&mut self, hz: f32, q: f32) {
+        let g = warp(hz);
+        self.k = 1.0 / q;
+        self.a1 = 1.0 / (1.0 + g * (g + self.k));
+        self.a2 = g * self.a1;
+        self.a3 = g * self.a2;
+    }
+
+    /// What is under the corner, and what is over it.
+    #[inline(always)]
+    fn run(&mut self, x: f32) -> (f32, f32) {
+        let v3 = x - self.ic2;
+        let v1 = self.a1 * self.ic1 + self.a2 * v3;
+        let v2 = self.ic2 + self.a2 * self.ic1 + self.a3 * v3;
+        self.ic1 = math::flush(2.0 * v1 - self.ic1);
+        self.ic2 = math::flush(2.0 * v2 - self.ic2);
+        (v2, x - self.k * v1 - v2)
+    }
+}
+
+pub struct Tape {
+    set: Settings,
+    seed: u32,
+    // The ceiling.
+    drive: f32,
+    offset: f32,
+    norm: f32,
+    emphasis: f32,
+    back: f32,
+    shaped: [Shaped; 2],
+    pre: [f32; 2],
+    de: [f32; 2],
+    // The transport: what was recorded, and the sound as it came in, as late.
+    line: [[f32; LINE]; 2],
+    dry: [[f32; LINE]; 2],
+    de_dry: [f32; 2],
+    pos: usize,
+    dry_asked: bool,
+    dry_holds: bool,
+    drift: [Drift; 2],
+    from: [f32; 2],
+    to: [f32; 2],
+    tick: usize,
+    /// The swings, in samples.
+    wow: f32,
+    flutter: f32,
+    centre: f32,
+    centre_to: f32,
+    rest: (usize, f32),
+    // The head.
+    low: [Svf; 2],
+    top: [Svf; 2],
+    // The hiss.
+    hiss: f32,
+    shut: f32,
+    rng: [Rng; 2],
+    tilt: [f32; 2],
+    tilt_g: f32,
+    fast: f32,
+    held: f32,
+    gate: f32,
+    rates: [f32; 5],
+}
+
+impl Tape {
+    pub fn new(set: Settings, seed: u32) -> Self {
+        let g = warp(EMPHASIS_HZ);
+        let emphasis = g / (1.0 + g);
+        let mut t = Self {
+            set,
+            seed,
+            drive: 0.0,
+            offset: math::tanh(BIAS),
+            norm: 1.0,
+            emphasis,
+            back: 1.0 / (1.0 + EMPHASIS - EMPHASIS * emphasis),
+            shaped: [Shaped::new(); 2],
+            pre: [0.0; 2],
+            de: [0.0; 2],
+            line: [[0.0; LINE]; 2],
+            dry: [[0.0; LINE]; 2],
+            de_dry: [0.0; 2],
+            pos: 0,
+            dry_asked: false,
+            dry_holds: false,
+            drift: [Drift::new(0), Drift::new(1)],
+            from: [0.0; 2],
+            to: [0.0; 2],
+            tick: 0,
+            wow: 0.0,
+            flutter: 0.0,
+            centre: 0.0,
+            centre_to: 0.0,
+            rest: (MIN_MOD_DELAY, 0.0),
+            low: [Svf::default(); 2],
+            top: [Svf::default(); 2],
+            hiss: 0.0,
+            shut: 0.0,
+            rng: [Rng::new(1), Rng::new(1)],
+            tilt: [0.0; 2],
+            tilt_g: {
+                let g = warp(TILT_HZ);
+                g / (1.0 + g)
+            },
+            fast: 0.0,
+            held: 0.0,
+            gate: 0.0,
+            // The signal's level falls back in 20 ms; the level the hiss
+            // stands under rises in 30 ms and sinks in 3 s; the hiss opens
+            // in 20 ms and shuts in 0.4 s.
+            rates: [
+                per_sample(0.02),
+                per_sample(0.03),
+                per_sample(3.0),
+                1.0 / (0.02 * SAMPLE_RATE),
+                1.0 / (0.4 * SAMPLE_RATE),
+            ],
+        };
+        t.apply();
+        t.centre = t.centre_to;
+        t.strike(0);
+        t
+    }
+
+    /// The settings onto the machine; nothing it holds of the sound moves.
+    fn apply(&mut self) {
+        let [drive, top, low, wow, flutter, hiss] = self.set.values;
+        self.drive = if drive > 0.0 { drive.clamp(0.05, 10.0) } else { 0.0 };
+        self.norm = if self.drive > 0.0 { 1.0 / (self.drive * (1.0 - self.offset * self.offset)) } else { 1.0 };
+        let bump = core::f32::consts::FRAC_1_SQRT_2 + 0.6 * math::clamp(self.set.amount, 0.0, 1.0);
+        for c in 0..2 {
+            self.top[c].set(top.max(20.0), core::f32::consts::FRAC_1_SQRT_2);
+            self.low[c].set(low.max(1.0), bump);
+        }
+        self.wow = math::clamp(wow, 0.0, 1.0) * WOW_SECONDS * SAMPLE_RATE;
+        self.flutter = math::clamp(flutter, 0.0, 1.0) * FLUTTER_SECONDS * SAMPLE_RATE;
+        let swing = (self.wow + 3.0 * self.flutter) * (1.0 + STEREO);
+        self.centre_to = (MIN_MOD_DELAY as f32 + math::floor(swing) + 1.0).min((LINE - 4) as f32);
+        let ratio = if hiss > HISS_OFF_DB { math::pow(10.0, hiss.min(0.0) / 20.0) } else { 0.0 };
+        self.hiss = ratio * HISS_UNIT * math::sqrt(SAMPLE_RATE / 44_100.0);
+        self.shut = math::clamp(ratio, 1.0e-5, 0.1);
+    }
+
+    /// Turn `amount` or one of `ARGS` while it plays.
+    pub fn set_named(&mut self, name: &str, value: f32) -> bool {
+        let known = self.set.set(name, value);
+        if known {
+            self.apply();
+        }
+        known
+    }
+
+    /// Which note of its instrument this is, inside a voice: each gets a
+    /// hiss of its own, so a chord's do not add up as one.
+    pub fn strike(&mut self, hit: u32) {
+        self.rng = [Rng::new(stir(self.seed, hit)), Rng::new(stir(self.seed ^ 0x7A9E_0001, hit))];
+    }
+
+    /// As new, in place.
+    pub fn renew(&mut self, set: Settings, seed: u32) {
+        *self = Self::new(set, seed);
+    }
+
+    pub fn reset(&mut self) {
+        self.renew(self.set, self.seed);
+    }
+
+    /// The de-emphasis: the exact way back from `x + EMPHASIS * (x - low)`.
+    #[inline(always)]
+    fn decode(state: &mut f32, y: f32, g: f32, back: f32) -> f32 {
+        let s = *state;
+        let w = (y + EMPHASIS * (1.0 - g) * s) * back;
+        let low = s + g * (w - s);
+        *state = math::flush(2.0 * low - s);
+        w
+    }
+
+    /// Where each side reads the line this sample: whole samples back, and
+    /// the fraction of one more.
+    #[inline]
+    fn reads(&mut self) -> [(usize, f32); 2] {
+        if self.centre != self.centre_to {
+            self.centre += math::clamp(self.centre_to - self.centre, -GLIDE, GLIDE);
+        }
+        let whole = math::floor(self.centre);
+        self.rest = (whole as usize, self.centre - whole);
+        if self.wow == 0.0 && self.flutter == 0.0 && self.to == [0.0; 2] && self.from == [0.0; 2] {
+            return [self.rest; 2];
+        }
+        if self.tick == 0 {
+            self.from = self.to;
+            let (rate, on) = (SAMPLE_RATE / CONTROL as f32, self.flutter > 0.0);
+            let (w0, f0) = self.drift[0].next(rate, on);
+            let (w1, f1) = self.drift[1].next(rate, on);
+            let both = w0 * self.wow + f0 * self.flutter;
+            let apart = STEREO * (w1 * self.wow + f1 * self.flutter);
+            self.to = [both + apart, both - apart];
+        }
+        let k = self.tick as f32 / CONTROL as f32;
+        self.tick = (self.tick + 1) % CONTROL;
+        let mut out = [(0, 0.0); 2];
+        for c in 0..2 {
+            let at = self.centre + self.from[c] + (self.to[c] - self.from[c]) * k;
+            let whole = math::floor(at);
+            out[c] = if whole < MIN_MOD_DELAY as f32 {
+                (MIN_MOD_DELAY, 0.0)
+            } else if whole >= (LINE - 3) as f32 {
+                (LINE - 3, 0.0)
+            } else {
+                (whole as usize, at - whole)
+            };
+        }
+        out
+    }
+
+    /// The hiss of this sample, a side, under a signal at `level`.
+    #[inline]
+    fn hisses(&mut self, level: f32) -> [f32; 2] {
+        if self.hiss <= 0.0 {
+            return [0.0; 2];
+        }
+        let [fall, rise, sink, up, down] = self.rates;
+        self.fast = if level > self.fast { level } else { math::flush(self.fast + fall * (level - self.fast)) };
+        let k = if self.fast > self.held { rise } else { sink };
+        self.held = math::flush(self.held + k * (self.fast - self.held));
+        let open = self.fast > self.held * self.shut && self.fast > NOTHING;
+        self.gate = math::clamp(self.gate + if open { up } else { -down }, 0.0, 1.0);
+        if self.gate <= 0.0 {
+            self.tilt = [0.0; 2];
+            return [0.0; 2];
+        }
+        let amp = self.hiss * self.held * self.gate * self.gate;
+        let mut out = [0.0; 2];
+        for c in 0..2 {
+            let white = self.rng[c].next_bipolar();
+            let s = self.tilt[c];
+            let low = s + self.tilt_g * (white - s);
+            self.tilt[c] = 2.0 * low - s;
+            out[c] = (white - TILT * low) * amp;
+        }
+        out
+    }
+
+    #[inline(always)]
+    fn side(&mut self, c: usize, x: f32, read: (usize, f32), hiss: f32) -> f32 {
+        let s = self.pre[c];
+        let low = s + self.emphasis * (x - s);
+        self.pre[c] = math::flush(2.0 * low - s);
+        let lifted = x + EMPHASIS * (x - low);
+        let (drive, offset) = (self.drive, self.offset);
+        let y = if drive > 0.0 {
+            self.shaped[c].run(lifted, |v| math::tanh(v * drive + BIAS) - offset) * self.norm
+        } else {
+            self.shaped[c].run(lifted, |v| v)
+        };
+        let y = Self::decode(&mut self.de[c], y, self.emphasis, self.back);
+        let played = Delay::read_cubic(&self.line[c], self.pos, read);
+        self.line[c][self.pos] = y;
+        let (_, over) = self.low[c].run(played);
+        self.top[c].run(over + hiss).0
+    }
+
+    /// The dry line is only written while a blend asks for it; left alone it
+    /// would come back with what it held then.
+    #[inline]
+    fn step(&mut self) {
+        self.pos = (self.pos + 1) % LINE;
+        if !self.dry_asked && self.dry_holds {
+            self.dry = [[0.0; LINE]; 2];
+            self.de_dry = [0.0; 2];
+            self.dry_holds = false;
+        }
+        self.dry_asked = false;
+    }
+
+    /// One channel: the left of `process_stereo`.
+    #[inline]
+    pub fn process(&mut self, x: f32) -> f32 {
+        let hiss = self.hisses(math::abs(x));
+        let reads = self.reads();
+        let out = self.side(0, x, reads[0], hiss[0]);
+        self.step();
+        out
+    }
+
+    #[inline]
+    pub fn process_stereo(&mut self, l: f32, r: f32) -> (f32, f32) {
+        let hiss = self.hisses(math::abs(l).max(math::abs(r)));
+        let reads = self.reads();
+        let out = (self.side(0, l, reads[0], hiss[0]), self.side(1, r, reads[1], hiss[1]));
+        self.step();
+        out
+    }
+
+    /// What `process_stereo` was last given, as late as what it returned
+    /// when the transport stands still: what a dry/wet blend takes for the
+    /// dry, so that the two do not comb.
+    #[inline]
+    pub fn dry_stereo(&mut self) -> (f32, f32) {
+        let at = (self.pos + LINE - 1) % LINE;
+        let mut out = [0.0; 2];
+        for c in 0..2 {
+            let x = Self::decode(&mut self.de_dry[c], self.shaped[c].dry(), self.emphasis, self.back);
+            out[c] = Delay::read_cubic(&self.dry[c], at, self.rest);
+            self.dry[c][at] = x;
+        }
+        self.dry_asked = true;
+        self.dry_holds = true;
+        (out[0], out[1])
+    }
+}

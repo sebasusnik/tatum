@@ -87,6 +87,9 @@ pub(super) fn compile_instrument(inst: &InstrumentDef, samples_per_bar: f32) -> 
                 }
             })?;
         let key = node_key(inst, at);
+        if let NodeSpec::Tape { seed, .. } = &mut spec {
+            *seed = crate::rng::stir(key ^ RANDOM_DRAW, name_seed);
+        }
         if let NodeSpec::Rand { seed, .. } | NodeSpec::Wander { seed, .. } | NodeSpec::Dust { seed, .. } = &mut spec {
             // Its own name and the instrument's, not its place among the
             // nodes: another node declared before it leaves its curve alone.
@@ -462,6 +465,31 @@ fn node_key(inst: &InstrumentDef, at: usize) -> u32 {
     }
 }
 
+/// What the hiss of each `tape` of a chain is drawn from: the name of what
+/// the chain belongs to (`owner`: a track, a bus, the master) and the node's
+/// own label, or without one which of the chain's unlabelled tapes it is.
+/// Not its place among the other nodes, so one written in front of it leaves
+/// its hiss what it was, and two tracks' tapes do not hiss as one.
+pub(super) fn tape_seeds<'a>(
+    owner: &str,
+    steps: &mut [crate::graph::node::ChainStep],
+    labels: impl Iterator<Item = Option<&'a str>>,
+) {
+    let mut unlabelled = 0;
+    for (step, label) in steps.iter_mut().zip(labels) {
+        if let NodeSpec::Tape { seed, .. } = &mut step.spec {
+            let key = match label {
+                Some(l) => name_hash(l),
+                None => {
+                    unlabelled += 1;
+                    crate::rng::stir(name_hash("tape") ^ 0x6b69_6e64, unlabelled - 1)
+                }
+            };
+            *seed = crate::rng::stir(key ^ RANDOM_DRAW, name_hash(owner));
+        }
+    }
+}
+
 pub(super) fn node_def_to_spec(
     node: &NodeDef,
     noise_seed: &mut u32,
@@ -728,6 +756,12 @@ pub(super) fn node_def_to_spec(
         "saturate" | "drive" => {
             let drive = float_param_at(&node.params, 0).unwrap_or(1.0);
             Ok(NodeSpec::Saturator { drive })
+        }
+        "tape" => {
+            use crate::effects::tape::{Settings, ARGS};
+            let amount = float_param_at(&node.params, 0).unwrap_or(0.5);
+            // The seed is given by what the node stands in: `tape_seed`.
+            Ok(NodeSpec::Tape { set: Settings::new(amount, ARGS.map(|a| named_param(&node.params, a))), seed: 1 })
         }
         "chorus" => {
             let mix = float_param_at(&node.params, 0).unwrap_or(0.3);
