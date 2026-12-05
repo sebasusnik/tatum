@@ -775,11 +775,17 @@ pub fn lint_song(song: &Song) -> Vec<Lint> {
     for inst in &song.instruments {
         let has = |name: &str| inst.nodes.iter().any(|n| crate::nodes::lookup(&n.kind).is_some_and(|d| d.name == name));
         if has("hall") {
+            // Each voice's hall has its own `attack` line too: 103 KB more.
+            let built_up = inst.nodes.iter().any(|n| {
+                crate::nodes::lookup(&n.kind).is_some_and(|d| d.name == "hall")
+                    && chain_arg(&n.params, "attack").is_some_and(|ms| ms > 0.0)
+            });
             out.push(lint(
                 "hall_in_instrument",
                 format!(
-                    "instrument '{}' has a `hall`: one reverb for every voice (about 3.4 MB each at 44.1 kHz, sixteen voices), and its tail is cut when the note's envelope ends",
-                    inst.name
+                    "instrument '{}' has a `hall`: one reverb for every voice (about {} each at 44.1 kHz, sixteen voices), and its tail is cut when the note's envelope ends",
+                    inst.name,
+                    if built_up { "5 MB with its `attack`" } else { "3.4 MB" }
                 ),
                 "A hall wants to be one reverb for the whole part. Take it out of the instrument and use the send (`reverb_send` on the track, with the top-level `reverb` line) or a track chain after `out`: `out > hall(0.5) > master`, where the tail rings out.",
             ));

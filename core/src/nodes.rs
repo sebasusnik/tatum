@@ -480,8 +480,11 @@ pub const NODES: &[NodeDefSpec] = &[
         named: &[arg!("damp", 0.0, 1.0, 0.6, "share by which the highs die sooner than the middle: they last 0.9 of its time at 0, a quarter at 0.6, a tenth at 1"),
                  arg!("low", 0.0, 1.0, 0.0, "share by which the lows (under 200 Hz) die sooner than the middle: as long at 0, a quarter of its time at 1"),
                  arg!("mod", 0.0, 1.0, 0.3, "share of the slow breathing of the tank's lines (0.8 ms at 1) that keeps the tail from standing on a note; 0 stands still"),
-                 arg!("predelay", 0.0, 100.0, 0.0, "ms of silence before the reverb starts")],
-        waveform: false, rhythm: false, in_chains: true, doc: "Hall reverb, wet only; use it on a bus or a track's chain: `hall(0.6, damp=40%, predelay=20ms)`. Inside an instrument it is one reverb for every voice (3.4 MB per instrument) and its tail is cut when the note's envelope ends. Starts on the sound (1 ms), a dense, moving tail with nothing in common between left and right. The same reverb as the send's (the top-level `reverb` line)." },
+                 arg!("predelay", 0.0, 100.0, 0.0, "ms of silence before the reverb starts"),
+                 arg!("attack", 0.0, 300.0, 0.0, "ms over which the tail builds up instead of standing whole from the first 40 ms: the sound enters as eight copies spread over that time, each stronger than the last. 0: none, and the render is what it was"),
+                 arg!("air", 0.0, 1.0, 0.0, "share by which the highs (over 3 kHz) outlast the middle: at 1 they last 1.5 times its time (at 6 kHz; more above it) whatever `damp` says, and part of the way below 1. 0: `damp` alone"),
+                 arg!("grain", 0.0, 1.0, 0.0, "share of an early digital reverb in it: the top stops at 14 kHz falling to 9 at 1, the tank keeps few bits of each number (down to 7 at 1: a grit some 60 dB under the tail that rides it and ends with it), it is fed the sound itself and heard through 4 places a side so a click's first echoes come apart, and its lines breathe up to three times as far, twice as fast. 0: none")],
+        waveform: false, rhythm: false, in_chains: true, doc: "Hall reverb, wet only; use it on a bus or a track's chain: `hall(0.6, damp=40%, predelay=20ms)`. Inside an instrument it is one reverb for every voice (3.4 MB per instrument, 5 MB with an `attack`, whose line every voice has its own) and its tail is cut when the note's envelope ends. Starts on the sound (1 ms), a dense, moving tail with nothing in common between left and right. A box of the early nineties: `hall(0.8, damp=20%, attack=120ms, grain=60%)`. The same reverb as the send's (the top-level `reverb` line)." },
 ];
 
 /// A modulation input on a node inside an `instrument` graph: `src > a.fm`.
@@ -751,6 +754,7 @@ pub fn markdown() -> String {
     out.push_str("### the send reverb\n\n");
     out.push_str("The top-level `reverb` line sets the reverb every track's `reverb_send` feeds, a hall (a diffuser\n");
     out.push_str("into a feedback delay network): `reverb size=0.65 damp=0.5 predelay=15 low=20% mod=30%`.\n");
+    out.push_str("`attack`, `air` and `grain` shape it and change nothing unless written.\n");
     out.push_str("`size` and `damp` outside 0..1 are an error. `type=hall`, from when the send had two reverbs,\n");
     out.push_str("is still read and changes nothing; `type=classic` is an error, that reverb is gone.\n\n");
     out.push_str("| option | range | default | what it does |\n");
@@ -807,6 +811,24 @@ pub const SEND_REVERB: &[InstrumentSetting] = &[
         range: "0%..100% (or 0..1)",
         default: "30%",
         doc: "How far four of the tank's lines breathe in length (0.8 ms at 100%, each at its own rate under 1 Hz), so no resonance stays on a note. 0 stands still. A pass through a breathing line bends the pitch by up to 2 cents at 30% and 8 at 100%: high settings waver like a chorus.",
+    },
+    InstrumentSetting {
+        name: "attack",
+        range: "0..300 (ms)",
+        default: "0",
+        doc: "The tail builds up over this many milliseconds instead of standing whole 40 ms after the sound: the sound enters the reverb as eight copies spread over that time, each stronger than the last, so the reverb is some 15 dB down at first and at its level when the time is up. It leaves the hit clear without the gap a `predelay` makes. 0: none.",
+    },
+    InstrumentSetting {
+        name: "air",
+        range: "0%..100% (or 0..1)",
+        default: "0",
+        doc: "How far the highs (over 3 kHz) outlast the middle: at 100% they last 1.5 times its time (at 6 kHz; a little more above it, about 1.7 times at the very top) whatever `damp` says, and part of the way below 100%. With `damp` alone they never last longer than 0.9 of it. 0: `damp` alone.",
+    },
+    InstrumentSetting {
+        name: "grain",
+        range: "0%..100% (or 0..1)",
+        default: "0",
+        doc: "How much of an early digital reverb it is. The top stops at 14 kHz falling to 9 kHz at 100%; the tank keeps few bits of each number (down to 7 at 100%), a grit some 60 dB under the tail that rides it and ends with it; it is fed the sound itself and heard through 4 places a side instead of 16, so a click's first echoes come apart; and its lines breathe up to three times as far and twice as fast, read coarsely, so the highs waver. 0: none.",
     },
 ];
 

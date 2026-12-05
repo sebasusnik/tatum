@@ -299,7 +299,7 @@ fn moving_the_predelay_does_not_click() {
                 } else {
                     let mut other = hall(if far { 0.9 } else { 0.2 }, 0.2, 0.6, 0.0);
                     other.set_pre_delay(if far { 80.0 } else { 3.0 });
-                    h.adopt(&other);
+                    h.adopt(&mut other);
                 }
             }
             let x = 0.5 * (6.2832 * 110.0 * i as f32 / SAMPLE_RATE).sin();

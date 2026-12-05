@@ -706,11 +706,11 @@ fn stereo_voices_never_allocate() {
 
 const HALL: &str = r#"
 tempo 140
-reverb type=hall size=0.7 damp=0.4 low=20% mod=50% predelay=12
+reverb type=hall size=0.7 damp=0.4 low=20% mod=50% predelay=12 attack=150 air=60% grain=70%
 bus room
-room { in > hall(0.5, damp=30%, mod=80%) > out }
+room { in > hall(0.5, damp=30%, mod=80%, attack=80ms, air=40%, grain=100%) > out }
 instrument stab {
-  osc saw(110) > adsr(0.005, 0.1, 0.3, 0.1) > hall(0.2) > out
+  osc saw(110) > adsr(0.005, 0.1, 0.3, 0.1) > hall(0.2, attack=40ms, grain=30%) > out
 }
 instrument tick { noise > adsr(0.001, 0.03, 0, 0.01) > out }
 pattern p { C3 - E3 - G3 - C4 - C3 E3 G3 - - - - - }

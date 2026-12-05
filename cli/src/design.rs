@@ -1595,14 +1595,21 @@ mod tests {
         let mut state = state_of(text, &path, Library::find(&path, None));
         let r = sound_json(&state);
         assert!(r.contains("\"kind\":\"hall\""), "{r}");
-        for arg in ["size", "damp", "low", "mod", "predelay"] {
+        for arg in ["size", "damp", "low", "mod", "predelay", "attack", "air", "grain"] {
             assert!(r.contains(&format!("\"name\":\"{arg}\"")), "{arg} in {r}");
         }
-        let r = post(&mut state, "/api/set", "room.size=0.7\nroom.mod=0.5\nroom.predelay=20");
+        let r = post(
+            &mut state,
+            "/api/set",
+            "room.size=0.7\nroom.mod=0.5\nroom.predelay=20\nroom.attack=120\nroom.air=0.5\nroom.grain=0.4",
+        );
         assert!(r.starts_with("{\"ok\":true"), "{}", &r[..r.len().min(400)]);
         assert!(post(&mut state, "/api/save", "").starts_with("{\"ok\":true"));
         let saved = std::fs::read_to_string(&path).expect("saved");
-        assert!(saved.contains("hall(0.7, damp=0.3, mod=0.5, predelay=20ms) as room"), "{saved}");
+        assert!(
+            saved.contains("hall(0.7, damp=0.3, mod=0.5, predelay=20ms, attack=120ms, air=0.5, grain=0.4) as room"),
+            "{saved}"
+        );
         tatum_core::dsl::compiler::compile(
             &tatum_core::dsl::parse(&format!(
                 "tempo 120\n{saved}pattern p {{ C3 }}\ntrack t {{ play p using roomy }}\n"
@@ -1611,9 +1618,13 @@ mod tests {
         )
         .expect("compiles");
         // A value past an argument's range does not reach the text.
-        for (bad, never) in
-            [("room.size=3", "hall(3"), ("room.predelay=500", "predelay=500"), ("room.mod=-1", "mod=-1")]
-        {
+        for (bad, never) in [
+            ("room.size=3", "hall(3"),
+            ("room.predelay=500", "predelay=500"),
+            ("room.mod=-1", "mod=-1"),
+            ("room.attack=900", "attack=900"),
+            ("room.grain=2", "grain=2"),
+        ] {
             let r = post(&mut state, "/api/set", bad);
             assert!(!r.contains(never), "{bad}: {}", &r[..r.len().min(200)]);
         }

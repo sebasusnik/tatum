@@ -163,6 +163,11 @@ fn hall_and_capture_inside_an_instrument_warn() {
     assert_eq!(w.len(), 1, "{w:?}");
     assert!(w[0].0.contains("about 3.4 MB each at 44.1 kHz") && w[0].0.contains("tail is cut"), "{}", w[0].0);
     assert!(w[0].1.contains("reverb_send") && w[0].1.contains("track chain"), "{}", w[0].1);
+    // with an `attack` every voice's hall has that line too: 16 x 103 KB more
+    let w = found(&with_node("hall(0.5, attack=120ms)"), "hall_in_instrument");
+    assert!(w[0].0.contains("about 5 MB with its `attack` each at 44.1 kHz"), "{}", w[0].0);
+    let w = found(&with_node("hall(0.5, attack=0ms)"), "hall_in_instrument");
+    assert!(w[0].0.contains("about 3.4 MB each at 44.1 kHz"), "{}", w[0].0);
     let w = found(&with_node("capture(2)"), "capture_in_instrument");
     assert_eq!(w.len(), 1, "{w:?}");
     assert!(w[0].0.contains("22.6 MB"), "{}", w[0].0);
