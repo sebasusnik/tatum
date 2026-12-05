@@ -73,7 +73,9 @@ See "Livecoding semantics" in [DSL.md](DSL.md#livecoding-semantics).
 - `--tui` runs full screen; `--glass` is the same for a terminal with translucent cells.
   See [TUI.md](TUI.md).
 - `--buffer 1024` asks the device for that many frames a callback, for headroom when
-  its default leaves too little.
+  its default leaves too little. The size changes nothing in the sound: the engine
+  plays the same samples whatever buffer the device asks for, a multiple of its own
+  128-sample block or not.
 - `tatum midi monitor` prints every message a controller sends (notes, pads, knobs, the
   pitch strip, aftertouch, program changes) with its channel and bytes, and, given a
   song or a set, what its `midi` block, zones and trigger keys do with it: the way to

@@ -300,6 +300,15 @@ fn scenes_with_their_own_lanes_levels_and_sends() {
 }
 
 #[test]
+fn an_arrangement_that_ends_before_the_render_does() {
+    // The engine stops on the bar line the arrangement ends on, and what
+    // the output stage still holds of the last samples comes out to the
+    // end of that period: not to the end of whatever block it was in.
+    let src = scenes("", "").replace("tempo 140", "tempo 133.7");
+    assert_same_at_any_size("the end of the arrangement", &src, bars(133.7, 4.5));
+}
+
+#[test]
 fn an_odd_tempo_puts_the_bar_lines_anywhere_in_a_block() {
     let src = scenes("auto kick level 0.2 > 0.8", "auto bass level 0.1 > 0.8").replace("tempo 140", "tempo 133.7");
     assert_same_at_any_size("scenes at 133.7", &src, bars(133.7, 4.0));
@@ -336,4 +345,46 @@ fn a_loop_of_bars_takes_its_lanes_back_with_it() {
     let src = rig("", "", "auto master cutoff 500 > 12000 over 4\nauto lead level 0.1 > 0.9 over 4");
     let hands: [Hand; 2] = [(bars(140.0, 0.5) + 11, |e| e.loop_in()), (bars(140.0, 0.7) + 5, |e| e.loop_out(1))];
     assert_same_at_any_size_with("loop", &src, bars(140.0, 3.0), &hands);
+}
+
+/// The player a live session renders through hands the engine whatever it
+/// is asked for (up to a block at a time): with no pad pressed and nothing
+/// queued, the song through it is the same at any size too.
+#[test]
+fn the_live_player_plays_the_same_at_any_size() {
+    use tatum_core::live::{Applied, LivePlanner, LivePlayer};
+    let src =
+        scenes("reverb_mix = 0.2\nauto kick level 0.2 > 0.8", "auto low cutoff 0.2 > 0.8\nauto bass level 0.0 > 0.8");
+    let total = bars(140.0, 4.0);
+    let play = |sizes: Sizes| {
+        let mut planner = LivePlanner::new();
+        let mut player = LivePlayer::new();
+        let plan = planner.plan(&src, player.generation()).unwrap_or_else(|e| panic!("{}", e.to_json()));
+        assert_eq!(player.apply(plan), Applied::Loaded);
+        player.start();
+        let (mut l, mut r) = (vec![0.0f32; total], vec![0.0f32; total]);
+        let mut seed = 12345u32;
+        let mut pos = 0;
+        while pos < total {
+            let want = match sizes {
+                Sizes::Fixed(n) => n,
+                Sizes::Irregular(most) => {
+                    seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                    1 + (seed >> 16) as usize % most
+                }
+            };
+            let n = want.min(BLOCK_SIZE).min(total - pos);
+            player.process(&mut l[pos..pos + n], &mut r[pos..pos + n]);
+            pos += n;
+        }
+        (l, r)
+    };
+    let whole = play(Sizes::Fixed(BLOCK_SIZE));
+    assert!(whole.0.iter().any(|v| v.abs() > 0.01), "the player is silent");
+    for sizes in [Sizes::Fixed(1), Sizes::Fixed(64), Sizes::Fixed(100), Sizes::Irregular(128)] {
+        let cut = play(sizes);
+        let at =
+            whole.0.iter().zip(&cut.0).chain(whole.1.iter().zip(&cut.1)).position(|(a, b)| a.to_bits() != b.to_bits());
+        assert!(at.is_none(), "the player in blocks of {sizes:?} differs from blocks of {BLOCK_SIZE} at {at:?}");
+    }
 }

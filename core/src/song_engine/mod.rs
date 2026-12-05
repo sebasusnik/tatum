@@ -210,6 +210,9 @@ pub struct SongEngine {
     /// Samples since the last line of the grid periods are counted on:
     /// every `BLOCK_SIZE` from where the engine started.
     grid_pos: usize,
+    /// Whether a period is under way: one that began with the engine
+    /// running is played out even if the arrangement ends inside it.
+    in_period: bool,
     /// Samples of the period being rendered that earlier parts covered.
     since_period: usize,
     /// What the parts of this period did that `start_period` finishes: the

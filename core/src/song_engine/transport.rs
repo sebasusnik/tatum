@@ -14,6 +14,7 @@ impl SongEngine {
     fn restart_periods(&mut self) {
         self.grid_pos = 0;
         self.since_period = 0;
+        self.in_period = false;
         self.ducked = false;
         self.sent = false;
         self.lanes_ran = false;

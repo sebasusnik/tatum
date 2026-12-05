@@ -204,7 +204,7 @@ impl SongEngine {
         let len = output_l.len();
         let mut done = 0;
         while done < len {
-            let (left, first) = if self.running { self.period_left() } else { (len, false) };
+            let (left, first) = if self.running || self.in_period { self.period_left() } else { (len, false) };
             let n = left.min(len - done);
             if done > 0 {
                 if let (Some(t), Some(kept)) = (self.taps.as_deref(), self.taps_first.as_deref_mut()) {
@@ -347,10 +347,16 @@ impl SongEngine {
             output_r[i] = 0.0;
         }
 
-        if !self.running {
+        // An arrangement that ends inside a period stops the engine there,
+        // and the period is still played out: what the output stage holds
+        // of the song's last samples comes out for as long as a block of
+        // `BLOCK_SIZE` has always let it, however this one is cut.
+        if !self.running && (first || !self.in_period) {
+            self.in_period = false;
             return;
         }
         if first {
+            self.in_period = true;
             self.start_period();
         }
         let mut taps = self.taps.take();
@@ -778,6 +784,9 @@ impl SongEngine {
         self.track_bufs_r = track_bufs_r;
         self.grid_pos = (self.grid_pos + len) % BLOCK_SIZE;
         self.since_period += len;
+        if left == 0 {
+            self.in_period = false;
+        }
         if let Some(t) = taps.as_deref_mut() {
             for (h, tr) in t.held.iter_mut().zip(self.tracks.iter()) {
                 *h = tr.active && (tr.current_notes_count > 0 || tr.gate_samples_remaining > 0.0);

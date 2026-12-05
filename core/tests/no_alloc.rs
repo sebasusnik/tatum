@@ -140,6 +140,38 @@ fn rendering_blocks_never_allocates() {
     assert!(heard, "rendered silence, so the test proved nothing");
 }
 
+/// Blocks of any size: a sound card's own, a set's cut at its steps. The
+/// engine renders them as parts of its periods, reading its lanes ahead and
+/// finding where each period's last event is, and none of that allocates.
+#[test]
+fn rendering_blocks_of_any_size_never_allocates() {
+    let mut engine = SongEngine::from_source(SONG).expect("compiles");
+    engine.start();
+    let mut l = [0.0f32; 1000];
+    let mut r = [0.0f32; 1000];
+    for _ in 0..64 {
+        engine.process_block_stereo(&mut l[..BLOCK_SIZE], &mut r[..BLOCK_SIZE]);
+    }
+
+    reset();
+    counting(true);
+    let mut heard = false;
+    let mut seed = 12345u32;
+    let mut done = 0;
+    while done < 8000 * BLOCK_SIZE {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        let n = 1 + (seed >> 16) as usize % 1000;
+        engine.process_block_stereo(&mut l[..n], &mut r[..n]);
+        heard |= l[..n].iter().any(|v| *v != 0.0);
+        done += n;
+    }
+    counting(false);
+
+    let n = allocs();
+    assert_eq!(n, 0, "the audio path allocated {} times over blocks of every size", n);
+    assert!(heard, "rendered silence, so the test proved nothing");
+}
+
 /// The `kick` node, swaying from hit to hit and tuned by the note heard: a
 /// kick is made again on every hit, in the box its voice already has.
 #[test]

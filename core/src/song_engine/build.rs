@@ -441,6 +441,7 @@ impl SongEngine {
             track_from: vec![0; track_buf_count],
             grid_pos: 0,
             since_period: 0,
+            in_period: false,
             ducked: false,
             sent: false,
             lanes_ran: false,
