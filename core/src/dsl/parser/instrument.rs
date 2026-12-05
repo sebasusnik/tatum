@@ -459,6 +459,9 @@ impl Parser {
                     if let Some(val) = self.named_arg_value(kind, kn) {
                         params.push(Param::Named(String::from(kn), val));
                     }
+                    if matches!(self.peek(), Token::Comma) {
+                        self.advance();
+                    }
                     continue;
                 }
                 self.pos = saved_pos;
