@@ -46,7 +46,7 @@ fn graph(alias: &str) -> String {
 
 #[test]
 fn a_reserved_word_as_a_node_name_says_so() {
-    for word in ["level", "o", "g", "x", "X", "pan", "velocity", "track", "as", "c3", "x4"] {
+    for word in ["level", "pan", "velocity", "track", "as", "c3", "x4"] {
         let errs = dsl::parse(&graph(word)).expect_err(word);
         // one error for the name and one for the line that uses it: no
         // "got DrumGhost('o')", no leftovers from the tokens after it
@@ -62,8 +62,11 @@ fn a_reserved_word_as_a_node_name_says_so() {
     let errs = dsl::parse(src).expect_err("level =");
     assert!(errs[0].message.contains("`level` is a reserved word"), "{}", errs[0].message);
     assert_eq!(errs[0].line, 3);
-    // an ordinary name goes on working
-    assert!(dsl::parse(&graph("lvl")).is_ok());
+    // an ordinary name goes on working, and so do the drum letters, which
+    // were taken as a name but could not be wired (`got DrumGhost('o')`)
+    for ok in ["lvl", "o", "g", "x", "X"] {
+        assert!(dsl::parse(&graph(ok)).is_ok(), "{ok}");
+    }
 }
 
 // ── `E7` is a chord, and the design check says so ────────────────────────────

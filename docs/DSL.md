@@ -1234,7 +1234,7 @@ instrument pluck {
 }
 ```
 
-A node's name (`as name`) cannot be a word the language keeps: a keyword (`level`, `pan`, `velocity`, `track`, `as`...), a drum letter (`x`, `X`, `o`, `g`) or anything that reads as a note (`c3`) or a repeat (`x4`). It is an error that says so and suggests another name.
+A node's name (`as name`) cannot be a word the language keeps: a keyword (`level`, `pan`, `velocity`, `track`, `as`...), anything that reads as a note (`c3`) or a repeat (`x4`). It is an error that says so and suggests another name. The drum letters `x`, `X`, `o` and `g` are fine as names.
 
 Several connections into one node add up there: `a > out` and `b > out` on two lines
 play both, the same as `a > mix`, `b > mix`, `mix > out`, and two oscillators wired into
