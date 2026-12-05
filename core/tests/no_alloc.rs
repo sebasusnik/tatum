@@ -987,3 +987,64 @@ fn the_dub_delay_never_allocates() {
     assert_eq!(n, 0, "the delay allocated {} times over 8500 blocks", n);
     assert!(heard, "rendered silence, so the test proved nothing");
 }
+
+const MOVEMENT: &str = r#"
+tempo 108
+instrument pulse {
+  osc saw as a
+  lfo(1, 1, bars=2, phase=25%) as turn
+  vel(1.5) as hard
+  svf(500hz, 0.3) as filt
+  dust(8hz, level=30db) as d
+  svf(1034hz, 0, bandpass, ring=145ms) as ping
+  a > filt
+  turn > filt.cutoff
+  hard > filt.cutoff
+  turn > ping.cutoff
+  d > ping
+  filt > mix
+  ping > mix
+  mix > adsr(0.005, 0.1, 0.6, 0.2) as amp
+  amp > delay(1/16, 0.4, offset=-2%) as slap
+  amp > out
+  slap > out
+}
+pattern s { C3:1.0 - E3:0.4 - - G3:0.7 - - C4:0.2 - - E3 - G3:0.9 - - }
+bus echo
+echo { in > delay(3/16, 0.65, offset=1.1%) > svf(2khz, 0.2, ring=20ms) > master }
+track pulse { play s using pulse level 0.5 out > echo }
+scene fast { tempo 126 track pulse { play s using pulse } }
+scene slow { tempo 98 track pulse { play s using pulse } }
+arrange { fast x2 slow x2 fast x2 }
+"#;
+
+/// An `lfo` on the song's bars and a `vel()`, each made again and told
+/// where the song is on every note, an `svf` with a `ring=` whose cutoff
+/// moves (its damping is worked out again with each cutoff), and delays
+/// with an `offset=` in a voice and on a bus, through two changes of tempo
+/// and one by hand: each moves the bar count and every line's time.
+#[test]
+fn bar_lfo_vel_ring_and_delay_offset_never_allocate() {
+    let mut engine = SongEngine::from_source(MOVEMENT).expect("compiles");
+    engine.start();
+    let mut l = [0.0f32; BLOCK_SIZE];
+    let mut r = [0.0f32; BLOCK_SIZE];
+    for _ in 0..64 {
+        engine.process_block_stereo(&mut l, &mut r);
+    }
+    reset();
+    counting(true);
+    let mut heard = false;
+    for _ in 0..8000 {
+        engine.process_block_stereo(&mut l, &mut r);
+        heard |= l.iter().any(|v| *v != 0.0);
+    }
+    engine.set_tempo(110.0);
+    for _ in 0..500 {
+        engine.process_block_stereo(&mut l, &mut r);
+    }
+    counting(false);
+    let n = allocs();
+    assert_eq!(n, 0, "allocated {} times over 8500 blocks", n);
+    assert!(heard, "rendered silence, so the test proved nothing");
+}
