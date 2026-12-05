@@ -17,6 +17,7 @@ impl SongEngine {
         self.ducked = false;
         self.sent = false;
         self.lanes_ran = false;
+        self.period_rested = false;
         self.track_peak.fill(-1.0);
         for t in self.tracks.iter_mut() {
             t.mixed = false;

@@ -73,6 +73,26 @@ impl ArpProcessor {
             || counter >= self.samples_per_step
     }
 
+    /// Whether one of the next `n` [`Self::tick`]s gives an event, without
+    /// moving it: the same additions and comparisons as `tick`, up to the
+    /// first that does.
+    pub fn fires_within(&self, n: usize) -> bool {
+        if !self.active || self.num_notes == 0 {
+            return false;
+        }
+        let gate_off_point = self.samples_per_step * self.gate_length;
+        let mut counter = self.sample_counter;
+        for _ in 0..n {
+            counter += 1.0;
+            if (self.gate_open && counter >= gate_off_point && counter < gate_off_point + 1.0)
+                || counter >= self.samples_per_step
+            {
+                return true;
+            }
+        }
+        false
+    }
+
     pub fn tick(&mut self) -> Option<ArpEvent> {
         if !self.active || self.num_notes == 0 {
             return None;

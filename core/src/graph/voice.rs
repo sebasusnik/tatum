@@ -813,7 +813,17 @@ impl Instrument {
 
     /// Process one block. Sums all active voices into `output`.
     pub fn process_block(&mut self, output: &mut [f32]) {
-        self.render(output, false);
+        self.render(output, false, true);
+    }
+
+    /// [`Self::process_block`] for a block the caller may have cut in two
+    /// anywhere: with `ends` false the next call carries on from this one
+    /// as if both had been one. A voice whose envelopes have run out is
+    /// let go where a block ends, and what a node still holds of it (the
+    /// few samples a `saturate` is late by) goes with it: where that falls
+    /// must not depend on how the song was cut into calls.
+    pub fn process_part(&mut self, output: &mut [f32], ends: bool) {
+        self.render(output, false, ends);
     }
 
     /// Process one block of an instrument that is stereo
@@ -824,8 +834,14 @@ impl Instrument {
     /// leaves the middle. Left is the middle less the side, right the middle
     /// and the side: summed, the two are the middle twice and nothing else.
     pub fn process_block_stereo(&mut self, out_l: &mut [f32], out_r: &mut [f32]) {
+        self.process_part_stereo(out_l, out_r, true);
+    }
+
+    /// [`Self::process_block_stereo`] as [`Self::process_part`] is to
+    /// [`Self::process_block`].
+    pub fn process_part_stereo(&mut self, out_l: &mut [f32], out_r: &mut [f32], ends: bool) {
         let len = out_l.len().min(out_r.len()).min(BLOCK_SIZE);
-        self.render(&mut out_l[..len], true);
+        self.render(&mut out_l[..len], true, ends);
         for ((l, r), &side) in out_l[..len].iter_mut().zip(out_r[..len].iter_mut()).zip(self.side[..len].iter()) {
             let side = self.side_floor.process(side);
             let mid = *l;
@@ -836,7 +852,7 @@ impl Instrument {
 
     /// The voices summed into `output`; with `wide`, their side signal into
     /// `self.side` as well.
-    fn render(&mut self, output: &mut [f32], wide: bool) {
+    fn render(&mut self, output: &mut [f32], wide: bool, ends: bool) {
         let len = output.len().min(BLOCK_SIZE);
 
         for s in output[..len].iter_mut() {
@@ -969,6 +985,9 @@ impl Instrument {
                 }
             }
 
+            if !ends {
+                continue;
+            }
             voice.age += 1;
 
             if voice.all_envelopes_idle(template) {

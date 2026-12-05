@@ -17,7 +17,10 @@
 //! the first sample that differs and the render's own peak. Exits 1 when
 //! anything differs. The line of the first size carries a hash of its
 //! samples instead: two builds of the engine that print the same hash
-//! render the song the same.
+//! render the song the same. `--raw file` also writes that render there, as
+//! 32-bit floats, left then right, to lay beside another build's. `--gain g`
+//! puts the output stage at that gain instead of measuring the whole song
+//! for it as `tatum render` does, which is most of the time this takes.
 
 use tatum_core::dsl::isolate::{self, Isolation};
 use tatum_core::song_engine::SongEngine;
@@ -97,6 +100,8 @@ fn main() {
     let mut bars = 16u32;
     let mut sizes = vec![Sizes::Fixed(128), Sizes::Fixed(64), Sizes::Irregular(128)];
     let mut iso = Isolation::default();
+    let mut raw: Option<String> = None;
+    let mut fixed_gain: Option<f32> = None;
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         let mut value = |what: &str| args.next().unwrap_or_else(|| panic!("{what} needs a value"));
@@ -112,6 +117,8 @@ fn main() {
                     })
                     .collect()
             }
+            "--raw" => raw = Some(value("--raw")),
+            "--gain" => fixed_gain = Some(value("--gain").parse().expect("--gain g")),
             "--solo" => iso.solo.extend(value("--solo").split(',').map(String::from)),
             "--mute" => iso.mute.extend(value("--mute").split(',').map(String::from)),
             _ => files.push(a),
@@ -129,9 +136,13 @@ fn main() {
                 continue;
             }
         };
-        let gain = isolate::output_gain(&text).unwrap_or(1.0);
+        let gain = fixed_gain.unwrap_or_else(|| isolate::output_gain(&text).unwrap_or(1.0));
         let (rl, rr) = render(&song, gain, bars, sizes[0]);
         let peak = rl.iter().chain(&rr).fold(0.0f64, |m, v| m.max(v.abs() as f64));
+        if let Some(path) = &raw {
+            let bytes: Vec<u8> = rl.iter().chain(&rr).flat_map(|v| v.to_le_bytes()).collect();
+            std::fs::write(path, bytes).unwrap_or_else(|e| panic!("{path}: {e}"));
+        }
         let hash = rl
             .iter()
             .chain(&rr)

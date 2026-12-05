@@ -435,6 +435,8 @@ impl SongEngine {
             track_silent: vec![false; track_buf_count],
             track_quiet: vec![0; track_buf_count],
             track_rests: vec![false; track_buf_count],
+            track_asleep: vec![false; track_buf_count],
+            period_rested: false,
             track_peak: vec![-1.0; track_buf_count],
             track_from: vec![0; track_buf_count],
             grid_pos: 0,

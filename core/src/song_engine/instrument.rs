@@ -99,9 +99,9 @@ impl SongInstrument {
         }
     }
 
-    fn process_block(&mut self, output: &mut [f32]) {
+    fn process_block(&mut self, output: &mut [f32], ends: bool) {
         match self {
-            Self::Graph(inst) => inst.process_block(output),
+            Self::Graph(inst) => inst.process_part(output, ends),
             Self::Bass(m) => Module::process_block(m, output),
             Self::Fm(m) => Module::process_block(m, output),
             Self::Keys(m) => Module::process_block(m, output),
@@ -114,16 +114,18 @@ impl SongInstrument {
     /// drum machine cares where the part is: its kick envelope feeds the
     /// sidechain by position in the block.
     ///
-    /// `edge` says the part starts where the song has something start -- a
-    /// period, a note, a gate closing -- and not merely where the caller's
-    /// block did. `keys` and `fm` do two things once per call, and the song
-    /// must not depend on how it was cut into calls: they do them at edges.
+    /// `starts` and `ends` say the part starts, and ends, where the song
+    /// has something start -- a period, a note, a gate closing -- and not
+    /// merely where the caller's block did. `keys` and `fm` do things once
+    /// at the top of a call and a graph lets its finished voices go at the
+    /// end of one, and the song must not depend on how it was cut into
+    /// calls: they do them there.
     pub(super) fn process_block_stereo_at(
         &mut self,
         out_l: &mut [f32],
         out_r: &mut [f32],
         offset: usize,
-        edge: bool,
+        (starts, ends): (bool, bool),
     ) -> bool {
         match self {
             Self::Beats(m) => {
@@ -135,21 +137,21 @@ impl SongInstrument {
             // `process_block` downmixed all of that and then copied one channel
             // into the other.
             Self::Keys(m) => {
-                m.process_part_stereo(out_l, out_r, edge);
+                m.process_part_stereo(out_l, out_r, starts);
                 true
             }
             Self::Fm(m) => {
-                m.process_part_stereo(out_l, out_r, edge);
+                m.process_part_stereo(out_l, out_r, starts);
                 true
             }
             // A graph with a `spread` or a `pan` in it: its voices sit across
             // the field. Any other is the mono instrument it always was.
             Self::Graph(inst) if inst.template.stereo => {
-                inst.process_block_stereo(out_l, out_r);
+                inst.process_part_stereo(out_l, out_r, ends);
                 true
             }
             _ => {
-                self.process_block(out_l);
+                self.process_block(out_l, ends);
                 false
             }
         }

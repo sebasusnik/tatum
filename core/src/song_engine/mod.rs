@@ -180,8 +180,9 @@ pub struct SongEngine {
     // `mem::take` and puts them back, so a block never touches the allocator.
     track_bufs_l: Vec<[f32; BLOCK_SIZE]>,
     track_bufs_r: Vec<[f32; BLOCK_SIZE]>,
-    /// Recomputed every block: a track that is muted and has nothing left
-    /// ringing is skipped whole. Allocated once, like the buffers above.
+    /// Recomputed every period: a track that is muted and has nothing left
+    /// ringing has its instrument skipped. Allocated once, like the buffers
+    /// above.
     track_silent: Vec<bool>,
     /// Per track, how many blocks in a row it has had nothing playing and
     /// its chain has put out nothing: past `QUIET_BLOCKS` it is skipped too,
@@ -191,6 +192,14 @@ pub struct SongEngine {
     /// the keys or a pad play. Only such a track is skipped while idle, so a
     /// track of the song never has its chain's modulation stopped.
     track_rests: Vec<bool>,
+    /// Per track, whether its chain and its place in the mix are skipped
+    /// for the period being rendered: at rest when the period's first
+    /// sample had passed. A note wakes it on its own sample.
+    track_asleep: Vec<bool>,
+    /// Whether the period being rendered has had its tracks put to rest
+    /// (`track_silent` recomputed), which is done where its last stretch
+    /// without an event begins.
+    period_rested: bool,
     /// Per track, the loudest it got in the period being rendered, after
     /// its chain; -1 until it is heard in it. Counted into `track_quiet`
     /// when the period is over.

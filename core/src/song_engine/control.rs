@@ -33,8 +33,10 @@ impl SongEngine {
             .map_or("unknown", |inst| inst.kind_str())
     }
 
+    /// The level the track is mixed at: what a lane made of it this
+    /// period, if one moves it.
     pub fn track_level(&self, idx: usize) -> f32 {
-        self.tracks.get(idx).map_or(0.0, |t| t.level)
+        self.tracks.get(idx).map_or(0.0, |t| t.level_due.unwrap_or(t.level))
     }
 
     pub fn track_pan(&self, idx: usize) -> f32 {
