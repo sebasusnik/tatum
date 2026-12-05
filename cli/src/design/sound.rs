@@ -1427,6 +1427,35 @@ mod tests {
         rendered(&s.text(), "v");
     }
 
+    /// The chorus's `rate`, `depth`, `delay` and `bbd` come from the node
+    /// table: the page offers them, they open in their units, turn within
+    /// their ranges, come off again, and what is saved plays.
+    #[test]
+    fn a_chorus_opens_turns_and_saves() {
+        assert!(graph_kinds().iter().any(|k| k.name == "chorus"), "the page offers it");
+        let mut s = round_trips(
+            "instrument v {\n  osc saw(110) as a\n  a > chorus(0.5, rate=0.5hz, depth=1.85ms, delay=3.5ms, bbd=50%) as c\n  c > out\n}\n",
+        );
+        let t = s.text();
+        assert!(t.contains("chorus(0.5, rate=0.5hz, depth=1.85ms, delay=3.5ms, bbd=0.5) as c"), "{t}");
+        let slow = rendered(&t, "v");
+        apply(&mut s, "c.rate=3\nc.depth=1\nc.bbd=0.8\nc.mix=0.3").expect("turns");
+        let t = s.text();
+        assert!(t.contains("chorus(0.3, rate=3hz, depth=1ms, delay=3.5ms, bbd=0.8) as c"), "{t}");
+        assert_ne!(rendered(&t, "v"), slow, "the knobs are heard");
+        apply(&mut s, "c.rate=90\nc.depth=90\nc.delay=0\nc.bbd=4").expect("held");
+        let t = s.text();
+        assert!(t.contains("chorus(0.3, rate=20hz, depth=20ms, delay=1ms, bbd=1) as c"), "{t}");
+        rendered(&t, "v");
+        apply(&mut s, "-c.rate\n-c.depth\n-c.delay\n-c.bbd").expect("unsets");
+        assert!(s.text().contains("chorus(0.3) as c"), "{}", s.text());
+        round_trips(&s.text());
+        // Added from the page, it is the plain one, and takes a knob.
+        apply(&mut s, "+node chorus wide\n+wire c wide\nwide.bbd=0.4").expect("applies");
+        assert!(s.text().contains("chorus(bbd=0.4) as wide"), "{}", s.text());
+        rendered(&s.text(), "v");
+    }
+
     /// The random sources come from the node table like any other node: the
     /// page offers them, a sound made with them opens, its knobs turn within
     /// their ranges, its ports wire, and what is saved plays.
