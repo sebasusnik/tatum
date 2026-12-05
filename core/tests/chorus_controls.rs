@@ -331,36 +331,50 @@ fn wet_gain_db(bbd: f32, hz: f32, amp: f32) -> f32 {
     20.0 * (got / amp as f64).log10() as f32
 }
 
+/// What the character takes from a quiet sine at `hz`, in dB: the wet copy
+/// with it against the wet copy without. (The clean copy is not flat by
+/// itself at every rate: where 25 ms is not a whole number of samples the
+/// interpolation takes a few tenths of a dB off the top, as it always has.)
+fn darkening_db(bbd: f32, hz: f32) -> f32 {
+    wet_gain_db(bbd, hz, 0.02) - wet_gain_db(0.0, hz, 0.02)
+}
+
 #[test]
 fn bbd_darkens_the_wet_copy_and_cuts_a_little_low_end() {
-    // Clean, the copy is the sound at any pitch.
-    for hz in [50.0, 1000.0, 6000.0] {
+    // Clean, the copy is the sound.
+    for hz in [50.0, 1000.0] {
         let g = wet_gain_db(0.0, hz, 0.1);
         assert!(g.abs() < 0.1, "clean, {hz} Hz comes out {g:.2} dB");
     }
-    // All the way: a 12 dB lowpass at 6 kHz (3 dB down there, 12.3 an octave
-    // up where the rate has room for it) and a 6 dB low cut at 100 Hz.
+    // All the way: a 12 dB lowpass at 6 kHz (3 dB down there, and steeper
+    // above) and a 6 dB low cut at 100 Hz, at any rate.
     assert!((chorus::bbd_lowpass_hz(1.0) - 6000.0).abs() < 1.0);
-    let mid = wet_gain_db(1.0, 1000.0, 0.02);
-    assert!(mid.abs() < 0.3, "bbd=1, 1 kHz comes out {mid:.2} dB");
-    let corner = wet_gain_db(1.0, 6000.0, 0.02);
-    assert!((corner + 3.0).abs() < 0.4, "bbd=1, 6 kHz comes out {corner:.2} dB");
-    let low = wet_gain_db(1.0, 100.0, 0.02);
-    assert!((low + 3.0).abs() < 0.4, "bbd=1, 100 Hz comes out {low:.2} dB");
-    let sub = wet_gain_db(1.0, 50.0, 0.02);
-    assert!((sub + 7.0).abs() < 0.5, "bbd=1, 50 Hz comes out {sub:.2} dB");
-    if SAMPLE_RATE >= 32000.0 {
-        let top = wet_gain_db(1.0, 12000.0, 0.02);
-        assert!(top < -11.0, "bbd=1, 12 kHz comes out {top:.2} dB");
+    let mid = darkening_db(1.0, 1000.0);
+    assert!(mid.abs() < 0.3, "bbd=1 takes {mid:.2} dB at 1 kHz");
+    let corner = darkening_db(1.0, 6000.0);
+    assert!((corner + 3.0).abs() < 0.4, "bbd=1 takes {corner:.2} dB at 6 kHz");
+    let top = darkening_db(1.0, 9000.0);
+    assert!(top < -7.5, "bbd=1 takes {top:.2} dB at 9 kHz");
+    let low = darkening_db(1.0, 100.0);
+    assert!((low + 3.0).abs() < 0.4, "bbd=1 takes {low:.2} dB at 100 Hz");
+    let sub = darkening_db(1.0, 50.0);
+    assert!((sub + 7.0).abs() < 0.5, "bbd=1 takes {sub:.2} dB at 50 Hz");
+    // Any amount is 3 dB down at its own corner: 10.4 kHz half way (a
+    // Juno's), or 0.45 of the engine's rate where that is lower.
+    for bbd in [0.3, 0.5, 0.8] {
+        let hz = chorus::bbd_lowpass_hz(bbd);
+        assert!(hz <= 0.45 * SAMPLE_RATE + 1.0 && hz <= 18000.0);
+        let g = darkening_db(bbd, hz);
+        assert!((g + 3.0).abs() < 0.4, "bbd={bbd} takes {g:.2} dB at its corner, {hz:.0} Hz");
     }
-    // Half way it is a Juno's: about 10 kHz, where the rate has room.
-    let half = wet_gain_db(0.5, 6000.0, 0.02);
-    assert!((-1.0..-0.2).contains(&half), "bbd=0.5, 6 kHz comes out {half:.2} dB");
+    if SAMPLE_RATE >= 44100.0 {
+        assert!((chorus::bbd_lowpass_hz(0.5) - 10392.0).abs() < 2.0);
+    }
     // More of it is darker, all the way up.
-    let mut last = 0.1;
+    let mut last = 0.0;
     for bbd in [0.1, 0.3, 0.5, 0.7, 1.0] {
-        let g = wet_gain_db(bbd, 8000.0, 0.02);
-        assert!(g < last, "bbd={bbd}: 8 kHz comes out {g:.2} dB, {last:.2} with less");
+        let g = darkening_db(bbd, 8000.0);
+        assert!(g < last, "bbd={bbd} takes {g:.2} dB at 8 kHz, {last:.2} with less");
         last = g;
     }
 }
@@ -393,6 +407,61 @@ fn bbd_rounds_loud_sound_and_never_gives_more_than_went_in() {
         }
         assert!(peak < 2.4 / bbd, "bbd={bbd}: a square of 8 came out at {peak}");
         assert!(peak < 8.0, "bbd={bbd}: more came out than went in ({peak})");
+    }
+}
+
+/// The part of the wet copy at `at` Hz for a sine of `amp` at `hz`, in dB
+/// against the sine.
+fn wet_part_db(bbd: f32, hz: f64, amp: f32, at: f64) -> f64 {
+    let mut c = Chorus::new();
+    c.set_mix(1.0);
+    c.set_depth_ms(0.0);
+    c.set_bbd(bbd);
+    let n = seconds(1.5);
+    let sr = SAMPLE_RATE as f64;
+    let (mut re, mut im, mut count) = (0.0f64, 0.0f64, 0usize);
+    for i in 0..n {
+        let y = c.process(amp * (core::f64::consts::TAU * hz / sr * i as f64).sin() as f32) as f64;
+        if i >= n - seconds(1.0) {
+            let w = core::f64::consts::TAU * at / sr * i as f64;
+            // A Hann window, so that a part between two bins is still read.
+            let win = 0.5 - 0.5 * (core::f64::consts::TAU * count as f64 / seconds(1.0) as f64).cos();
+            re += win * y * w.sin();
+            im += win * y * w.cos();
+            count += 1;
+        }
+    }
+    20.0 * (4.0 * (re * re + im * im).sqrt() / count as f64 / amp as f64).log10()
+}
+
+/// The soft ceiling runs at the engine's own rate, so what it makes past the
+/// top of the band folds back. It is a gentle curve behind a lowpass: for a
+/// 5 kHz partial at the level a loud pad has (-12 dBFS) the strongest thing
+/// it adds is 70 dB under it at 44.1 kHz (the third harmonic, in the band)
+/// and 52 dB under at 22.05 kHz (the same one, folded to 7 kHz); a full-scale
+/// sine up there, which no pad has, reaches -49 and -32 dB.
+#[test]
+fn what_the_soft_ceiling_folds_back_is_far_under_the_sound() {
+    let sr = SAMPLE_RATE as f64;
+    let fold = |hz: f64| {
+        let f = hz % sr;
+        if f > sr / 2.0 {
+            sr - f
+        } else {
+            f
+        }
+    };
+    for (amp, floor) in [(0.25f32, -48.0), (1.0, -24.0)] {
+        let mut worst = (f64::MIN, 0.0);
+        for k in [3.0, 5.0, 7.0, 9.0] {
+            let at = fold(5000.0 * k);
+            let db = wet_part_db(1.0, 5000.0, amp, at);
+            println!("5 kHz at {amp}: harmonic {k} lands at {at:.0} Hz, {db:.1} dB against the sine");
+            if db > worst.0 {
+                worst = (db, at);
+            }
+        }
+        assert!(worst.0 < floor, "at {amp} of full scale: {:.1} dB at {:.0} Hz", worst.0, worst.1);
     }
 }
 
