@@ -7,7 +7,7 @@
 //! same samples every time.
 
 use tatum_core::dsl;
-use tatum_core::graph::node::{port, NodeKind, NodeSpec, MAX_NODE_INPUTS};
+use tatum_core::graph::node::{port, BarClock, NodeKind, NodeSpec, MAX_NODE_INPUTS};
 use tatum_core::graph::voice::Instrument;
 use tatum_core::graph::GraphTemplate;
 use tatum_core::song_engine::SongEngine;
@@ -19,7 +19,7 @@ const NONE: [f32; MAX_NODE_INPUTS] = [0.0; MAX_NODE_INPUTS];
 /// samples after its instrument started.
 fn run(spec: NodeSpec, hit: u32, clock: u32, seconds: f32) -> Vec<f32> {
     let mut node = spec.instantiate();
-    node.strike(&spec, hit, clock);
+    node.strike(&spec, hit, clock, &BarClock::new());
     (0..(seconds * SAMPLE_RATE) as usize).map(|_| node.process(&NONE, 0)).collect()
 }
 
@@ -803,7 +803,7 @@ fn a_voice_that_was_not_run_is_put_back_on_the_curve() {
 fn pushed(density: f32, octaves: f32, hit: u32, seconds: f32) -> (usize, usize) {
     let spec = dust(density, 1.0, 0.0);
     let mut node = spec.instantiate();
-    node.strike(&spec, hit, 0);
+    node.strike(&spec, hit, 0, &BarClock::new());
     let mut mods = [0.0f32; port::COUNT];
     mods[port::RATE as usize] = octaves;
     let (mut n, mut pairs, mut last) = (0, 0, false);
@@ -866,7 +866,7 @@ fn the_longest_gap_of_the_slowest_dust_ends() {
     let mut long = 0;
     for hit in LONG_FIRST_GAPS {
         let mut node = spec.instantiate();
-        node.strike(&spec, hit, 0);
+        node.strike(&spec, hit, 0, &BarClock::new());
         let limit = (8.0 * mean) as usize + 2;
         let at = (0..limit).position(|_| node.process(&NONE, 0) != 0.0);
         let at = at.unwrap_or_else(|| panic!("note {hit} of dust(0.01hz) had not fired after {limit} samples"));
