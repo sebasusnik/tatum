@@ -180,7 +180,7 @@ impl Parser {
                     let mut plock =
                         if matches!(self.peek(), Token::LParen) { self.parse_plock_params() } else { PLock::default() };
                     plock.probability = chance;
-                    current_row.push(Step::Chord(ChordStep { notes, velocity, plock }));
+                    current_row.push(Step::Chord(ChordStep { notes, velocity, plock, bare_symbol: None }));
                 }
                 // `<B4 C#5 D5>` -- notes in sequence inside one step. The
                 // closing `>` lexes as Arrow; a routing chain never appears in
@@ -543,7 +543,8 @@ impl Parser {
     /// After a chord symbol: optional `/octave`, `:velocity`, `(plocks)`.
     fn chord_symbol_step(&mut self, symbol: &str) -> Option<Step> {
         let mut octave = 3u8;
-        if matches!(self.peek(), Token::Slash) {
+        let has_octave = matches!(self.peek(), Token::Slash);
+        if has_octave {
             self.advance();
             match self.peek().clone() {
                 Token::Number(n) if (0.0..=8.0).contains(&n) => {
@@ -573,7 +574,13 @@ impl Parser {
             .into_iter()
             .map(|m| NoteStep { note: NoteRef::Midi(m), velocity: None, plock: PLock::default(), slide: false })
             .collect();
-        Some(Step::Chord(ChordStep { notes, velocity, plock }))
+        // `E7` or `Eb9` with no octave after it is also a note of the top
+        // octaves; the lint asks whether the pattern meant that.
+        let ambiguous = !has_octave
+            && symbol.chars().skip(1).all(|c| c.is_ascii_digit() || c == '#' || c == 'b')
+            && crate::dsl::compiler::note_in_midi_range(symbol);
+        let bare_symbol = if ambiguous { Some(String::from(symbol)) } else { None };
+        Some(Step::Chord(ChordStep { notes, velocity, plock, bare_symbol }))
     }
 
     /// Parse per-step parameter locks: `(cutoff=80, edepth=5000, res=0.8, gate=0.4)`
@@ -596,7 +603,19 @@ impl Parser {
                         match name.as_str() {
                             "cutoff" => plock.cutoff = Some(val),
                             "edepth" => plock.env_depth = Some(val),
-                            "res" => plock.resonance = Some(val),
+                            "res" => {
+                                // The resonance of every filter a lock reaches is 0..1;
+                                // out of it, the filter clamped it without a word.
+                                if !(0.0..=1.0).contains(&val) {
+                                    let sp = self.tokens[saved_pos].clone();
+                                    self.errors.push(ParseError {
+                                        line: sp.line,
+                                        col: sp.col,
+                                        message: format!("step lock res = {} is out of range (0..1)", val),
+                                    });
+                                }
+                                plock.resonance = Some(val)
+                            }
                             "gate" => plock.gate = Some(val),
                             other => {
                                 let sp = self.tokens[saved_pos].clone();
