@@ -46,7 +46,8 @@ const FIRST: &[&str] = &[
 ];
 
 /// Parameters a knob reaches on a node of a chain, the ones `auto` sweeps.
-const NODE_PARAMS: &[&str] = &["cutoff", "drive", "tilt", "eq_low", "eq_mid", "eq_high", "gain", "comp_threshold"];
+const NODE_PARAMS: &[&str] =
+    &["cutoff", "drive", "tilt", "eq_low", "eq_mid", "eq_high", "gain", "comp_threshold", "morph"];
 
 /// Everything a knob can be put on for `track`, the likeliest first.
 pub fn targets(song: &Song, track: &str) -> Vec<Target> {
@@ -305,5 +306,17 @@ mod tests {
         assert!(t.contains(&"acid level".to_string()));
         assert!(t.contains(&"acid lp cutoff".to_string()));
         assert!(t.contains(&"acid lp wet".to_string()));
+    }
+
+    #[test]
+    fn an_svf_in_the_chain_offers_its_morph() {
+        let song = tatum_core::dsl::parse(
+            "module bass acid { cutoff 500hz }\npattern p { 1 - - - }\n\
+             track acid { play p using acid out > svf(900hz, 0.4) as f > master }\n",
+        )
+        .unwrap();
+        let t: Vec<String> = targets(&song, "acid").into_iter().map(|t| t.words).collect();
+        assert!(t.contains(&"acid f cutoff".to_string()));
+        assert!(t.contains(&"acid f morph".to_string()), "{t:?}");
     }
 }

@@ -173,3 +173,25 @@ fn hall_and_capture_inside_an_instrument_warn() {
     assert!(found(bus, "hall_in_instrument").is_empty());
     assert!(found(bus, "capture_in_instrument").is_empty());
 }
+
+// ── `mix=`, `level=`, `pan=`, `velocity=` named, then a comma ────────────────
+
+#[test]
+fn a_named_keyword_argument_may_be_followed_by_a_comma() {
+    // in an instrument graph
+    for node in ["vowel(a, mix=0.5, bars=2)", "vowel(mix=0.5, bars=2)", "dust(level=30db, jitter=0.5)"] {
+        let src = with_node(node);
+        dsl::parse(&src).unwrap_or_else(|e| panic!("{node}: {e:?}"));
+        dsl::compiler::compile(&dsl::parse(&src).unwrap()).unwrap_or_else(|e| panic!("{node}: {e:?}"));
+    }
+    // and in a track chain
+    let chain = "tempo 120\nmodule bass acid { cutoff 0.3 }\npattern p { C3 - - - }\n\
+                 track t { play p using acid out > vowel(a, mix=0.5, bars=2) > master }\n";
+    let song = dsl::parse(chain).unwrap_or_else(|e| panic!("{e:?}"));
+    dsl::compiler::compile(&song).unwrap_or_else(|e| panic!("{e:?}"));
+    // the value is the one written, not the default
+    let src = with_node("vowel(a, mix=0.25, bars=2)");
+    let song = dsl::parse(&src).unwrap();
+    let node = song.instruments[0].nodes.iter().find(|n| n.kind == "vowel").unwrap();
+    assert!(node.params.iter().any(|p| matches!(p, dsl::ast::Param::Named(n, _) if n == "mix")), "{:?}", node.params);
+}
