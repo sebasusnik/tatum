@@ -154,6 +154,18 @@ impl Drift {
         }
     }
 
+    /// Start somewhere else in every cycle, drawn from `turn`: what a `tape`
+    /// inside an instrument does for each note, so they are not all bent
+    /// along one curve.
+    pub(crate) fn start_at(&mut self, turn: &mut Rng) {
+        let mut draw = || TWO_PI * turn.next_f32().clamp(0.0, 0.999);
+        self.wow_phase = draw();
+        self.wow_drift_phase = draw();
+        for phase in self.flutter_phase.iter_mut() {
+            *phase = draw();
+        }
+    }
+
     #[inline]
     fn advance(phase: &mut f32, inc: f32) {
         *phase += inc;

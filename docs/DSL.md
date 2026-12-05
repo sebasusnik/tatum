@@ -608,8 +608,13 @@ own, and one that is written keeps its value whatever the knob says.
   Left and right are carried by one tape, so they drift together, and apart only by half
   a percent of the swing: enough for a mono sound to breathe between the speakers (what
   is not shared is 25 dB under the sound at 60%), too little to cost the mono sum more
-  than 0.05 dB. With them the node is late by the swing: 0.6 ms at 60%, 3.7 ms at
-  `wow=1`. `wow=0, flutter=0` holds the transport still.
+  than 0.05 dB. `wow=0, flutter=0` holds the transport still.
+- **It is late** by the transport's swing, and nothing in the song makes up for it:
+  0.3 ms at 30%, 0.6 ms at 60%, 1 ms at 100%, 3.7 ms at `wow=1` (0.1 ms with `wow=0,
+  flutter=0`). On the master that is nothing. On one track or bus, that part is that
+  late against the rest of the song: a kick and its sub layer on another track drift
+  0.3 to 1 ms apart, and two layers of one sound with a `tape(60%)` on one of them comb
+  from about 800 Hz. Put the tape where both layers pass, or hold the transport still.
 - **Hiss** is written in dB under the signal, not under full scale: it stands that far
   under the peaks the signal has had over the last seconds, so it is the same hiss on a
   quiet track and a loud bus, and whatever the song is levelled to afterwards. It is the
@@ -617,8 +622,10 @@ own, and one that is written keeps its value whatever the knob says.
   bus or master the node stands in (and its own name, `as deck`), not from its place in
   the chain. It stays between notes, as a machine's does, and is shut once the signal
   has fallen as far under its own peaks as the hiss stands: after a note ends it is gone
-  in half a second, and the node is at exact zero within a second and a half (the low
-  cut rings that long; longer with `low=` under 10 Hz). Silence in is silence out, so a
+  in half a second, and the node is at exact zero within a second and a half at every
+  setting of the knob (the low cut rings that long; longer with `low=` under 10 Hz).
+  After silence the next sound finds a machine that has heard nothing: its hiss goes by
+  that sound's level, not by what played before. Silence in is silence out, so a
   track with a tape goes quiet and is skipped like any other. It is real hiss, far under
   the sound: at -60 dB it is not what fills the space between a pad's partials. For that
   much air, write it: `hiss=-30db`.
@@ -631,14 +638,29 @@ A pad through a tired machine: the Juno's slow chorus, then the tape. The chorus
 each side against the other; the tape then rounds the sum, takes the top off at 9.7 kHz,
 lets the whole of it drift by a few cents and lays a hiss under it. On the master,
 `master { in > tape(30%) > out }` is the path of a whole record; before a `glue`, not
-after it. `wet=` blends with the sound as late as the machine at rest, so half of it is
-no comb; with wow on, the two halves drift against each other like a slow, shallow
-chorus.
+after it.
+
+`wet=` under 1 blends the tape's colour with the clean sound: the ceiling, the band and
+the hiss are mixed in by that much, and the transport carries both, so there is no comb
+at any `wet` (half and half with the wow at its most, a sine stays within 0.4 dB of its
+level). The wow and flutter are therefore whole at any `wet` above 0, and the lateness
+too: for less drift write `wow=` and `flutter=`. Turned while it plays (a knob, a pad,
+`auto ... wet`), a tape comes in and goes out without a step: leaving `wet` 0 it first
+runs for as long as it is late, then the sound crosses to its late copy in 5 ms, then
+the colour comes up in 10 ms. With `wow=1` that crossing is between a sound and itself
+4 ms later, and a low note dips for those 5 ms.
 
 Inside an instrument every voice has a machine of its own, started with the note: the
-notes of a chord do not push each other into the ceiling, and each has its own hiss. For
-one machine over the whole part, put it on the track's chain. It costs about two and a
-half times a `saturate`: 72 ns a stereo sample, a third of a percent of one core.
+notes of a chord do not push each other into the ceiling, each has its own hiss, and
+each finds the wow at a place of its own in its turn, so the notes are not all bent
+along one curve. A voice ends with its envelope, so there the hiss does not stay between
+notes: it follows the note down and ends with it (50 dB under the note at its last
+sample with `hiss=-20db`). For one machine over the whole part, and a hiss that stays,
+put it on the track's chain.
+
+It costs about 2.8 times a `saturate`: 80 ns a stereo sample at 44.1 kHz (84 with a
+`wet=` under 1), a third of a percent of one core, on a chain. Inside an instrument that
+is for every sounding voice, and each voice holds 6.5 KB for it.
 
 ### Finishing the master
 

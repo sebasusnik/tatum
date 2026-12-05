@@ -2287,6 +2287,18 @@ impl NodeKind {
         }
     }
 
+    /// How many samples late a node is when that is more than a chain's
+    /// crossing can take for nothing: a `tape`, whose read point rests a
+    /// swing behind (0.3 to 4 ms). 0 for every other node, the few samples of
+    /// a `saturate` among them.
+    #[inline]
+    pub fn latency(&self) -> u32 {
+        match self {
+            NodeKind::Tape(t) => t.latency(),
+            _ => 0,
+        }
+    }
+
     /// Process one sample. Reads from `inputs` (gathered from connected nodes).
     #[inline]
     pub fn process(&mut self, inputs: &[f32; MAX_NODE_INPUTS], input_count: u8) -> f32 {

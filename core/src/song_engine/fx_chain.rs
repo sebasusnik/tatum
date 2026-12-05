@@ -57,6 +57,15 @@ pub(super) struct FxChain {
     /// For the same nodes: how many samples the wet has been at nothing with
     /// the dry side still the late copy. See `LATE_REST`.
     rested: Vec<u32>,
+    /// For a node that is late by more than a few samples (a `tape`: see
+    /// `NodeKind::latency`): above 0 while it comes out of bypass. It was
+    /// cleared going in, so for as long as it is late nothing comes out of
+    /// it, wet or dry: it is run that long with the sound passing as it is
+    /// (counted down to 1), then its dry side crosses to the late copy, and
+    /// only then (0) does the wet start up. Without this the crossing was to
+    /// a line still empty, and the sound arrived in it as a step.
+    /// 0 for every other kind of node, always.
+    arming: Vec<u32>,
 }
 
 impl FxChain {
@@ -72,7 +81,8 @@ impl FxChain {
         // yet for its dry side to cross over.
         let late = nodes.iter().zip(&wet).map(|(n, w)| if n.is_late() && *w > 0.0 { 1.0 } else { 0.0 }).collect();
         let rested = alloc::vec![0; nodes.len()];
-        Self { nodes, steps: steps.to_vec(), target: wet.clone(), wet, bypassed, late, rested }
+        let arming = alloc::vec![0; nodes.len()];
+        Self { nodes, steps: steps.to_vec(), target: wet.clone(), wet, bypassed, late, rested, arming }
     }
 
     /// Set one node's dry/wet by position. Returns false if there is no such
@@ -85,6 +95,10 @@ impl FxChain {
         if *slot > 0.0 && self.bypassed[idx] {
             self.bypassed[idx] = false;
             self.wet[idx] = 0.0;
+            self.arming[idx] = match self.nodes[idx].latency() {
+                0 => 0,
+                samples => samples + 1,
+            };
         }
         true
     }
@@ -96,7 +110,11 @@ impl FxChain {
         let mut vr = r;
         for (i, node) in self.nodes.iter_mut().enumerate() {
             let target = self.target[i];
-            if self.wet[i] != target {
+            if target <= 0.0 {
+                self.arming[i] = 0;
+            }
+            let arming = self.arming[i] > 0;
+            if self.wet[i] != target && !arming {
                 let d = target - self.wet[i];
                 self.wet[i] = if d.abs() <= WET_STEP { target } else { self.wet[i] + WET_STEP * d.signum() };
             }
@@ -107,7 +125,7 @@ impl FxChain {
             // is cleared, so it does not resume with a stale burst.
             // A late node on its way into bypass runs on with no wet until
             // it has rested and its dry side is back on the sound itself.
-            if wet <= 0.0 && self.late[i] <= 0.0 {
+            if wet <= 0.0 && self.late[i] <= 0.0 && !arming {
                 if target <= 0.0 && !self.bypassed[i] {
                     node.reset();
                     self.bypassed[i] = true;
@@ -118,6 +136,10 @@ impl FxChain {
                 g.hear(l, r);
             }
             let (wl, wr) = node.process_stereo(vl, vr);
+            if self.arming[i] > 1 {
+                self.arming[i] -= 1;
+                continue;
+            }
             if wet >= 1.0 {
                 (vl, vr) = (wl, wr);
                 // Fully wet there is no dry side: when the wet comes down
@@ -128,7 +150,7 @@ impl FxChain {
                 }
             } else {
                 if let Some((ll, lr)) = node.late_dry() {
-                    let by = if wet > 0.0 {
+                    let by = if wet > 0.0 || arming {
                         self.rested[i] = 0;
                         self.late[i] + LATE_STEP
                     } else if self.late[i] >= 1.0 && self.rested[i] < LATE_REST {
@@ -140,6 +162,9 @@ impl FxChain {
                     };
                     let by = by.clamp(0.0, 1.0);
                     self.late[i] = by;
+                    if by >= 1.0 {
+                        self.arming[i] = 0;
+                    }
                     // A smooth step, so the crossing has no corner at its ends.
                     let by = by * by * (3.0 - 2.0 * by);
                     (vl, vr) = (vl + (ll - vl) * by, vr + (lr - vr) * by);

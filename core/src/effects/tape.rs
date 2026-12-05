@@ -61,23 +61,6 @@ impl Settings {
         }
         s
     }
-
-    /// Turn one of them. `amount` takes with it every argument not written.
-    fn set(&mut self, name: &str, value: f32) -> bool {
-        if name == "amount" {
-            self.amount = math::clamp(value, 0.0, 1.0);
-            for i in 0..ARGS.len() {
-                if self.written & (1 << i) == 0 {
-                    self.values[i] = Self::follow(self.amount, i);
-                }
-            }
-            return true;
-        }
-        let Some(i) = ARGS.iter().position(|a| *a == name) else { return false };
-        self.values[i] = value;
-        self.written |= 1 << i;
-        true
-    }
 }
 
 /// The line the transport reads: the furthest the wow and flutter swing
@@ -108,9 +91,9 @@ const TILT: f32 = 0.7;
 const HISS_UNIT: f32 = 1.907;
 /// Under this the signal is nothing (-120 dB), whatever the hiss is set to.
 const NOTHING: f32 = 1.0e-6;
-/// Samples the resting place of the read point moves in one, when the wow
-/// or the flutter is turned while it plays.
-const GLIDE: f32 = 1.0 / 64.0;
+/// Inside an instrument the level the hiss stands under falls with the note,
+/// in this many seconds, instead of staying for the next one.
+const VOICE_SINK: f32 = 0.03;
 
 fn warp(hz: f32) -> f32 {
     let w = core::f32::consts::PI * hz.min(0.45 * SAMPLE_RATE) / SAMPLE_RATE;
@@ -170,13 +153,13 @@ pub struct Tape {
     shaped: [Shaped; 2],
     pre: [f32; 2],
     de: [f32; 2],
-    // The transport: what was recorded, and the sound as it came in, as late.
+    // The transport: what was recorded, and the sound as it came in, on a
+    // line of its own that the same read point plays.
     line: [[f32; LINE]; 2],
     dry: [[f32; LINE]; 2],
     de_dry: [f32; 2],
     pos: usize,
-    dry_asked: bool,
-    dry_holds: bool,
+    read: [(usize, f32); 2],
     drift: [Drift; 2],
     from: [f32; 2],
     to: [f32; 2],
@@ -184,8 +167,6 @@ pub struct Tape {
     /// The swings, in samples.
     wow: f32,
     flutter: f32,
-    centre: f32,
-    centre_to: f32,
     rest: (usize, f32),
     // The head.
     low: [Svf; 2],
@@ -221,16 +202,13 @@ impl Tape {
             dry: [[0.0; LINE]; 2],
             de_dry: [0.0; 2],
             pos: 0,
-            dry_asked: false,
-            dry_holds: false,
+            read: [(MIN_MOD_DELAY, 0.0); 2],
             drift: [Drift::new(0), Drift::new(1)],
             from: [0.0; 2],
             to: [0.0; 2],
             tick: 0,
             wow: 0.0,
             flutter: 0.0,
-            centre: 0.0,
-            centre_to: 0.0,
             rest: (MIN_MOD_DELAY, 0.0),
             low: [Svf::default(); 2],
             top: [Svf::default(); 2],
@@ -257,8 +235,7 @@ impl Tape {
             ],
         };
         t.apply();
-        t.centre = t.centre_to;
-        t.strike(0);
+        t.seed_hiss(0);
         t
     }
 
@@ -275,28 +252,38 @@ impl Tape {
         self.wow = math::clamp(wow, 0.0, 1.0) * WOW_SECONDS * SAMPLE_RATE;
         self.flutter = math::clamp(flutter, 0.0, 1.0) * FLUTTER_SECONDS * SAMPLE_RATE;
         let swing = (self.wow + 3.0 * self.flutter) * (1.0 + STEREO);
-        self.centre_to = (MIN_MOD_DELAY as f32 + math::floor(swing) + 1.0).min((LINE / 2 - 2) as f32);
+        self.rest = ((MIN_MOD_DELAY + swing as usize + 1).min(LINE / 2 - 2), 0.0);
         let ratio = if hiss > HISS_OFF_DB { math::pow(10.0, hiss.min(0.0) / 20.0) } else { 0.0 };
         self.hiss = ratio * HISS_UNIT * math::sqrt(SAMPLE_RATE / 44_100.0);
         self.shut = math::clamp(ratio, 1.0e-5, 0.1);
     }
 
-    /// Turn `amount` or one of `ARGS` while it plays. Nothing in the engine
-    /// calls this yet: a knob or an `auto` reaches a chain node's `wet`, and
-    /// a tape's `drive` must not answer to the `drive` meant for a `saturate`
-    /// further down the chain.
-    pub fn set_named(&mut self, name: &str, value: f32) -> bool {
-        let known = self.set.set(name, value);
-        if known {
-            self.apply();
-        }
-        known
+    /// How many samples late what comes out is, at the most: where the read
+    /// point rests, and the way up to four times the rate and down again.
+    pub fn latency(&self) -> u32 {
+        self.rest.0 as u32 + 8
     }
 
-    /// Which note of its instrument this is, inside a voice: each gets a
-    /// hiss of its own, so a chord's do not add up as one.
-    pub fn strike(&mut self, hit: u32) {
+    fn seed_hiss(&mut self, hit: u32) {
         self.rng = [Rng::new(stir(self.seed, hit)), Rng::new(stir(self.seed ^ 0x7A9E_0001, hit))];
+    }
+
+    /// Which note of its instrument this is, inside a voice, told as the
+    /// note starts: each gets a hiss of its own, so a chord's do not add up
+    /// as one, and finds the transport at a place of its own in its turn, so
+    /// the notes are not all bent along one curve. And the hiss of a voice
+    /// goes down with its note: the voice ends with its envelope, and a hiss
+    /// that stayed as a machine's does would be cut off there.
+    pub fn strike(&mut self, hit: u32) {
+        self.seed_hiss(hit);
+        let mut turn = Rng::new(stir(self.seed ^ 0x51ED_0003, hit));
+        for d in self.drift.iter_mut() {
+            d.start_at(&mut turn);
+        }
+        self.rates[2] = per_sample(VOICE_SINK);
+        // The read point starts where the transport is, not on its way there.
+        self.tick = 0;
+        self.to = self.swing();
     }
 
     /// As new, in place.
@@ -322,28 +309,18 @@ impl Tape {
     /// the fraction of one more.
     #[inline]
     fn reads(&mut self) -> [(usize, f32); 2] {
-        if self.centre != self.centre_to {
-            self.centre += math::clamp(self.centre_to - self.centre, -GLIDE, GLIDE);
-        }
-        let whole = math::floor(self.centre);
-        self.rest = (whole as usize, self.centre - whole);
         if self.wow == 0.0 && self.flutter == 0.0 && self.to == [0.0; 2] && self.from == [0.0; 2] {
             return [self.rest; 2];
         }
         if self.tick == 0 {
             self.from = self.to;
-            let (rate, on) = (SAMPLE_RATE / CONTROL as f32, self.flutter > 0.0);
-            let (w0, f0) = self.drift[0].next(rate, on);
-            let (w1, f1) = self.drift[1].next(rate, on);
-            let both = w0 * self.wow + f0 * self.flutter;
-            let apart = STEREO * (w1 * self.wow + f1 * self.flutter);
-            self.to = [both + apart, both - apart];
+            self.to = self.swing();
         }
         let k = self.tick as f32 / CONTROL as f32;
         self.tick = (self.tick + 1) % CONTROL;
         let mut out = [(0, 0.0); 2];
         for c in 0..2 {
-            let at = self.centre + self.from[c] + (self.to[c] - self.from[c]) * k;
+            let at = self.rest.0 as f32 + self.from[c] + (self.to[c] - self.from[c]) * k;
             let whole = math::floor(at);
             out[c] = if whole < MIN_MOD_DELAY as f32 {
                 (MIN_MOD_DELAY, 0.0)
@@ -354,6 +331,17 @@ impl Tape {
             };
         }
         out
+    }
+
+    /// How far from its rest each side's read point is, in samples, one
+    /// control step on.
+    fn swing(&mut self) -> [f32; 2] {
+        let (rate, on) = (SAMPLE_RATE / CONTROL as f32, self.flutter > 0.0);
+        let (w0, f0) = self.drift[0].next(rate, on);
+        let (w1, f1) = self.drift[1].next(rate, on);
+        let both = w0 * self.wow + f0 * self.flutter;
+        let apart = STEREO * (w1 * self.wow + f1 * self.flutter);
+        [both + apart, both - apart]
     }
 
     /// The hiss of this sample, a side, under a signal at `level`.
@@ -370,6 +358,13 @@ impl Tape {
         self.gate = math::clamp(self.gate + if open { up } else { -down }, 0.0, 1.0);
         if self.gate <= 0.0 {
             self.tilt = [0.0; 2];
+            // Shut, and nothing coming in: the next sound finds a machine
+            // that has heard nothing, not the level of what played before.
+            // (A track that sleeps is not run, and the level would not sink
+            // in its sleep: it woke to the hiss of its last loud note.)
+            if self.fast <= NOTHING {
+                self.held = 0.0;
+            }
             return [0.0; 2];
         }
         let amp = self.hiss * self.held * self.gate * self.gate;
@@ -409,23 +404,31 @@ impl Tape {
             self.shaped[c].run(lifted, |v| v)
         };
         let y = Self::decode(&mut self.de[c], y, self.emphasis, self.back);
+        let dry = Self::decode(&mut self.de_dry[c], self.shaped[c].dry(), self.emphasis, self.back);
+        // With nothing going in, the way down from four times the rate does
+        // not come to rest by itself: it is left turning over the smallest
+        // numbers there are. Taken to zero whole, both ways down together.
+        let (y, dry) = if lifted == 0.0 && math::abs(y) + math::abs(dry) < 1.0e-20 {
+            if y != 0.0 || dry != 0.0 {
+                self.shaped[c].reset();
+            }
+            (0.0, 0.0)
+        } else {
+            (y, dry)
+        };
         let played = Delay::read_cubic(&self.line[c], self.pos, read);
         self.line[c][self.pos] = y;
+        // The sound as it came in goes onto a line of its own, every sample:
+        // a blend that starts finds it there.
+        self.dry[c][self.pos] = dry;
         let (_, over) = self.low[c].run(played);
         self.top[c].run(over + hiss).0
     }
 
-    /// The dry line is only written while a blend asks for it; left alone it
-    /// would come back with what it held then.
     #[inline]
-    fn step(&mut self) {
+    fn step(&mut self, reads: [(usize, f32); 2]) {
         self.pos = (self.pos + 1) % LINE;
-        if !self.dry_asked && self.dry_holds {
-            self.dry = [[0.0; LINE]; 2];
-            self.de_dry = [0.0; 2];
-            self.dry_holds = false;
-        }
-        self.dry_asked = false;
+        self.read = reads;
     }
 
     /// One channel: the left of `process_stereo`.
@@ -434,7 +437,7 @@ impl Tape {
         let hiss = self.hisses(self.held_level(math::abs(x)));
         let reads = self.reads();
         let out = self.side(0, x, reads[0], hiss[0]);
-        self.step();
+        self.step(reads);
         out
     }
 
@@ -443,24 +446,18 @@ impl Tape {
         let hiss = self.hisses(self.held_level(math::abs(l).max(math::abs(r))));
         let reads = self.reads();
         let out = (self.side(0, l, reads[0], hiss[0]), self.side(1, r, reads[1], hiss[1]));
-        self.step();
+        self.step(reads);
         out
     }
 
-    /// What `process_stereo` was last given, as late as what it returned
-    /// when the transport stands still: what a dry/wet blend takes for the
-    /// dry, so that the two do not comb.
+    /// What `process_stereo` was last given, played by the transport as what
+    /// it returned was: as late, and bent by the same wow and flutter. It is
+    /// what a dry/wet blend takes for the dry, so the two never comb: a blend
+    /// is the tape's colour (ceiling, head, hiss) against the clean sound,
+    /// and the transport carries both.
     #[inline]
     pub fn dry_stereo(&mut self) -> (f32, f32) {
         let at = (self.pos + LINE - 1) % LINE;
-        let mut out = [0.0; 2];
-        for c in 0..2 {
-            let x = Self::decode(&mut self.de_dry[c], self.shaped[c].dry(), self.emphasis, self.back);
-            out[c] = Delay::read_cubic(&self.dry[c], at, self.rest);
-            self.dry[c][at] = x;
-        }
-        self.dry_asked = true;
-        self.dry_holds = true;
-        (out[0], out[1])
+        (Delay::read_cubic(&self.dry[0], at, self.read[0]), Delay::read_cubic(&self.dry[1], at, self.read[1]))
     }
 }

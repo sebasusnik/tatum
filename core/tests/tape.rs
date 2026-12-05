@@ -384,64 +384,329 @@ fn the_hiss_keeps_to_its_track_whatever_stands_in_front() {
     assert!(plain != labelled, "a tape's name is not what its hiss is drawn from");
 }
 
-/// `amount` is one knob for the whole: turned while it plays it takes with
-/// it every argument that was not written, and leaves the written ones.
+/// `amount` is one knob for the whole: it gives every argument that is not
+/// written its value, and leaves the written ones.
 #[test]
 fn amount_moves_what_is_not_written() {
     let x = noise(seconds(0.5), 5);
     let run = |t: &mut Tape| x.iter().map(|v| t.process(*v * 0.3)).collect::<Vec<f32>>();
-    let mut turned = Tape::new(Settings::new(0.2, [None, None, None, Some(0.0), Some(0.0), None]), 7);
-    assert!(turned.set_named("amount", 0.9) && !turned.set_named("size", 0.5));
-    let mut written = Tape::new(Settings::new(0.9, [None, None, None, Some(0.0), Some(0.0), None]), 7);
-    assert!(run(&mut turned) == run(&mut written), "amount turned to 0.9 is not tape(0.9)");
-    let mut held = Tape::new(Settings::new(0.2, [Some(0.0), None, None, Some(0.0), Some(0.0), None]), 7);
-    held.set_named("amount", 0.9);
-    let mut same = Tape::new(Settings::new(0.9, [Some(0.0), None, None, Some(0.0), Some(0.0), None]), 7);
-    let (a, b) = (run(&mut held), run(&mut same));
-    assert!(a == b && a != run(&mut Tape::new(Settings::new(0.9, [None; 6]), 7)), "a written drive followed the knob");
+    let (low, high) = (Settings::new(0.2, [None; 6]), Settings::new(0.9, [None; 6]));
+    for i in 0..6 {
+        assert_eq!(high.values[i], Settings::follow(0.9, i));
+        assert!(high.values[i] != low.values[i], "argument {i} does not follow the knob");
+    }
+    let held = Settings::new(0.9, [Some(0.0), None, None, Some(0.0), Some(0.0), None]);
+    assert_eq!((held.values[0], held.values[3], held.values[1]), (0.0, 0.0, high.values[1]));
+    let (a, b) = (run(&mut Tape::new(held, 7)), run(&mut Tape::new(high, 7)));
+    assert!(a != b && a == run(&mut Tape::new(held, 7)), "a written drive followed the knob");
 }
 
-/// A `wet=` under 1 blends with the sound as late as the tape, not with the
-/// sound as it went in: half and half, a 6.4 kHz sine keeps its level with
-/// the transport still, where the two as they are would comb.
+/// The worst 50 ms of a quiet sine through a tape blended half and half,
+/// against the sine, in dB, over 6 s: with the node's own dry side, or with
+/// the sound as it went in.
+fn worst_half_wet(amount: f32, parts: &[(usize, f32)], hz: f32, own: bool) -> f64 {
+    let mut written = [None, None, None, None, None, Some(-100.0)];
+    for (i, v) in parts {
+        written[*i] = Some(*v);
+    }
+    let mut node = NodeSpec::Tape { set: Settings::new(amount, written), seed: 7 }.instantiate();
+    assert!(node.is_late());
+    let mut blend = Vec::new();
+    for v in sine(hz, 0.01, seconds(6.0)) {
+        let (wet, _) = node.process_stereo(v, v);
+        let (dry, _) = node.late_dry().expect("a tape has a dry side of its own");
+        blend.push(0.5 * (wet + if own { dry } else { v }));
+    }
+    // By its level, not by what is left at `hz`: the wow moves the sine off it.
+    blend[seconds(0.5)..]
+        .chunks_exact(seconds(0.05))
+        .map(|c| db(rms(c) * std::f64::consts::SQRT_2 / 0.01))
+        .fold(f64::MAX, f64::min)
+}
+
+/// A `wet=` under 1 blends the tape's colour with the clean sound, and the
+/// transport carries both: with the wow and flutter where the knob puts
+/// them, and at their most, a sine half wet never falls into a notch. (With
+/// the dry side standing still while the wet swings it was a flanger: 30 dB
+/// notches from 440 Hz up at `tape(100%, wet=0.5)`.) The frequencies are the
+/// ones those notches were deepest at.
 #[test]
-fn a_dry_wet_blend_does_not_comb() {
+fn a_dry_wet_blend_does_not_comb_with_the_wow_on() {
+    let top = 0.4 * SAMPLE_RATE;
+    for (amount, parts, hz) in [
+        (0.3, &[][..], 2100.0f32),
+        (0.6, &[][..], 1070.0),
+        (0.6, &[][..], 4000.0),
+        (1.0, &[][..], 550.0),
+        (1.0, &[][..], 2000.0),
+        (0.3, &[(WOW, 1.0)][..], 143.0),
+        (0.6, &[(WOW, 1.0), (FLUTTER, 1.0)][..], 437.0),
+        (0.6, &[(WOW, 1.0), (FLUTTER, 1.0)][..], 3000.0),
+    ] {
+        let hz = hz.min(top);
+        let worst = worst_half_wet(amount, parts, hz, true);
+        let raw = worst_half_wet(amount, parts, hz, false);
+        println!(
+            "tape({amount}, {parts:?}, wet=0.5) at {hz} Hz: worst 50 ms {worst:+.2} dB (dry standing still: {raw:+.1})"
+        );
+        assert!(worst > -3.0, "tape({amount}, {parts:?}, wet=0.5): {hz} Hz falls to {worst:+.1} dB");
+        assert!(raw < -6.0, "tape({amount}, {parts:?}): the test would not see a comb at {hz} Hz: {raw:+.1} dB");
+    }
+    // The transport still, the two are in step as well: a sine keeps its level.
     let spec = NodeSpec::Tape { set: Settings::new(0.0, OFF), seed: 7 };
-    assert!(spec.instantiate().is_late());
     let from = seconds(0.25);
-    let (mut worst, mut deepest) = (0.0f64, 0.0f64);
+    let mut worst = 0.0f64;
     for step in 3..9 {
         let hz = step as f32 * 0.025 * SAMPLE_RATE;
         let mut node = spec.instantiate();
-        let (mut blend, mut raw) = (Vec::new(), Vec::new());
+        let mut blend = Vec::new();
         for v in sine(hz, 0.3, seconds(0.5)) {
             let (wet, _) = node.process_stereo(v, v);
-            let (dry, _) = node.late_dry().expect("a tape has a late dry side");
-            blend.push(0.5 * (wet + dry));
-            raw.push(0.5 * (wet + v));
+            blend.push(0.5 * (wet + node.late_dry().unwrap().0));
         }
         worst = worst.max(db(amp_at(&blend[from..], hz) / 0.3).abs());
-        deepest = deepest.min(db(amp_at(&raw[from..], hz) / 0.3));
     }
-    assert!(worst < 0.1, "half wet, a sine is up to {worst:.2} dB from its level");
-    assert!(deepest < -6.0, "the test would not see a comb: {deepest:+.2} dB");
-    // And with the wow at its most the dry side is where the tape rests.
-    let mut t = only(0.0, &[(WOW, 1.0)]);
-    let mut apart = 0.0f64;
-    let x = sine(60.0, 0.3, seconds(4.0));
-    let mut wets = Vec::new();
-    let mut dries = Vec::new();
-    for v in &x {
-        wets.push(t.process_stereo(*v, *v).0);
-        dries.push(t.dry_stereo().0);
+    assert!(worst < 0.1, "half wet with the transport still, a sine is up to {worst:.2} dB from its level");
+}
+
+const HELD: &str = r#"
+tempo 120
+instrument tone {
+  osc sine(110) as a
+  a > adsr(0.01, 0.1, 1.0, 0.05) as amp
+  amp > out
+}
+pattern rests { . . . . }
+track keys { play rests using tone level 0.5 out > CHAIN > master }
+"#;
+
+/// A held note through `chain` with its first node's wet turned from
+/// `from` to `to`: the largest step from one sample to the next in the 0.4 s
+/// after the turn, and the largest bend (second difference), each against
+/// the larger of what the note has standing at either end; and the lowest
+/// the note's level falls through the turn (over a period of it at a time),
+/// against the lower of its level at either end.
+fn turn(chain: &str, from: f32, to: f32) -> (f64, f64, f64) {
+    let mut e = SongEngine::from_source(&HELD.replace("CHAIN", chain)).unwrap_or_else(|e| panic!("{e}"));
+    e.start();
+    assert!(e.set_node_wet(0, 0, from));
+    let (mut l, mut r) = ([0.0f32; BLOCK_SIZE], [0.0f32; BLOCK_SIZE]);
+    let mut run = |e: &mut SongEngine, s: f32| {
+        let mut out = Vec::new();
+        for _ in 0..(s * SAMPLE_RATE / BLOCK_SIZE as f32) as usize {
+            e.process_block_stereo(&mut l, &mut r);
+            out.extend_from_slice(&l);
+        }
+        out
+    };
+    e.live_note_on(0, 45, 0.9);
+    let before = run(&mut e, 1.0);
+    assert!(e.set_node_wet(0, 0, to));
+    let during = run(&mut e, 0.4);
+    let after = run(&mut e, 0.3);
+    let step = |y: &[f32]| y.windows(2).map(|w| (w[1] - w[0]).abs() as f64).fold(0.0, f64::max);
+    let bend = |y: &[f32]| y.windows(3).map(|w| (w[2] - 2.0 * w[1] + w[0]).abs() as f64).fold(0.0, f64::max);
+    let steady = &before[before.len() / 2..];
+    assert!(steady.iter().fold(0.0f32, |m, v| m.max(v.abs())) > 0.05, "{chain}: the note does not sound");
+    // The turn itself, with the samples on each side of it.
+    let turned: Vec<f32> = before[before.len() - 2..].iter().chain(&during).copied().collect();
+    let period = (SAMPLE_RATE / 110.0) as usize;
+    let lowest = |y: &[f32]| y.windows(period).step_by(8).map(rms).fold(f64::MAX, f64::min);
+    (
+        step(&turned) / step(steady).max(step(&after)),
+        bend(&turned) / bend(steady).max(bend(&after)),
+        lowest(&turned) / lowest(steady).min(lowest(&after)),
+    )
+}
+
+/// Turning a tape's `wet` while it plays does not step the sound: in and out
+/// of bypass and down from fully wet, a held low note moves from one sample
+/// to the next by no more than it does standing, as with a `saturate`. The
+/// tape is late by its transport's swing (4 ms at `wow=1`): its lines are
+/// filled before the crossing starts, the crossing takes as long as that
+/// asks, and the dry side is on its line from the first sample. (It crossed
+/// to an empty line: a step a third of the wave's height at `wow=1`.)
+#[test]
+fn turning_the_wet_of_a_tape_does_not_step() {
+    for (from, to) in [(0.0, 1.0), (1.0, 0.0), (1.0, 0.5), (0.5, 0.0), (0.0, 0.3)] {
+        // What a `saturate` shows on the same turn, to read beside it: up to
+        // 1.14 times the note's own step at 44.1 kHz and 1.30 at 22050 Hz
+        // leaving bypass, and a corner of its own. The tape stays under 1.09.
+        let (most, corner, _) = turn("saturate(0.5)", from, to);
+        println!("saturate(0.5) wet {from} -> {to}: step {most:.3} times the note's own, bend {corner:.2}");
+        for chain in ["tape(30%)", "tape(60%)", "tape(100%, hiss=-100db)", "tape(30%, wow=1)"] {
+            let (step, bend, level) = turn(chain, from, to);
+            println!(
+                "{chain} wet {from} -> {to}: step {step:.3} times the note's own, bend {bend:.2}, level {level:.3}"
+            );
+            assert!(step < 1.15, "{chain}, wet {from} to {to}: a step {step:.2} times the note's own");
+            assert!(bend < 8.0, "{chain}, wet {from} to {to}: a corner {bend:.1} times the note's own");
+            // A hole is no step: the note is there all the way through. (Not
+            // asked of `wow=1`: 4 ms late, a 110 Hz note is on the other side
+            // of its wave, and half way across the two nearly cancel.)
+            assert!(
+                level > 0.85 || chain.contains("wow=1"),
+                "{chain}, wet {from} to {to}: the note falls to {level:.2}"
+            );
+        }
     }
-    for (w, d) in wets[from..].iter().zip(&dries[from..]) {
-        apart = apart.max((*w - *d).abs() as f64);
+}
+
+/// Every setting of the knob comes to exact zero after the sound, not only
+/// the ones whose top filter happens to round the last of it away: the way
+/// down from four times the rate is taken to rest with the rest.
+#[test]
+fn every_amount_ends_at_exact_zero() {
+    let x = noise(seconds(1.0), 9);
+    let mut tapes: Vec<(String, Tape)> = (1..=10)
+        .map(|a| (format!("tape({}%)", a * 10), Tape::new(Settings::new(a as f32 / 10.0, [None; 6]), 7)))
+        .collect();
+    for top in [6000.0, 20_000.0] {
+        let set = Settings::new(0.3, [None, Some(top), None, None, None, None]);
+        tapes.push((format!("tape(30%, top={top})"), Tape::new(set, 7)));
     }
-    // 3.5 ms of swing each way at 60 Hz is at most 2 * 0.3 * sin(pi * 60 *
-    // 0.0035) = 0.37 between the two; against the sound as it went in, 7 ms
-    // late at the most, it would be 0.58.
-    assert!(apart < 0.45 && rms(&dries[from..]) > 0.2, "the dry side is {apart} from the tape");
+    for (name, t) in tapes.iter_mut() {
+        for v in &x {
+            t.process_stereo(*v * 0.3, *v * -0.2);
+        }
+        let mut last = 0;
+        for i in 0..seconds(2.0) {
+            let (l, r) = t.process_stereo(0.0, 0.0);
+            let (dl, dr) = t.dry_stereo();
+            if l != 0.0 || r != 0.0 || dl != 0.0 || dr != 0.0 {
+                last = i;
+            }
+        }
+        assert!(last < seconds(1.5), "{name}: not at exact zero {:.2} s after the sound", last as f32 / SAMPLE_RATE);
+    }
+}
+
+/// The hiss under a quiet note on a keys track against the note: what is
+/// between the note's harmonics from 3 to 8 kHz, where only hiss is, over
+/// the note's level. `slept`: after a loud note and 20 s in which the track
+/// was asleep; or from a fresh engine.
+fn hiss_under_a_quiet_note(slept: bool) -> f64 {
+    let src = format!("{SPARSE}{KEYS}").replace("CHAIN", "tape(100%, hiss=-20db)");
+    let mut e = SongEngine::from_source(&src).unwrap_or_else(|e| panic!("{e}"));
+    e.start();
+    let (mut l, mut r) = ([0.0f32; BLOCK_SIZE], [0.0f32; BLOCK_SIZE]);
+    let blocks = |s: f32| (s * SAMPLE_RATE / BLOCK_SIZE as f32) as usize;
+    if slept {
+        e.live_note_on(0, 60, 0.9);
+        for _ in 0..blocks(0.5) {
+            e.process_block_stereo(&mut l, &mut r);
+        }
+        e.live_note_off(0, 60);
+        for _ in 0..blocks(20.0) {
+            e.process_block_stereo(&mut l, &mut r);
+        }
+        assert_eq!(e.silent_track_count(), 1, "the track did not sleep");
+    }
+    e.live_note_on(0, 60, 0.05);
+    let mut out = Vec::new();
+    for _ in 0..blocks(0.6) {
+        e.process_block_stereo(&mut l, &mut r);
+        out.extend_from_slice(&l);
+    }
+    let out = &out[seconds(0.1)..];
+    let note = 261.626f32;
+    let between = (12..32).map(|k| amp_at(out, (k as f32 + 0.5) * note).powi(2)).sum::<f64>().sqrt();
+    between / rms(out)
+}
+
+/// A track that slept wakes with the hiss of the note that woke it, not of
+/// what it played before: the level the hiss stands under is let go once
+/// the hiss has shut with nothing coming in. (It was held through the sleep,
+/// where nothing runs to let it sink: 19 dB too much hiss, as loud as the
+/// quiet note itself.)
+#[test]
+fn a_woken_track_hisses_at_the_level_of_what_wakes_it() {
+    let (fresh, woken) = (hiss_under_a_quiet_note(false), hiss_under_a_quiet_note(true));
+    assert!(fresh > 1.0e-3, "no hiss under the quiet note: {fresh}");
+    let over = db(woken / fresh);
+    assert!(over.abs() < 3.0, "after a sleep the hiss is {over:+.1} dB from a fresh machine's");
+}
+
+/// Inside an instrument the hiss goes down with the note: a voice ends with
+/// its envelope, and the last of what it puts out is far under the note.
+/// (With the hiss staying as on a chain it ran at full level through the
+/// release and stopped on one sample, 19 dB under the note.)
+#[test]
+fn in_a_voice_the_hiss_fades_with_the_note() {
+    let src = r#"
+tempo 120
+instrument deck {
+  osc saw(110) as a
+  a > adsr(0.01, 0.1, 0.8, 0.2) as amp
+  amp > tape(100%, hiss=-20db) as t
+  t > out
+}
+pattern rests { . . . . }
+track keys { play rests using deck level 0.5 out > master }
+"#;
+    let mut e = SongEngine::from_source(src).unwrap_or_else(|e| panic!("{e}"));
+    e.start();
+    let (mut l, mut r) = ([0.0f32; BLOCK_SIZE], [0.0f32; BLOCK_SIZE]);
+    let blocks = |s: f32| (s * SAMPLE_RATE / BLOCK_SIZE as f32) as usize;
+    let mut out = Vec::new();
+    e.live_note_on(0, 57, 0.9);
+    for i in 0..blocks(3.0) {
+        if i == blocks(0.5) {
+            e.live_note_off(0, 57);
+        }
+        e.process_block_stereo(&mut l, &mut r);
+        out.extend_from_slice(&l);
+    }
+    let note = rms(&out[seconds(0.3)..seconds(0.5)]);
+    let end = out.iter().rposition(|v| *v != 0.0).expect("the note sounds");
+    assert!(end < seconds(2.5), "the voice does not end");
+    let last = db(rms(&out[end - 200..end]) / note);
+    // While it is held the hiss is there.
+    let sounding = &out[seconds(0.3)..seconds(0.5)];
+    let held = (12..22).map(|k| amp_at(sounding, (k as f32 + 0.5) * 220.0).powi(2)).sum::<f64>().sqrt() / note;
+    println!("held {held:e}, last {last:.1} dB, ends at {:.3} s", end as f32 / SAMPLE_RATE);
+    assert!(held > 1.0e-3, "no hiss under the held note: {held}");
+    assert!(last < -45.0, "the voice's last 200 samples are {last:.1} dB under its note");
+}
+
+/// Inside an instrument each note finds the transport somewhere else in its
+/// turn: two notes are not bent along one curve. (They were: every note
+/// started 20 cents flat at `wow=1` and rose.) And the read point starts
+/// there, not on its way: nothing is bent further than the wow goes, and
+/// the first of the note is not played ten times too fast on the way.
+#[test]
+fn in_a_voice_each_note_has_its_own_wow() {
+    let x = sine(1000.0, 0.5, seconds(0.3));
+    let cents = |hit: u32| {
+        let mut t = only(0.0, &[(WOW, 1.0)]);
+        t.strike(hit);
+        let y: Vec<f32> = x.iter().map(|v| t.process(*v)).collect();
+        let y = &y[seconds(0.01)..];
+        let up: Vec<usize> = (1..y.len()).filter(|&i| y[i - 1] < 0.0 && y[i] >= 0.0).collect();
+        let at = |i: usize| i as f64 - y[i] as f64 / (y[i] - y[i - 1]) as f64;
+        let turns = (up.len() - 1) as f64;
+        let mean = 1200.0 * (turns * SAMPLE_RATE as f64 / (at(up[up.len() - 1]) - at(up[0])) / 1000.0).log2();
+        (mean, bend_cents(y))
+    };
+    let notes: Vec<(f64, f64)> = (1..=6).map(cents).collect();
+    let (low, high) = notes.iter().fold((f64::MAX, f64::MIN), |(a, b), n| (a.min(n.0), b.max(n.0)));
+    assert!(high - low > 8.0, "six notes are bent alike: from {low:+.1} to {high:+.1} cents");
+    for (i, (mean, most)) in notes.iter().enumerate() {
+        assert!(mean.abs() < 30.0 && *most < 35.0, "note {i}: {mean:+.1} cents, at the most {most:.1}");
+    }
+    assert!(cents(3) == cents(3), "a note is not the same note twice");
+    // The first of a note, for many notes: some find the read point far
+    // from its rest, and none hears its first samples rushed on the way.
+    let step = |y: &[f32]| y.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f32::max);
+    let starts = (1..=400).map(|hit| {
+        let mut t = only(0.0, &[(WOW, 1.0)]);
+        t.strike(hit);
+        let y: Vec<f32> = x[..seconds(0.05)].iter().map(|v| t.process(*v)).collect();
+        step(&y[..seconds(0.02)]) / step(&y[seconds(0.03)..])
+    });
+    let worst = starts.fold(0.0, f32::max);
+    println!("worst start {worst:.3}");
+    assert!(worst < 1.3, "a note starts with a step {worst:.2} times the sine's own");
 }
 
 /// Not a test: the node's numbers, printed. `cargo test --profile ci -p
