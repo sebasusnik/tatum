@@ -103,7 +103,16 @@ and parts that do not go quiet between notes, with the bar of each, plus the pat
 with every part's spectrogram stacked over the mix. Open that picture to see where it is. \
 When the user names a record to sound like, you cannot hear it, and neither can you hear your \
 render: ask for a WAV of it, measure it with `tatum_analyze`, and close in with `tatum_compare`, \
-which says what differs and what in the file moves it. Never claim a likeness from a name alone.";
+which says what differs and what in the file moves it. Never claim a likeness from a name alone. \
+Those two measure a mix. For one sound of yours -- pings, bubbles, a drop, a bell, a pad -- render \
+it alone and run `tatum_events`: it finds each event on no grid and reads it from the inside (attack, \
+decay, the bend of its pitch, the Q of its partial, how much of it is its partial, what is left after \
+it, echoes), measures what holds, and says what should not be in a render at all (aliasing, steps, \
+zipper). It is for clean, isolated, tonal events: a part rendered solo, or a clean one-shot. It is \
+not for reading one instrument inside a record's mix: there most of its figures are refused, and \
+say why. With `against` it holds one solo render next to another and states the differences it \
+measured, not their causes: read the difference, then look at the patch. Give it three events or \
+more a side. Open the sheet it writes: the events of both, up close, on one scale.";
 
 fn main() {
     let ctx = Ctx::from_env();
@@ -327,6 +336,28 @@ fn tool_definitions() -> Vec<Value> {
                 "additionalProperties": false
             }
         }),
+        json!({
+            "name": "tatum_events",
+            "description": "For comparing clean, isolated, tonal events: one of our own sounds rendered solo (tatum_render with solo) against another render of it or a clean one-shot. NOT for reading one instrument inside a dense mix: over a bed, under other events or on noise most figures are refused, by design, and that is the tool working. Events on no grid (pings, bubbles, drops, struck notes) are found where a band jumps over its own floor, then each is read along its own partial: attack (10-90%) and how much sits above the partial in its first 5 ms (a click reads high), decay in dB/ms of its first stage and how exponential, a slower second stage under it with its level and rate, the decay of the whole sound with every partial together (what an FM bell still has), pitch at the start and end with the bend and its shape, the -3 dB width and Q, the partial against the rest of the event (clean reads high), 2nd and 3rd harmonics as lines, level over what was in its band before it and against the whole mix, left over right, side over mid and correlation, the energy left in its band 50-400 ms after it beyond its own decay, and echoes (interval, loss per repeat; a repeat has to be a quieter copy of its event, never the spacing of the notes, and repeats are not counted as events). THE ISOLATION GATE: a figure that needs its event alone is a number only when (1) the event stands 40 dB (50 for what is read 40 dB down) over what was sounding in its band before it, and 30 dB over the whole spectrum for what is read from the whole spectrum, (2) nothing else starts inside the stretch the figure is read over (the onset function is run again 12 dB under the event threshold, so a missed quieter strike still counts), and (3) a second reading of it on another sub-band or window agrees within its tolerance (else `unstable: X vs Y`). Otherwise it is `not measurable here` with the check that failed and the numbers (JSON `why` and `detail`), or a bound (`< -40 dB`, `> 172 Hz`; JSON `median: null` with `at_most`/`at_least`); never steer by a bound as if it were a value. With under 3 events, or `sustained`, also what holds: third-octave spectrum, the note or notes its partials fit, the partials of the steadiest stretch and how each one's level and pitch move, beats, flux, width per octave. Always: what should not be in a render -- partials folded back from above Nyquist, DC, steps in the wave, a modulation that moves in stairs, a tone left in the quiet -- each in dB under the signal. `against` measures a second WAV the same way (`path` is the reference, `against` is yours) and returns both side by side and lines for what differs. A line is given only when both sides are values (or a bound against a value that decides it) from 3 gated events or more each, each median outside the other file's middle half, the difference past both readings' tolerances and half as much again, and shown by the figure's second estimator where it has one (decay by rate and by fall time, Q by decay and by width): one or two events get a table and no lines, so render the note three times. THE LINES STATE MEASURED DIFFERENCES, NOT CAUSES: `B rings longer` is a measurement; whether that is an envelope, a resonance or a reverb is not in a WAV, so read the difference and then look at the patch. Writes a PNG sheet with events of each file up close on the same time and frequency scales, at two resolutions, and their median level and pitch curves: open it.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "Path to a .wav file (8 to 384 kHz); a relative path is read from the render directory. At most 2 minutes are read at once." },
+                    "against": { "type": "string", "description": "A second .wav, measured the same way and held against the first." },
+                    "from": { "type": "number", "minimum": 0, "description": "Start of the stretch of `path`, in seconds." },
+                    "to": { "type": "number", "minimum": 0, "description": "End of the stretch of `path`, in seconds." },
+                    "against_from": { "type": "number", "minimum": 0, "description": "Start of the stretch of `against`, in seconds." },
+                    "against_to": { "type": "number", "minimum": 0, "description": "End of the stretch of `against`, in seconds." },
+                    "band": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2, "description": "Look for events between these two frequencies in Hz. Default: where the onsets are." },
+                    "threshold": { "type": "number", "description": "How far over its bin's floor an event has to stand, dB. Default 24; lower it for events deep in a mix." },
+                    "sustained": { "type": "boolean", "description": "Measure what holds too, even when events are found." },
+                    "json": { "type": "boolean", "description": "Return JSON instead of text." },
+                    "sheet": { "type": "string", "description": "Where to write the PNG, inside the render directory (\"events/take2.png\"); no absolute paths or '..'. Default: events/<file name>.png." }
+                },
+                "required": ["path"],
+                "additionalProperties": false
+            }
+        }),
     ]
 }
 
@@ -345,6 +376,7 @@ fn call_tool(ctx: &Ctx, params: &Value) -> Result<Value, (i64, String)> {
         "tatum_debug" => tool_debug(ctx, &args),
         "tatum_analyze" => tool_analyze(ctx, &args),
         "tatum_compare" => tool_compare(ctx, &args),
+        "tatum_events" => tool_events(ctx, &args),
         other => return Err((-32602, format!("unknown tool: {}", other))),
     };
     Ok(match outcome {
@@ -577,6 +609,82 @@ fn tool_compare(ctx: &Ctx, args: &Value) -> Result<String, String> {
     let mine = tatum_debug::reference::measure(&l, &r).rendered_from(source);
     let ref_name = args.get("reference").and_then(Value::as_str).unwrap_or_default();
     Ok(tatum_debug::reference::compare(&reference, &mine, ref_name, &slug_from_source(source)))
+}
+
+/// The events of one WAV, or of two side by side, and the sheet that shows
+/// them. Like `reference_profile`, it reads only `.wav` files and returns
+/// numbers; the sheet is written inside the render directory.
+fn tool_events(ctx: &Ctx, args: &Value) -> Result<String, String> {
+    use tatum_debug::events;
+    let mut opts = events::Options::default();
+    if let Some(band) = args.get("band") {
+        let ends: Vec<f32> =
+            band.as_array().map(|a| a.iter().filter_map(Value::as_f64).map(|v| v as f32).collect()).unwrap_or_default();
+        let [lo, hi] = ends.as_slice() else { return Err("band: two frequencies in Hz, low then high".into()) };
+        opts.band = Some((*lo, *hi));
+    }
+    if let Some(t) = args.get("threshold").and_then(Value::as_f64) {
+        opts.threshold_db = (t as f32).clamp(3.0, 80.0);
+    }
+    opts.sustained = args.get("sustained").and_then(Value::as_bool).unwrap_or(false);
+    let seconds = |k: &str| args.get(k).and_then(Value::as_f64).map(|v| v as f32);
+    let measure = |key: &str, from: &str, to: &str| -> Result<(String, events::Report), String> {
+        let path = args.get(key).and_then(Value::as_str).ok_or(format!("missing '{key}'"))?;
+        if !path.to_lowercase().ends_with(".wav") {
+            return Err(format!(
+                "{key}: a path to a .wav file; convert other formats first (ffmpeg -i song.mp3 song.wav)"
+            ));
+        }
+        let audio = tatum_debug::wav::read(&ctx.render_dir.join(path))?;
+        let report = events::analyze(&audio, seconds(from), seconds(to), &opts).map_err(|e| format!("{path}: {e}"))?;
+        Ok((path.to_string(), report))
+    };
+    let (name_a, a) = measure("path", "from", "to")?;
+    let b = match args.get("against") {
+        Some(_) => Some(measure("against", "against_from", "against_to")?),
+        None => None,
+    };
+    let stem = |p: &str| Path::new(p).file_stem().and_then(|s| s.to_str()).unwrap_or("events").to_string();
+    let sheet = match args.get("sheet").and_then(Value::as_str) {
+        Some(name) => in_render_dir(ctx, name)?,
+        None => ctx.render_dir.join("events").join(match &b {
+            Some((name_b, _)) => format!("{}_against_{}.png", stem(name_b), stem(&name_a)),
+            None => format!("{}.png", stem(&name_a)),
+        }),
+    };
+    let json = args.get("json").and_then(Value::as_bool).unwrap_or(false);
+    let mut out = match (&b, json) {
+        (Some((name_b, b)), false) => events::report::against(&a, b, &name_a, name_b),
+        (Some((name_b, b)), true) => events::report::json_against(&a, b, &name_a, name_b),
+        (None, false) => events::report::describe(&a, &name_a, opts.first),
+        (None, true) => events::report::json(&a, &name_a),
+    };
+    if a.events.is_empty() && b.as_ref().is_none_or(|b| b.1.events.is_empty()) {
+        return Ok(out);
+    }
+    // A sheet that cannot be written does not lose the report: it is said instead.
+    let saved = match sheet.parent() {
+        Some(dir) => std::fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display())),
+        None => Ok(()),
+    }
+    .and_then(|()| events::draw::sheet(&a, &name_a, b.as_ref().map(|(n, r)| (r, n.as_str())), 6).save(&sheet));
+    // JSON stays one document: the sheet's path, or why it was not
+    // written, goes in as its last member.
+    if json {
+        let member = match saved {
+            Ok(()) => format!(",\"sheet\":{}", Value::from(sheet.display().to_string())),
+            Err(e) => format!(",\"sheet\":null,\"sheet_error\":{}", Value::from(e)),
+        };
+        if let Some(end) = out.rfind('}') {
+            out.insert_str(end, &member);
+        }
+    } else {
+        match saved {
+            Ok(()) => out.push_str(&format!("sheet: {}\n", sheet.display())),
+            Err(e) => out.push_str(&format!("sheet: not written ({e})\n")),
+        }
+    }
+    Ok(out)
 }
 
 /// Refuse a song longer than `MAX_RENDER_MINUTES`, before rendering any of it.
@@ -1026,7 +1134,8 @@ mod tests {
                 "tatum_render",
                 "tatum_debug",
                 "tatum_analyze",
-                "tatum_compare"
+                "tatum_compare",
+                "tatum_events"
             ]
         );
         assert_eq!(r["id"], "x");
@@ -1127,6 +1236,60 @@ mod tests {
             json!({ "jsonrpc": "2.0", "id": 23, "method": "tools/call", "params": { "name": "tatum_analyze", "arguments": { "path": "/etc/passwd" } } }),
         );
         assert_eq!(r["result"]["isError"], true);
+    }
+
+    #[test]
+    fn the_events_of_a_render_are_read_and_held_against_another() {
+        let c = ctx();
+        // Hats on no grid worth the name, alone: events to find.
+        let src = "tempo 120\nmodule beats kit { }\n\
+                   pattern hits { hat: X - - X - - - X - X - - - - X - }\n\
+                   track drums { play hits using kit }\n\
+                   scene a { track drums { play hits using kit } }\narrange { a x4 }\n";
+        let r = call(
+            &c,
+            json!({ "jsonrpc": "2.0", "id": 30, "method": "tools/call", "params": { "name": "tatum_render", "arguments": { "source": src, "output": "events_test.wav" } } }),
+        );
+        assert_eq!(r["result"]["isError"], false, "{}", r);
+        let r = call(
+            &c,
+            json!({ "jsonrpc": "2.0", "id": 31, "method": "tools/call", "params": { "name": "tatum_events", "arguments": { "path": "events_test.wav", "sheet": "events_test/one.png" } } }),
+        );
+        let text = r["result"]["content"][0]["text"].as_str().unwrap();
+        assert_eq!(r["result"]["isError"], false, "{text}");
+        assert!(text.contains("attack 10-90%") && text.contains("clean"), "{text}");
+        assert!(c.render_dir.join("events_test/one.png").exists(), "{text}");
+        // Against itself nothing differs, and the JSON is JSON.
+        let r = call(
+            &c,
+            json!({ "jsonrpc": "2.0", "id": 32, "method": "tools/call", "params": { "name": "tatum_events", "arguments": { "path": "events_test.wav", "against": "events_test.wav", "sheet": "events_test/two.png" } } }),
+        );
+        let text = r["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(text.contains("nothing differs by enough to matter"), "{text}");
+        let r = call(
+            &c,
+            json!({ "jsonrpc": "2.0", "id": 33, "method": "tools/call", "params": { "name": "tatum_events", "arguments": { "path": "events_test.wav", "against": "events_test.wav", "json": true, "sheet": "events_test/three.png" } } }),
+        );
+        let text = r["result"]["content"][0]["text"].as_str().unwrap();
+        let v: Value = serde_json::from_str(text).unwrap_or_else(|e| panic!("{e}: {text}"));
+        assert!(v["a"]["events"].as_array().unwrap().len() >= 8, "{text}");
+        assert_eq!(v["advice"].as_array().unwrap().len(), 0, "{text}");
+        assert!(v["rows"].as_array().unwrap().iter().all(|r| r["flagged"] == false));
+        // In JSON the sheet's path is a member of the document.
+        assert!(v["sheet"].as_str().is_some_and(|p| p.ends_with("events_test/three.png")), "{text}");
+        assert!(c.render_dir.join("events_test/three.png").exists());
+        // Only a WAV is read, and the sheet stays inside the render directory.
+        for args in [
+            json!({ "path": "/etc/passwd" }),
+            json!({ "path": "events_test.wav", "sheet": "../out.png" }),
+            json!({ "path": "events_test.wav", "band": [900] }),
+        ] {
+            let r = call(
+                &c,
+                json!({ "jsonrpc": "2.0", "id": 34, "method": "tools/call", "params": { "name": "tatum_events", "arguments": args } }),
+            );
+            assert_eq!(r["result"]["isError"], true, "{}", r);
+        }
     }
 
     #[test]
