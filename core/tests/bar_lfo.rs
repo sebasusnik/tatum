@@ -140,8 +140,7 @@ fn bars_of_scenes(seconds: f64) -> f64 {
 fn the_cycle_turns_with_a_scenes_tempo_and_stays_on_the_bars() {
     let buf = straight(&scenes(false), 16.0);
     // Eighth notes at 120 BPM are 0.25 s apart, at 90 BPM a third of a second.
-    let heard =
-        [notes(&buf, 0.0, 0.25, 16), notes(&buf, 4.0, 1.0 / 3.0, 24), notes(&buf, 12.0, 0.25, 15)].concat();
+    let heard = [notes(&buf, 0.0, 0.25, 16), notes(&buf, 4.0, 1.0 / 3.0, 24), notes(&buf, 12.0, 0.25, 15)].concat();
     for (t, got) in heard {
         let want = cycle(0.5, bars_of_scenes(t as f64), 2.0, 0.0);
         assert!((got - want).abs() < 0.008, "{t} s: {got} octaves, the cycle is at {want}");
@@ -165,7 +164,10 @@ fn the_same_samples_at_any_block_size_through_a_change_of_tempo() {
     for chunk in [100, 64, 37] {
         let cut = play(&scenes(false), 14.0, chunk, |_, _| {});
         if let Some(i) = whole.iter().zip(&cut).position(|(a, b)| a.to_bits() != b.to_bits()) {
-            panic!("blocks of {chunk} differ from blocks of {BLOCK_SIZE} at sample {i}: {} against {}", cut[i], whole[i]);
+            panic!(
+                "blocks of {chunk} differ from blocks of {BLOCK_SIZE} at sample {i}: {} against {}",
+                cut[i], whole[i]
+            );
         }
     }
     // And the same on every render.

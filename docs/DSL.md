@@ -455,7 +455,7 @@ master { in > eq(low=1.5, mid=1.0, high=1.2) > compressor(-10, ratio=4, attack=2
 | `gain(amount)` | linear multiplier | |
 | `lowpass(cutoff_hz, resonance)` / `highpass` / `bandpass` | Hz, 0..1 (Q 0.5..20: 0.05 is gentle, 0.3 is already a +15 dB peak) | options: envelope `ea= ed= es= er= edepth=` (seconds, level, Hz); LFO `lfo_bars=` or `lfo_hz=` with `lfo_depth=` in Hz, e.g. `lowpass(800, 0.6, lfo_bars=2, lfo_depth=600)` |
 | `ladder(cutoff_hz, resonance)` | Hz, 0..1 | Moog-style 4-pole, same envelope and LFO options. The cutoff is where it resonates (and 12 dB down with no resonance); at resonance 1 it sings there by itself |
-| `svf(cutoff_hz, resonance, morph=)` | Hz, 0..1, 0..1 | Oberheim SEM-style 12 dB state-variable: `morph` 0 lowpass, 0.5 notch, 1 highpass; the word `bandpass` makes it the bandpass. Resonance reads as the biquads': 1 is the top, a Q of 20, a ring that dies with the sound (44 ms at 1 kHz); it does not sing by itself, and more than 1 is an error like any value out of its range. Same envelope and LFO options |
+| `svf(cutoff_hz, resonance, morph=, ring=)` | Hz, 0..1, 0..1, ms | Oberheim SEM-style 12 dB state-variable: `morph` 0 lowpass, 0.5 notch, 1 highpass; the word `bandpass` makes it the bandpass. Resonance reads as the biquads': 1 is the top, a Q of 20, a ring that dies with the sound (44 ms at 1 kHz); it does not sing by itself, and more than 1 is an error like any value out of its range. `ring=145ms` asks for the ring itself, in place of the resonance, for a ping longer than that: see "A longer ring" under the bubbles. Same envelope and LFO options |
 | `autopan(depth, bars=)` | 0..1, bars | slow stereo movement, `autopan(0.6, bars=4)`; `hz=` for a free rate |
 | `phaser(mix, bars=, stages=, feedback=, depth=)` | 0..1, bars, 2..12, 0..0.9, 0..1 | swept allpass phaser, the liquid pad effect: `phaser(0.5, bars=4)` |
 | `autowah(sens, base=, range=, peak=, attack=, release=, down=, wobble=, wobble_hz=)` | 0..1, Hz, Hz, 0..1, ms, ms, 0/1, Hz, Hz | envelope filter: the signal sweeps a resonant filter with its own loudness, no LFO. Add `lowpass`, `bandpass` or `highpass` as a word for the mode: `autowah(0.8, base=250, range=2500, peak=0.8, bandpass)`. `wobble` makes each hit ring the cutoff back and forth |
@@ -474,7 +474,7 @@ master { in > eq(low=1.5, mid=1.0, high=1.2) > compressor(-10, ratio=4, attack=2
 | `clip(drive, ceiling=, exact=)` | 0.1..20, dB -24..0, 0 or 1 | hard clipper, antialiased: under the ceiling nothing changes level, over it is cut flat. The density of a club kick. The ceiling is where it cuts, not a bound on the samples: a kick or a bass stays within 0.3 dB of it, a bright square tops it by 2 to 3 dB, noise and hats by 6 to 9. `exact=1` holds every sample under it and folds back like a plain clip on bright sound |
 | `transient(attack, sustain)` | dB -24..24 each | the hit and the tail turned up or down whatever the level; a steady tone passes |
 | `tilt(amount)` | -1..1, positive = darker | one-knob tilt EQ around 800 Hz: at 1 the lows are 6 dB up and the highs 6 dB down, at -1 the other way (`tilt(0.2)`: +1.2 dB at 100 Hz, -1.2 dB at 10 kHz). This table said the opposite until the master was measured; the engine has always done this |
-| `delay(1/8, feedback, wow=, flutter=, damp=, low=, drive=)` | note division, 0..0.95, shares 0..1, drive 0..10 | tempo-synced delay, wet only: it repeats every `1/8` of the song's tempo and follows a tempo change (`3/16` a dotted eighth, `1/12` a triplet; no division is `1/4`). `wow` and `flutter` as below; `damp`, `low` and `drive` wear the repeats down: see "The chain delay" under this table |
+| `delay(1/8, feedback, wow=, flutter=, damp=, low=, drive=, offset=)` | note division, 0..0.95, shares 0..1, drive 0..10, ±10% | tempo-synced delay, wet only: it repeats every `1/8` of the song's tempo and follows a tempo change (`3/16` a dotted eighth, `1/12` a triplet; no division is `1/4`). `wow` and `flutter` as below; `damp`, `low` and `drive` wear the repeats down, `offset=1.1%` takes it off the grid: see "The chain delay" under this table |
 | `reverb(size)` | 0..1 | plate reverb inside a chain |
 | `hall(size, damp=, low=, mod=, predelay=, attack=, air=, grain=)` | 0..1, shares, ms | the send's reverb as a node, wet only: `hall(0.6, damp=40%, predelay=20ms)`. Starts on the sound, dense from 30 ms, wide; `size` is the decay time (1.3 s at 0.5, 4.4 at 0.88). `attack=` (ms the tail takes to build up), `air=` (highs that outlast the middle) and `grain=` (an early digital box) are the `reverb` line's, off unless written |
 
@@ -517,6 +517,22 @@ does without them.
   `damp` after it takes most of that off again.
 
 `delay(3/16, 0.6, damp=50%, low=30%, drive=2, wow=20%)` is a dub echo.
+
+`offset=` takes the time off the grid by a share of the division, as an echo
+set by ear on a hardware unit sits a little long: positive is late, negative
+early, up to 10% either way, and 0 (the default) is the grid to the sample.
+
+```
+bus echo
+echo { in > delay(3/16, 0.65, offset=1.1%) > master }   # 421.3 ms at 108 BPM, not 416.7
+```
+
+Every repeat is that much later than the one before, so the echoes drift
+behind the beat (the ninth is a tenth of a division late) instead of landing
+on it. It is a share of the division, so it follows the tempo as the division
+does. What is halved when a line cannot hold it is the division with its
+offset, and `delay_too_long` counts it. (`wow=` moves the time round the grid
+and comes back to it; this moves where it rests.)
 
 A line holds 4 seconds in a chain (a whole note at 60 BPM) and 2 inside an
 instrument, the same for every delay whatever its division and whatever tempo
@@ -1773,6 +1789,31 @@ ones after it, both wired from `where` and `bend`, ring that out. A ping then ri
 dB down). `sounds/liquid/bubbles.synth` is written that way, and between its pings
 there is nothing but their tails.
 
+**A longer ring: `ring=`.** The length of a ping is the filter's Q against its
+cutoff, and resonance 1 is Q 20: 95 ms to fall 60 dB at 463 Hz, 43 ms at 1034, 29 ms
+at 1507, shorter the higher the ping. `ring=` on an `svf` asks for the time itself,
+in milliseconds to fall 60 dB (up to 500), and the filter works out the Q for
+wherever its cutoff is and goes, at any sample rate; `resonance` is then not read.
+
+```
+dust(4hz, spread=4db, level=40db) as d
+d > svf(bandpass, 1034hz, 0, ring=145ms) as ping     # 145 ms at any pitch a `rand` gives it
+```
+
+What it does to the level, which is the price of any narrow filter. As the
+`bandpass` it is at unity on its peak, so a tone at the cutoff passes as it is, and
+everything else is turned far down: one sample at full scale rings it at
+`14 / (ring in samples)`, which is 47 dB under the impulse at 67 ms, 53 dB at 145 ms
+and 64 dB at 500 ms, the same at any cutoff (resonance 1 at 1 kHz: 43 dB), and noise
+comes out as a quiet whistle. So strike it harder: a `dust`'s `level=` goes to 40 dB,
+and a `gain` after the filter (not before a `ladder`, whose input saturates) makes up
+the rest; a longer ring wants more of both. As the lowpass, the highpass or the notch
+(no `bandpass`) the passband is at unity and the peak stands Q over it, 36 dB for
+145 ms at 1 kHz: sound that has anything at the cutoff comes out that much louder
+there, so keep what goes in well down, or use the bandpass. A filter this narrow whose
+cutoff is thrown about at audio rate stays finite and dies when the sound stops, and
+is louder for it, as the `svf` always is there.
+
 `sounds/liquid/` has four more, three of them made with the same sources, and
 `sounds/liquid_kit.synth` plays them together: a `drop` whose pitch falls for seconds
 from a control envelope (`adsr` takes a decay of up to 30 s for that) by a depth that a
@@ -1781,6 +1822,33 @@ or slows down; a pad, `shoal`, that is five saws at 0, ±9 and ±20 cents with o
 `wander` on the filter of every voice; a bass, `tide`, with `glide=140ms` on its
 oscillator and a cutoff that wanders; and a struck bell, `glass`: six sines on a church
 bell's partials, each with an `adsr` of its own, so the top dies first and the hum rings on.
+
+**Movement on the song's bars: `lfo(..., bars=)`, and `vel()`.** An `lfo` starts again
+with each note, so on short notes it never gets anywhere, and a `wander` has no period.
+With `bars=` an `lfo` reads its cycle off where the song is: so many bars a cycle,
+the same point of it for every note and every voice, whatever plays.
+
+```
+lfo(1, 1, bars=2) as turn                # a cycle every two bars; the 1 hz is not read
+turn > gain(1.5) > filt.cutoff           # the filter 1.5 octaves either way, in step with the bars
+```
+
+A track that sat out a scene comes back in step, a scene's `tempo` and a tempo edit
+turn it with the bars (it counts the bars that have played, at whatever tempos), and
+it is the same played live, from any bar, as in a render. `phase=` is where a bar line
+falls in the cycle: 0 rises through the middle there, `25%` is at the top, `75%` at
+the bottom. It has no `rate` port (wiring one is an error). This is not a filter's own
+`lfo_bars=`, which keeps the tempo but starts with each note in an instrument.
+
+`vel()` is how hard the note was struck, 0 to 1, held for the note, times its depth:
+
+```
+vel(2) as hard
+hard > filt.cutoff                       # full velocity opens the filter two octaves, a ghost note barely
+```
+
+A voice's level follows the velocity by itself; `vel()` is for everything else (a
+filter, a pitch, a `gain`'s `amount`). Write it with its parentheses.
 
 **Eight voices, not one voice eight times: `analog`.** Two voices struck
 together on one note in this engine are the same samples, and a chord held is eight

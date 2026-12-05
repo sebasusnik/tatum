@@ -520,11 +520,8 @@ impl SvfFilter {
     /// shorter than the filter's flattest (2.2 cycles of the cutoff at Q
     /// 0.5) plays as that. The radius is under 1 for any ring, so it dies.
     pub fn set_ring(&mut self, seconds: f32) {
-        self.ring = if seconds > 0.0 {
-            math::tanh(LN_1000 / (seconds.min(SVF_RING_MAX) * self.sample_rate))
-        } else {
-            0.0
-        };
+        self.ring =
+            if seconds > 0.0 { math::tanh(LN_1000 / (seconds.min(SVF_RING_MAX) * self.sample_rate)) } else { 0.0 };
         self.recalc();
     }
 
