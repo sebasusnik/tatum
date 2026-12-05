@@ -33,11 +33,21 @@ pub struct Parser {
     /// the settings the song plays with, checked against the reverb's 0..1
     /// once every line is read (a later line may write the number again).
     reverb_ranged: [Option<(usize, usize, &'static str, f32)>; 2],
+    /// Reserved words taken as node names by an `as` in the instrument being
+    /// read: where one is wired later, the error says it is a name.
+    reserved_names: Vec<String>,
 }
 
 impl Parser {
     pub fn new(tokens: Vec<Span>) -> Self {
-        Self { tokens, pos: 0, errors: Vec::new(), dots: Vec::new(), reverb_ranged: [None, None] }
+        Self {
+            tokens,
+            pos: 0,
+            errors: Vec::new(),
+            dots: Vec::new(),
+            reverb_ranged: [None, None],
+            reserved_names: Vec::new(),
+        }
     }
 
     /// The same parser, told where the dots were.

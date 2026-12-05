@@ -707,6 +707,84 @@ pub fn lint_song(song: &Song) -> Vec<Lint> {
         }
     }
 
+    // ── hall_in_instrument / capture_in_instrument: a per-voice cost ──
+    //
+    // A graph is built once per voice (sixteen of them: eight that play and
+    // eight for a stolen voice to fade out in), so a node with a big buffer
+    // costs that many times over, and the voice ends with the note's
+    // envelope, which cuts what rings after it.
+    for inst in &song.instruments {
+        let has = |name: &str| inst.nodes.iter().any(|n| crate::nodes::lookup(&n.kind).is_some_and(|d| d.name == name));
+        if has("hall") {
+            out.push(lint(
+                "hall_in_instrument",
+                format!(
+                    "instrument '{}' has a `hall`: one reverb for every voice (about 3.4 MB each at 44.1 kHz, sixteen voices), and its tail is cut when the note's envelope ends",
+                    inst.name
+                ),
+                "A hall wants to be one reverb for the whole part. Take it out of the instrument and use the send (`reverb_send` on the track, with the top-level `reverb` line) or a track chain after `out`: `out > hall(0.5) > master`, where the tail rings out.",
+            ));
+        }
+        if has("capture") {
+            out.push(lint(
+                "capture_in_instrument",
+                format!(
+                    "instrument '{}' has a `capture`: one recording window for each of its sixteen voices (`capture(2)` at 120 BPM is 22.6 MB for the instrument), and every note clears its own",
+                    inst.name
+                ),
+                "Unless each note has to hold its own loop, put `capture` after the instrument: on the track's chain (`out > capture(2) > master`) or on a bus, where it is one window of 1.4 MB.",
+            ));
+        }
+    }
+
+    // ── chord_or_note: `E7` is the chord, not the note of octave 7 ──
+    //
+    // A token like `E7` or `Eb9` is both a note of the top octaves and a
+    // chord symbol, and the language reads it as the chord. A pattern that
+    // has another chord symbol is plainly writing chords; one that has none
+    // may have meant the notes.
+    for pat in &song.patterns {
+        let mut bare: Vec<&str> = Vec::new();
+        let mut chords_elsewhere = false;
+        let mut plain_notes = false;
+        for step in pat.rows.iter().flatten() {
+            if matches!(step, Step::Note(_)) {
+                plain_notes = true;
+            }
+            if let Step::Chord(c) = step {
+                match &c.bare_symbol {
+                    Some(sym) => {
+                        if !bare.contains(&sym.as_str()) {
+                            bare.push(sym);
+                        }
+                    }
+                    None => {
+                        chords_elsewhere |= c.notes.first().is_some_and(|n| matches!(n.note, NoteRef::Midi(_)));
+                    }
+                }
+            }
+        }
+        // only a pattern that mixes such a token with plain notes may have
+        // meant it as a note: `C7 .. F7 .. G7 ..` is a progression
+        if bare.is_empty() || chords_elsewhere || !plain_notes {
+            continue;
+        }
+        let first = bare[0];
+        out.push(lint(
+            "chord_or_note",
+            format!(
+                "pattern '{}' writes {} bare: read as the chord{} (root and quality, from octave 3), not as {} of the top octaves",
+                pat.name,
+                bare.iter().map(|b| format!("`{b}`")).collect::<Vec<_>>().join(", "),
+                if bare.len() == 1 { "" } else { "s" },
+                if bare.len() == 1 { "a note" } else { "notes" },
+            ),
+            &format!(
+                "For the note write it in brackets, `[{first}]`; for the chord on purpose, give it an octave, `{first}/3`, which is never a note. A pattern that writes other chord symbols (`Fm9`, `Dbmaj7`) is not warned."
+            ),
+        ));
+    }
+
     // ── unused definitions ──
     for m in &song.module_defs {
         if !all_tracks.iter().any(|t| t.using_instrument == m.name) {
