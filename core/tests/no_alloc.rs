@@ -835,8 +835,8 @@ fn the_master_bus_never_allocates() {
 
 /// A live edit of the master chain and of a bus's chain, with a `glue` in
 /// each: the new chains are built outside the count, and the handover, where
-/// each glue takes over from the old one (and measures again behind the
-/// `gain` written in front of it), allocates nothing.
+/// each glue takes over from the old one (and finds the scale of the sound
+/// behind the `gain` written in front of it), allocates nothing.
 #[test]
 fn a_live_edit_of_a_chain_with_glue_never_allocates() {
     use tatum_core::live::{Applied, LivePlanner, LivePlayer};
@@ -867,8 +867,8 @@ fn a_live_edit_of_a_chain_with_glue_never_allocates() {
         }
         blocks += 1;
     }
-    // The glue behind the edit measures the song again: its cold start, and
-    // the old engine's retirement, inside the count.
+    // The glue behind the edit finds its scale over the next second of
+    // sound: that, and the old engine's retirement, inside the count.
     let mut heard = false;
     for _ in 0..600 {
         player.process(&mut l, &mut r);

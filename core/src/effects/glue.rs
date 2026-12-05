@@ -45,19 +45,32 @@ const SLOW_UP_S: f32 = 0.8;
 const SLOW_DOWN_S: f32 = 1.5;
 /// A rise from a cold start: the body has gone up by `RISE_STEP` (3%) at
 /// least every `RISE_GAP_S` for `RISE_MIN_S`, and by `RISE_BY` (1 dB) in
-/// all. That is 2.6 dB a second at the least: under it the fifth of a second
-/// trails the level by half a dB and there is nothing to mend, and a steady
-/// sound whose mean is still settling does not count. A hit is over sooner:
-/// the mean of what has sounded is at its top within milliseconds of the
-/// hit's own and falls from there. Before `RISE_GAP_S` of sound the mean is
-/// of too little to read. The rise is over when nothing has gone up for
-/// `RISE_OVER_S`: a chorus or a beat between notes stalls a fade for a few
-/// tenths of a second, and it goes on.
+/// all. That is 2.6 dB a second at the least (measured: 3 dB a second and
+/// up is a rise in tones and in noise at every rate, 2.6 is not in tones and
+/// now and then is in noise): under it the fifth of a second trails the
+/// level by half a dB and there is little to mend, and a steady sound whose
+/// mean is still settling does not count. A hit is over sooner: the mean of
+/// what has sounded is at its top within milliseconds of the hit's own and
+/// falls from there. Before `RISE_GAP_S` of sound the mean is of too little
+/// to read. This is looked for until the sound has arrived, not at one
+/// moment. The rise is over when nothing has gone up for `RISE_OVER_S`: a
+/// chorus or a beat between notes stalls a fade for a few tenths of a
+/// second, and it goes on.
 const RISE_GAP_S: f32 = 0.05;
 const RISE_MIN_S: f32 = 0.1;
 const RISE_STEP: f32 = 1.03;
 const RISE_BY: f32 = 1.26;
 const RISE_OVER_S: f32 = 0.5;
+/// What a rise that is known for one may still do: what it has reached goes
+/// up `RISE_FAST` dB a second at the most (a straight fade does 58 at the
+/// 150 ms it takes to know it, and less from there), and the level stands
+/// less than `RISE_HIT` (6 dB) over that. More is a hit landing on the rise.
+const RISE_FAST: f32 = 60.0;
+const RISE_HIT: f32 = 4.0;
+/// Seconds over which a glue reads what the nodes in front of it do to the
+/// level (see `hear`), and seconds of sound a glue kept behind an edit of
+/// them takes to settle on its own reading of that.
+const THROUGH_S: f32 = 1.0;
 
 fn rate(seconds: f32) -> f32 {
     1.0 - math::exp(-1.0 / (seconds.max(1.0e-5) * SAMPLE_RATE))
@@ -79,6 +92,17 @@ pub struct Glue {
     /// compares to know whether it heard what this one hears.
     hp_hz: f32,
     hp: [SideFloor; 2],
+    /// The same highpass for what enters the chain, the mean square of that
+    /// for the sample in hand, and the two means `through` is the ratio of:
+    /// of what reaches this glue and of what enters the chain. See `hear`.
+    fed_hp: [SideFloor; 2],
+    fed: f32,
+    through: [f32; 2],
+    /// Behind a live edit of what stands in front (see `keep`): samples of
+    /// sound left before it settles, and the `through` of the glue it took
+    /// over from.
+    settling: u32,
+    was: f32,
 
     /// Mean square over `LEVEL_S`.
     level: f32,
@@ -114,6 +138,11 @@ impl Glue {
             filtered: true,
             hp_hz: DEFAULT_HP,
             hp: [SideFloor::at(DEFAULT_HP), SideFloor::at(DEFAULT_HP)],
+            fed_hp: [SideFloor::at(DEFAULT_HP), SideFloor::at(DEFAULT_HP)],
+            fed: 0.0,
+            through: [0.0; 2],
+            settling: 0,
+            was: 1.0,
             level: 0.0,
             body: 0.0,
             age: 0,
@@ -164,6 +193,7 @@ impl Glue {
             let hz = math::clamp(hz, 20.0, 1000.0);
             self.hp_hz = hz;
             self.hp = [SideFloor::at(hz), SideFloor::at(hz)];
+            self.fed_hp = [SideFloor::at(hz), SideFloor::at(hz)];
         }
     }
 
@@ -182,8 +212,63 @@ impl Glue {
         self.level == 0.0
     }
 
+    /// What enters the chain this glue stands in, before any node of it:
+    /// the chain says so for every sample, ahead of `process_stereo`. Read
+    /// through the detector's own highpass and set beside what reaches the
+    /// glue, it tells what the nodes in front do to the level: `through`,
+    /// the ratio of the two over the last second. A plain `gain` is that
+    /// ratio exactly, whatever is playing; an eq or a filter is it for the
+    /// sound of that second. It changes nothing in what the glue does until
+    /// a live edit puts other nodes in front (see `keep`).
+    #[inline]
+    pub fn hear(&mut self, l: f32, r: f32) {
+        let (l, r) = if self.filtered { (self.fed_hp[0].process(l), self.fed_hp[1].process(r)) } else { (l, r) };
+        self.fed = 0.5 * (l * l + r * r);
+    }
+
+    /// Behind an edit, for a sample of sound: the level as the old glue
+    /// would have read it.
+    #[inline]
+    fn settle(&mut self, power: f32) -> f32 {
+        let heard = rate_const::THROUGH_LEN - self.settling;
+        self.settling -= 1;
+        // The detector's highpass still holds the sound on the old scale:
+        // 5 ms for that to ring out, 5 ms more to have something to read.
+        // Until then, what enters the chain, by what the old nodes did to
+        // it: with a `gain` in front that is the old reading to the sample.
+        if heard >= rate_const::LEVEL_LEN {
+            self.through[0] += (power - self.through[0]) * rate_const::THROUGH;
+            self.through[1] += (self.fed - self.through[1]) * rate_const::THROUGH;
+        }
+        if heard < 2 * rate_const::LEVEL_LEN {
+            return self.was * self.fed;
+        }
+        let to_old = self.was * self.through[1] / self.through[0];
+        if self.settling > 0 {
+            return power * to_old;
+        }
+        // Settled: what it holds of the song goes over to its own scale,
+        // once, and it reads the level as it comes from here on.
+        let to_new = 1.0 / to_old;
+        for held in
+            [&mut self.level, &mut self.body, &mut self.reference, &mut self.top, &mut self.base, &mut self.ceiling]
+        {
+            *held *= to_new;
+        }
+        power
+    }
+
     #[inline]
     fn gain(&mut self, power: f32) -> f32 {
+        let mut power = power;
+        if power > FLOOR && self.fed > FLOOR {
+            if self.settling > 0 {
+                power = self.settle(power);
+            } else {
+                self.through[0] += (power - self.through[0]) * rate_const::THROUGH;
+                self.through[1] += (self.fed - self.through[1]) * rate_const::THROUGH;
+            }
+        }
         // Flushed: in silence it would fall for ever through the subnormals.
         self.level = math::flush(self.level + (power - self.level) * rate_const::LEVEL);
         if power > FLOOR {
@@ -243,13 +328,15 @@ impl Glue {
     /// behind one of 30 dB a second), and read against that mean the rise
     /// was held close to the range for as long as it lasted, 3.4 to 3.7 dB
     /// of the 4 at `50%` where the same sound takes 1.6 once it is there.
-    /// So while the body goes on up without a pause, the highest the level
-    /// has been is the reference: the rise is taken as the same sound
-    /// steady is, and no more. A hit is not a rise (the mean of it is at
-    /// its top in milliseconds) and is read as before, and so is the first
-    /// 150 ms of a rise, which is what it takes to know one. Once the rise
-    /// stops, what it reached stands for a fifth of a second and falls to
-    /// the reference proper; half a second with nothing going up and the
+    /// So while the body goes on up, the level the rise has reached is the
+    /// reference: the rise is taken as the same sound steady is, and no
+    /// more. A hit is not a rise (the mean of it is at its top in
+    /// milliseconds) and is read as before, and so is the first 150 ms of a
+    /// rise, which is what it takes to know one. A hit that lands on a rise
+    /// (the drop a riser leads to) ends it: what the rise had reached is the
+    /// reference the hit is read against, as after a steady opening. Once a
+    /// rise stops, what it reached stands for a fifth of a second and falls
+    /// to the reference proper; half a second with nothing going up and the
     /// glue is the one it always was. This happens once, until `reset` or a
     /// kept glue measuring again. What it does not cover is a fade of hits:
     /// each kick of a loop that fades in is a hit over the quieter one
@@ -282,19 +369,38 @@ impl Glue {
                 self.top = self.body;
             }
         }
-        let on_a_run = self.still <= rate_const::RISE_GAP;
-        if on_a_run && self.run >= rate_const::RISE_MIN && self.top > self.base * RISE_BY {
-            self.ceiling = self.ceiling.max(self.level);
-        } else if self.still > rate_const::BODY_LEN {
+        if self.ceiling == 0.0 {
+            // Not known for a rise yet: it is one once the run it is on
+            // has lasted and gone up enough.
+            if self.still <= rate_const::RISE_GAP && self.run >= rate_const::RISE_MIN && self.top > self.base * RISE_BY
+            {
+                self.ceiling = self.level;
+            }
+        } else if self.still <= rate_const::BODY_LEN {
+            // Known for one, it goes on being one while the body sets a new
+            // high every fifth of a second, which is easier than what made
+            // it one: noise in the sound does not turn it off and on. A
+            // level that jumps over what the rise had reached is a hit on
+            // top of it: the rise ends there and what it reached is the
+            // reference. (Followed up as more rise, the hit's own level
+            // was its reference: the first kick of a drop after a riser
+            // lost 1.3 dB where the third lost 2.8.)
+            if self.level > self.ceiling * RISE_HIT {
+                self.reference = self.reference.max(self.ceiling);
+                self.arrived = true;
+                return self.reference;
+            }
+            if self.level > self.ceiling {
+                self.ceiling = self.level.min(self.ceiling * rate_const::RISE_FAST);
+            }
+        } else {
             self.ceiling = math::flush(self.ceiling - self.ceiling * rate_const::BODY);
         }
         if self.ceiling > self.reference {
             return self.ceiling;
         }
-        // Over: nothing was rising a fifth of a second in, or what rose has
-        // not for half a second.
-        let over = self.ceiling == 0.0 || self.still > rate_const::RISE_OVER;
-        if self.age >= rate_const::BODY_LEN && !on_a_run && over {
+        // Over: half a second with nothing going up.
+        if self.age >= rate_const::BODY_LEN && self.still > rate_const::RISE_OVER {
             self.arrived = true;
         }
         self.reference
@@ -319,19 +425,37 @@ impl Glue {
     /// the old one was taking, and need a fifth of a second to find the
     /// song's level again.
     ///
-    /// When the detector hears something else than the old one did, the
-    /// old readings are on another scale: its own `hp` moved, or
-    /// `same_input` is false, which says that what stands in front of this
-    /// glue in its chain is not what stood in front of the old one (a
-    /// `gain`, an eq, a filter written in or turned). A reference read 6 dB
-    /// higher, kept, would leave this one weak for a minute, since a
-    /// reference falls slowly. Then it keeps what it is taking and measures
-    /// the level from the start, as a glue does at the start of a song,
-    /// which finds it within a bar.
+    /// `same_input` false says that what stands in front of this glue in
+    /// its chain is not what stood in front of the old one (a `gain`, an eq,
+    /// a filter written in, taken out or turned): the sound arrives on
+    /// another scale. A reference read 6 dB higher, kept as it is, leaves
+    /// the glue weak for a minute, since a reference falls slowly; and
+    /// forgotten, the quiet part of a song becomes the reference of a glue
+    /// edited in it. So the reference is kept and the scale is found: the
+    /// old glue knows what its nodes did to what entered the chain
+    /// (`through`), this one learns what the new ones do, and for a second
+    /// of sound it reads the level by the ratio of the two, as the old one
+    /// would have. Then what it holds goes over to its own scale. With the
+    /// same sound in front as before, nothing moves at all.
+    ///
+    /// (The old engine cannot be asked: after the swap its instruments are
+    /// the new engine's, and what it plays out under the crossfade is only
+    /// what the edit took away.)
+    ///
+    /// When its own `hp` moved the two readings are not of the same band
+    /// and there is no ratio to take: it keeps what it is taking and
+    /// measures the level from the start, as at the start of a song.
     pub fn keep(&mut self, old: &Glue, same_input: bool) {
         self.hp[0].keep(&old.hp[0]);
         self.hp[1].keep(&old.hp[1]);
-        if same_input && self.hp_hz == old.hp_hz {
+        // Its own `hp` moved, or the old one never heard its chain's input
+        // (nothing has sounded yet): there is no scale to go by.
+        let known = old.settling > 0 || (old.through[0] > FLOOR && old.through[1] > FLOOR);
+        if self.hp_hz != old.hp_hz || !(same_input || known) {
+            self.measure_again();
+        } else {
+            self.fed_hp[0].keep(&old.fed_hp[0]);
+            self.fed_hp[1].keep(&old.fed_hp[1]);
             self.level = old.level;
             self.body = old.body;
             self.age = old.age;
@@ -342,8 +466,17 @@ impl Glue {
             self.run = old.run;
             self.ceiling = old.ceiling;
             self.arrived = old.arrived;
-        } else {
-            self.measure_again();
+            if same_input {
+                self.through = old.through;
+                self.settling = old.settling;
+                self.was = old.was;
+            } else {
+                // An old one that had not settled yet holds the scale of
+                // the one before it.
+                self.was = if old.settling > 0 { old.was } else { old.through[0] / old.through[1] };
+                self.through = [0.0; 2];
+                self.settling = rate_const::THROUGH_LEN;
+            }
         }
         // What it was taking, whichever stage held it: the new one may have
         // a written release and no slow stage.
@@ -364,11 +497,17 @@ impl Glue {
         self.run = 0;
         self.ceiling = 0.0;
         self.arrived = false;
+        self.through = [0.0; 2];
+        self.settling = 0;
+        self.was = 1.0;
     }
 
     pub fn reset(&mut self) {
         self.hp[0].reset();
         self.hp[1].reset();
+        self.fed_hp[0].reset();
+        self.fed_hp[1].reset();
+        self.fed = 0.0;
         self.measure_again();
         self.quick = 0.0;
         self.slow = 0.0;
@@ -384,6 +523,11 @@ mod rate_const {
         1.0 / (seconds * SAMPLE_RATE)
     }
     pub const LEVEL: f32 = per(LEVEL_S);
+    pub const LEVEL_LEN: u32 = (LEVEL_S * SAMPLE_RATE) as u32;
+    pub const THROUGH: f32 = per(THROUGH_S);
+    pub const THROUGH_LEN: u32 = (THROUGH_S * SAMPLE_RATE) as u32;
+    /// dB a second as the factor a mean square grows by in a sample.
+    pub const RISE_FAST: f32 = 1.0 + super::RISE_FAST * 0.230_258_5 / SAMPLE_RATE;
     pub const BODY: f32 = per(BODY_S);
     pub const BODY_LEN: u32 = (BODY_S * SAMPLE_RATE) as u32;
     pub const FALL: f32 = per(FALL_S);

@@ -2582,7 +2582,8 @@ impl NodeKind {
     ///
     /// `same_input` is whether what stands in front of this node in its
     /// chain is what stood in front of `old`: where it is not, a `glue`
-    /// keeps what it is taking and measures the level again.
+    /// keeps its reading of the song and finds the scale the sound now
+    /// arrives on.
     pub fn keep(&mut self, old: &NodeKind, same_input: bool) {
         if let (NodeKind::Glue(g), NodeKind::Glue(o)) = (self, old) {
             g.keep(o, same_input)

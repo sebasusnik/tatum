@@ -567,8 +567,9 @@ master { in > highpass(25hz) > mono(120hz) > glue(50%) > highshelf(10khz, 1.5db)
   never more than `8 dB * amount`. It adds no makeup: the engine levels the song after it.
   `glue(50%, wet=0.5)` is parallel compression. What it does not do: it does not make the
   song louder or lower its peaks (with a 30 ms attack the peak over the loudness goes *up*
-  a few tenths of a dB), and the first hit of a drop after a quiet opening is held about a
-  dB more than the ones after it while the reference catches up (never over the range).
+  a few tenths of a dB), and the first hit of a drop after an opening with no hit in it
+  (quiet, steady, or a riser) is held more than the ones after it while the reference
+  catches up: 0.5 dB more at `50%`, 1.2 at `100%`, never over the range.
   From a cold start -- the song's first sound, a `glue` whose `wet` comes up from 0, a
   chain made new -- the reference is the mean of the first fifth of a second of sound, up
   or down, and only from there the loudest-lately rule: a song that opens on a kick is
@@ -578,13 +579,20 @@ master { in > highpass(25hz) > mono(120hz) > glue(50%) > highshelf(10khz, 1.5db)
   slow attack -- is its own reference all the way up, as the first hit is: while its level
   goes on up without a pause, the level it has reached is what the glue works against, so
   the rise is taken as the same sound steady is and no more (a pad chord brought up over
-  two bars at `50%`: within 0.6 dB of what it takes once there, on average the same; read
-  against the fifth of a second behind it, it was held up to 1.9 dB more, 1.0 on average,
-  and a plain two-second fade at 3.7 dB of the 4 where steady is 1.6). What is left of it:
+  two bars at `50%`: within 0.5 dB of what it takes once there, on average the same; read
+  against the fifth of a second behind it, it was held up to 1.8 dB more, 0.9 on average,
+  and a plain two-second fade at 3.7 dB of the 4 where steady is 1.6). A rise is known by
+  the mean of a fifth of a second going up 3% every 50 ms for 100 ms, and 1 dB in all:
+  3 dB a second or more is a rise in any sound and at any sample rate, under 2.6 it is not
+  one (and is held 0.3 dB more than steady at the most), and between the two it depends on
+  the sound. A hit that lands on a rise ends it: the kick of the drop a riser leads to is
+  read against what the riser had reached, as the first kick after a steady opening is
+  (3.25 dB at `50%` where a settled kick loses 2.78, 6.75 against 5.58 at `100%`), and
+  the second kick as any other; so is an attack faster than 60 dB a second once the rise
+  is known. What is left of it:
   the first 150 ms of sound, which is what it takes to tell a rise from a hit, are read as
   before and let go over the release (up to 3.6 dB for 0.4 s, on a sound still 14 dB or
-  more under where it is going); a rise slower than 2.6 dB a second is not counted as one
-  (0.2 dB more than steady at the most); and a fade of *hits* is not a rise: each kick of a
+  more under where it is going); and a fade of *hits* is not a rise: each kick of a
   loop that fades in stands over the quieter one before it (a loop that comes up 60 dB in
   two seconds: 3.8 dB off its kicks against 2.8 settled; over eight seconds, 3.0).
 - **`mono(freq)`**: everything under `freq` to the middle. A chorus on a pad or the send
@@ -606,14 +614,26 @@ second, wherever they now stand), so turning `glue(40%)` into `glue(60%)` moves 
 over the attack and does not step it, and neither does writing a `highpass(25hz)` in front
 of it. What carries over whole is the glue whose input is written as it was: turn its
 amount, or write a node *after* it, in a break, and the break is still under the drop's
-reference. An edit of its own `hp=`, or of anything in front of it in its chain (a node
-written in, taken out or turned: a `gain`, an eq, a filter), changes what it hears: it
-keeps what it is taking and measures the song again from a cold start (`hp=0` to `hp=120`
-on a kick loop at `50%`: the bar after the edit takes 2.70 dB at the most against 2.79
-settled; a `gain(0.5)` written in front: 2.71, where the old reference carried over left
-it at 1.33 and short for twenty bars). The price of measuring again is the break: edit in
-front of the glue while the song is quiet and the quiet part is its reference until the
-drop, whose first hit is then held as the first hit after a quiet opening is. What it
+reference. An edit of anything in front of it in its chain (a node written in, taken out
+or turned: a `gain`, an eq, a filter; the first of two glues turned) puts the sound on
+another scale. The glue keeps its reference and finds the scale: it knows what the old
+nodes did to the level of what enters the chain, takes a second of sound to learn what
+the new ones do, and reads the song by the ratio of the two from the first sample. An
+edit that leaves the level where it was moves nothing (a subsonic highpass turned from
+25 to 30 Hz: within 0.05 dB of the glue with no edit), and a `gain(0.5)` written in is
+the same glue 6 dB down, to 0.02 dB, whether it lands on a kick, between two or in a
+break: the break is left alone and the drop after it is taken as it would have been (with
+the old reference carried as it was the kick loop had 1.33 dB at the most against 2.78,
+and was short for twenty bars). What the ratio is read on is the sound of that second: a
+filter that does one thing to the break and another to the drop, written in during the
+break (a highpass at 300 Hz), leaves the drop short by a part of what main left it short
+by (0.7 dB at `50%` and 1.4 at `100%`, against 1.2 and 2.1; 0.2 and 0.4 six bars on).
+Only an edit of the glue's own `hp=` makes it measure the song again from a cold start,
+keeping what it is taking (`hp=0` to `hp=120` on a kick loop at `50%`: the bar after the
+edit takes 2.70 dB at the most against 2.79 settled). The price of that one is the break:
+turn `hp=` while the song is quiet and the quiet part is the reference until the drop. It
+is turned down by what a steady sound takes (1.6 dB at `50%`, 4.6 at `100%`) and the
+first hit of the drop is held as the first hit after a quiet opening is. What a glue
 cannot tell is an edit further up, of a track or a bus that feeds the chain: that is the
 song getting louder or quieter, and a quieter song takes less until the reference comes
 down. A `mono`

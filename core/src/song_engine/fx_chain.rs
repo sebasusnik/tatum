@@ -27,6 +27,8 @@ pub(super) struct FxChain {
     pub(super) nodes: Vec<NodeKind>,
     /// What each node was made from, as written: how `keep` tells whether
     /// the nodes in front of a `glue` are the ones the old chain had there.
+    /// (A `glue` is also told what enters the chain, sample by sample: see
+    /// `Glue::hear`.)
     steps: Vec<ChainStep>,
     /// Dry/wet per node. 0 bypasses: the node is not processed at all, which
     /// is what makes a rig of switched-off effects free rather than merely
@@ -111,6 +113,9 @@ impl FxChain {
                 }
                 continue;
             }
+            if let NodeKind::Glue(g) = node {
+                g.hear(l, r);
+            }
             let (wl, wr) = node.process_stereo(vl, vr);
             if wet >= 1.0 {
                 (vl, vr) = (wl, wr);
@@ -150,11 +155,11 @@ impl FxChain {
     /// and the same for `mono`, wherever in the chain they stand now: a node
     /// written in front of the glue does not start it again.
     ///
-    /// What the glue was taking always carries over. Its reading of the
-    /// song's level does only where everything in front of it is written as
-    /// it was: behind a node that is new or was turned (a `gain`, an eq, a
-    /// filter) the old reading is of another sound, and the glue measures
-    /// again from there.
+    /// What the glue was taking and its reading of the song's level carry
+    /// over. Where everything in front of it is written as it was, as they
+    /// are; behind a node that is new or was turned (a `gain`, an eq, a
+    /// filter) the old reading is on another scale, and the glue is told so
+    /// and finds the new one (`Glue::keep`).
     pub(super) fn keep(&mut self, old: &FxChain) {
         for i in 0..self.nodes.len() {
             if !self.nodes[i].keeps() {
