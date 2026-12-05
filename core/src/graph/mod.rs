@@ -86,6 +86,11 @@ pub struct GraphTemplate {
     /// What the instrument's variations are drawn from: its name, so two
     /// instruments written alike are not out of tune the same way.
     pub seed: u32,
+    /// Per node, what `analog` draws that node's own differences from, with
+    /// `seed`. A compiled instrument gives each node a number that is its
+    /// name's, so a node added before it does not change it; a graph built
+    /// by hand has the node's index.
+    pub keys: [u32; MAX_GRAPH_NODES],
     /// One bit per filter node: what `analog` moves the cutoff of.
     pub filter_mask: u32,
     /// One bit per oscillator that is a pulse: its width wanders.
@@ -431,6 +436,11 @@ impl GraphBuilder {
         }
     }
 
+    /// How many nodes there are: the index the next one gets.
+    pub fn node_count(&self) -> usize {
+        self.node_count as usize
+    }
+
     /// Add a node, returns its index.
     pub fn add_node(&mut self, spec: NodeSpec) -> u8 {
         self.try_add_node(spec).expect("graph full")
@@ -678,6 +688,7 @@ impl GraphBuilder {
             glide_samples: 0,
             analog: 0.0,
             seed: 0,
+            keys: core::array::from_fn(|i| i as u32),
             filter_mask,
             pulse_mask,
             locked_mask,
