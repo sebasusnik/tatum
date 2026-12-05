@@ -57,15 +57,6 @@ pub(super) fn named_param(params: &[Param], name: &str) -> Option<f32> {
     None
 }
 
-pub(super) fn rhythm_div_param(params: &[Param]) -> Option<f32> {
-    for p in params {
-        if let Param::RhythmDiv(num, den) = p {
-            return Some(*num as f32 / *den as f32);
-        }
-    }
-    None
-}
-
 /// Filter LFO options: lfo_hz / lfo_bars (cycle length) and lfo_depth (Hz).
 pub(super) fn filter_lfo_params(params: &[Param]) -> crate::graph::node::FilterLfo {
     let bars = named_param(params, "lfo_bars").unwrap_or(0.0);

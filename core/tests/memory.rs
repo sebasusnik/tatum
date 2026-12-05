@@ -89,3 +89,55 @@ fn the_slowest_tempo_counts_the_tempo_knob() {
     // A knob with no range spans 60 to 180 BPM.
     assert_eq!(song("midi { cc 27 > tempo }"), 60.0);
 }
+
+/// A chain `delay(...)` holds four seconds, two channels of it, whatever its
+/// division and whatever tempo the song declares: 1.4 MB at 44.1 kHz (1.0 MB
+/// at 32 kHz, 0.7 MB at 22.05 kHz). It was the division at the slowest tempo
+/// and a fifth more (106 KB for an eighth at 120 BPM), and then a tempo that
+/// fell under the one the engine was built at, live, halved the echo where a
+/// render of the same text did not. The same length for all is what makes
+/// live and render agree; this pins what that costs.
+#[test]
+fn a_chain_delay_holds_four_seconds_whatever_the_division() {
+    let held = |div: &str, tempo: f32| {
+        let src = format!(
+            "tempo {tempo}\nmodule beats kit {{ kick_level 1.0 }}\npattern b {{ kick: X - - - }}\n\
+             track d {{ play b using kit out > delay({div}, 0.4, wet=0.3) > master }}\n"
+        );
+        let step =
+            tatum_core::dsl::compiler::compile(&tatum_core::dsl::parse(&src).unwrap()).unwrap().tracks[0].insert_fx[0];
+        held_while(|| step.spec.instantiate_in_chain(tempo)) as f32
+    };
+    let bytes = |seconds: f32| seconds * tatum_core::SAMPLE_RATE * 2.0 * 4.0;
+    for (div, tempo) in [("1/8", 120.0), ("1/4", 174.0), ("1/16", 140.0), ("1/1", 60.0), ("1/1", 20.0)] {
+        let got = held(div, tempo);
+        // The line, and the few milliseconds the wow and flutter swing into.
+        assert!(
+            got >= bytes(4.0) && got <= bytes(4.006),
+            "delay({div}) at {tempo} BPM holds {:.0} KB, and four seconds are {:.0} KB",
+            got / 1024.0,
+            bytes(4.0) / 1024.0
+        );
+    }
+}
+
+/// What a song with one chain delay holds over the same song without it:
+/// the line and nothing else.
+#[test]
+fn a_song_pays_for_a_chain_delay_once() {
+    let song = |chain: &str| {
+        format!(
+            "tempo 120\nmodule beats kit {{ kick_level 1.0 }}\npattern b {{ kick: X - - - }}\n\
+             bus echo\necho {{ in > {chain} > master }}\ntrack d {{ play b using kit out > echo }}\n"
+        )
+    };
+    let held = |src: String| held_while(|| SongEngine::from_source(&src).unwrap()) as f32;
+    let cost = held(song("delay(1/8, 0.4)")) - held(song("gain(1.0)"));
+    let line = 4.0 * tatum_core::SAMPLE_RATE * 2.0 * 4.0;
+    assert!(
+        cost >= line && cost <= line * 1.01,
+        "a bus delay adds {:.0} KB to a song, and its line is {:.0} KB",
+        cost / 1024.0,
+        line / 1024.0
+    );
+}

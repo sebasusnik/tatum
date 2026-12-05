@@ -707,6 +707,65 @@ pub fn lint_song(song: &Song) -> Vec<Lint> {
         }
     }
 
+    // ── delay_too_long: a division its line cannot hold at the slowest tempo ──
+    //
+    // A warning and not an error: the slowest tempo may be the bottom of a
+    // tempo knob nobody turns that far, the song plays right at the tempo it
+    // is written at, and a tempo set live can go under anything the text
+    // says, so the delay has to do something sensible there in any case.
+    let slowest = super::compiler::slowest_tempo(song);
+    let mut delays: Vec<(String, &[super::ast::Param], f32)> = Vec::new();
+    let chain_max = crate::effects::delay::CHAIN_MAX_SECONDS;
+    for t in &all_tracks {
+        for r in t.routing.iter().filter(|r| r.kind == "delay") {
+            delays.push((format!("track '{}'", t.name), &r.params, chain_max));
+        }
+    }
+    for b in &song.bus_chains {
+        for n in b.chain.iter().filter(|n| n.kind == "delay") {
+            delays.push((format!("'{}'", b.bus_name), &n.params, chain_max));
+        }
+    }
+    for n in song.master.iter().flat_map(|m| m.chain.iter()).filter(|n| n.kind == "delay") {
+        delays.push((String::from("the master"), &n.params, chain_max));
+    }
+    for inst in &song.instruments {
+        for n in inst.nodes.iter().filter(|n| n.kind == "delay") {
+            delays.push((format!("instrument '{}'", inst.name), &n.params, crate::effects::delay::VOICE_MAX_SECONDS));
+        }
+    }
+    let mut told: Vec<String> = Vec::new();
+    for (owner, params, longest) in delays {
+        let (num, den) = params
+            .iter()
+            .find_map(|p| match p {
+                super::ast::Param::RhythmDiv(a, b) => Some((*a, *b)),
+                _ => None,
+            })
+            .unwrap_or((1, 4));
+        if den == 0 {
+            continue;
+        }
+        let division = num as f32 / den as f32;
+        let asked = crate::effects::delay::division_seconds(division, slowest);
+        if asked <= longest {
+            continue;
+        }
+        let plays = crate::effects::delay::fitted_seconds(division, slowest, longest);
+        let message = format!(
+            "{owner}: delay({num}/{den}) is {asked:.2} s at {slowest:.0} BPM, the slowest this song can play, and its line holds {longest:.0} s: it plays {plays:.2} s there, the division halved until it fits"
+        );
+        // A scene that plays the track again brings the same chain.
+        if !told.contains(&message) {
+            told.push(message.clone());
+            out.push(lint(
+                "delay_too_long",
+                message,
+                "Write a shorter division, or keep the tempo (a scene's `tempo`, the bottom of a tempo knob's range) above where it fits. A halved division is still on the grid, so this is a different echo, not a wrong one.",
+            ));
+        }
+    }
+
     // ── hall_in_instrument / capture_in_instrument: a per-voice cost ──
     //
     // A graph is built once per voice (sixteen of them: eight that play and

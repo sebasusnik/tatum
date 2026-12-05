@@ -433,14 +433,16 @@ pub enum NodeSpec {
     BassMono {
         freq: f32,
     },
-    /// Delay (bus/master chain only, not per-voice).
+    /// Delay: its time is `sync_div` of a whole note at the song's tempo.
+    /// `damp`, `low` and `drive` work on what is fed back; all 0 leaves it be.
     Delay {
         sync_div: f32,
         feedback: f32,
-        /// Slow drift of the delay time, 0..1.
         wow: f32,
-        /// Fast, irregular tremble of the delay time, 0..1.
         flutter: f32,
+        damp: f32,
+        low: f32,
+        drive: f32,
     },
     /// Reverb (bus/master chain only, not per-voice).
     Reverb {
@@ -779,12 +781,16 @@ impl NodeSpec {
                 NodeKind::Glue(g)
             }
             NodeSpec::BassMono { freq } => NodeKind::BassMono(crate::stereo::BassMono::new(freq)),
-            NodeSpec::Delay { feedback, wow, flutter, .. } => {
-                let mut d = Delay::new(SAMPLE_RATE, 2.0);
-                d.set_feedback(feedback);
-                d.set_wow(wow);
-                d.set_flutter(flutter);
-                d.set_mix(1.0); // wet-only for sends
+            NodeSpec::Delay { .. } => {
+                // A line for each voice, so two seconds and not the four of
+                // a chain: 16 voices of it are 11.3 MB a track at 44.1 kHz.
+                // The same length whatever the song's tempo, so a division
+                // is halved only when it is over two seconds at the tempo
+                // playing, live as in a render.
+                // A voice is told the tempo when a note starts it; until
+                // then the division is taken at 120 BPM.
+                let mut d = Delay::new(SAMPLE_RATE, crate::effects::delay::VOICE_MAX_SECONDS);
+                self.set_delay(&mut d, 120.0);
                 NodeKind::Delay(d)
             }
             NodeSpec::Reverb { room_size } => {
@@ -806,23 +812,39 @@ impl NodeSpec {
         }
     }
 
-    /// As `instantiate`, for a chain in a song whose slowest tempo is
-    /// `slowest_bpm`: a delay line holds the longest echo it can be asked for
-    /// there, rather than two seconds. Today a chain delay plays 300 ms
-    /// whatever its division says (the division is not applied yet), so the
-    /// line covers that too.
-    pub fn instantiate_in_chain(&self, slowest_bpm: f32) -> NodeKind {
+    /// As `instantiate`, for a chain (a track's, a bus's, the master's, a
+    /// return's): a delay gets the whole four seconds a chain delay may
+    /// have, whatever tempo the song declares. A line made to the measure of
+    /// the tempo it was built at would halve a division that a slower tempo
+    /// reached later (an edit of the `tempo` line, a set's step entered at
+    /// the tempo of the one before it, a blend) and that the same text built
+    /// at that tempo would play whole; with one length for every chain delay
+    /// a division is halved only when it is over four seconds at the tempo
+    /// playing, the same live and in a render. `bpm` is the tempo it starts
+    /// at, until the engine tells it its own (`set_bpm`).
+    pub fn instantiate_in_chain(&self, bpm: f32) -> NodeKind {
         match *self {
-            NodeSpec::Delay { sync_div, feedback, wow, flutter } => {
-                let synced = 60.0 / slowest_bpm.max(20.0) * 4.0 * sync_div;
-                let mut d = Delay::new(SAMPLE_RATE, (synced.max(0.3) * 1.2).min(2.0));
-                d.set_feedback(feedback);
-                d.set_wow(wow);
-                d.set_flutter(flutter);
-                d.set_mix(1.0);
+            NodeSpec::Delay { .. } => {
+                let mut d = Delay::new(SAMPLE_RATE, crate::effects::delay::CHAIN_MAX_SECONDS);
+                self.set_delay(&mut d, bpm.max(20.0));
                 NodeKind::Delay(d)
             }
             _ => self.instantiate(),
+        }
+    }
+
+    /// Everything a `delay(...)` is written with, onto a line: wet only (a
+    /// chain's own `wet=` blends it), its division at `bpm`.
+    fn set_delay(&self, d: &mut Delay, bpm: f32) {
+        if let NodeSpec::Delay { sync_div, feedback, wow, flutter, damp, low, drive } = *self {
+            d.set_feedback(feedback);
+            d.set_wow(wow);
+            d.set_flutter(flutter);
+            d.set_damp(damp);
+            d.set_low(low);
+            d.set_drive(drive);
+            d.set_mix(1.0);
+            d.set_division(sync_div, bpm);
         }
     }
 
@@ -849,6 +871,8 @@ impl NodeSpec {
                 *bars > 0.0
             }
             NodeSpec::Biquad { lfo, .. } | NodeSpec::Ladder { lfo, .. } | NodeSpec::Svf { lfo, .. } => lfo.bars > 0.0,
+            // A delay's time is a note division: always.
+            NodeSpec::Delay { .. } => true,
             _ => false,
         }
     }
@@ -2669,6 +2693,7 @@ impl NodeKind {
             }
             NodeKind::Phaser(p) => p.set_bpm(bpm),
             NodeKind::Vowel(v) => v.set_bpm(bpm),
+            NodeKind::Delay(d) => d.set_bpm(bpm, SAMPLE_RATE),
             _ => {}
         }
     }
@@ -2766,12 +2791,9 @@ impl NodeKind {
     /// and it lives on buses and the master, never in a voice.
     pub fn renew(&mut self, spec: &NodeSpec) {
         match (&mut *self, spec) {
-            (NodeKind::Delay(d), NodeSpec::Delay { feedback, wow, flutter, .. }) => {
+            (NodeKind::Delay(d), NodeSpec::Delay { .. }) => {
                 d.reset();
-                d.set_feedback(*feedback);
-                d.set_wow(*wow);
-                d.set_flutter(*flutter);
-                d.set_mix(1.0);
+                spec.set_delay(d, 120.0);
             }
             (NodeKind::Capture(c), NodeSpec::Capture { .. }) => c.reset(),
             (NodeKind::Hall(h), NodeSpec::Hall { size, damp, low, depth, predelay }) => {
@@ -2879,8 +2901,33 @@ mod renew_tests {
 
     #[test]
     fn a_renewed_node_plays_like_a_new_one() {
-        renews_like_new(NodeSpec::Delay { sync_div: 0.25, feedback: 0.6, wow: 0.0, flutter: 0.0 });
-        renews_like_new(NodeSpec::Delay { sync_div: 0.25, feedback: 0.6, wow: 0.7, flutter: 0.5 });
+        renews_like_new(NodeSpec::Delay {
+            sync_div: 0.25,
+            feedback: 0.6,
+            wow: 0.0,
+            flutter: 0.0,
+            damp: 0.0,
+            low: 0.0,
+            drive: 0.0,
+        });
+        renews_like_new(NodeSpec::Delay {
+            sync_div: 0.25,
+            feedback: 0.6,
+            wow: 0.7,
+            flutter: 0.5,
+            damp: 0.0,
+            low: 0.0,
+            drive: 0.0,
+        });
+        renews_like_new(NodeSpec::Delay {
+            sync_div: 0.125,
+            feedback: 0.6,
+            wow: 0.3,
+            flutter: 0.0,
+            damp: 0.5,
+            low: 0.4,
+            drive: 3.0,
+        });
         renews_like_new(NodeSpec::Capture { samples: 4_000, start_samples: 0, speed: 0.5, reverse: true, mix: 1.0 });
         renews_like_new(NodeSpec::Chorus { mix: 0.5, rate: 1.2, depth: 5.0, delay: 25.0, bbd: 0.0 });
         renews_like_new(NodeSpec::Chorus { mix: 0.5, rate: 0.5, depth: 1.8, delay: 3.5, bbd: 0.7 });

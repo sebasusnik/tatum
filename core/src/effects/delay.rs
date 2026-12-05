@@ -38,6 +38,50 @@ const MOD_HEADROOM_SECONDS: f32 = WOW_SECONDS + FLUTTER_SECONDS * 3.0 + 0.0005;
 /// some 3.7 ms at full wow) is held here for the part of each cycle that
 /// would take it lower: the bend rests there, without a click.
 const MIN_MOD_DELAY: usize = 2;
+/// The line of a `delay(...)` in a chain, in seconds: a whole note at 60
+/// BPM. Every chain delay holds this much, whatever its division and the
+/// song's tempo (1.4 MB at 44.1 kHz, two channels of `f32`), so that a
+/// division is halved only when it is longer than this at the tempo playing:
+/// a line cut to the tempo it was built at halved live what a render of the
+/// same text played whole, once the tempo fell.
+pub const CHAIN_MAX_SECONDS: f32 = 4.0;
+/// The line of a `delay(...)` inside an instrument, where each voice has its
+/// own: two seconds, a whole note at 120 BPM, whatever the division and the
+/// tempo (707 KB a voice at 44.1 kHz, 11.3 MB for the 16 voices of a track
+/// that plays the instrument). Four seconds a voice would be twice that.
+pub const VOICE_MAX_SECONDS: f32 = 2.0;
+/// Where `damp` puts the loop's lowpass, in Hz: from the first at just over
+/// 0 down to the second at 1, evenly in octaves (2.8 kHz at 0.5).
+pub const DAMP_HZ: (f32, f32) = (20_000.0, 400.0);
+/// Where `low` puts the loop's highpass, in Hz: from the first at just over
+/// 0 up to the second at 1, evenly in octaves (141 Hz at 0.5).
+pub const LOW_HZ: (f32, f32) = (20.0, 1_000.0);
+
+/// How long a note division lasts at a tempo, in seconds: `division` in
+/// whole notes (1/8 is 0.125), four beats to the whole note.
+pub fn division_seconds(division: f32, bpm: f32) -> f32 {
+    240.0 / bpm * division
+}
+
+/// The time a division plays at in a line that holds `longest` seconds: its
+/// own while it fits, and halved until it does when it does not, so that an
+/// echo too long for its line stays on the grid (a whole note that does not
+/// fit plays as a half) rather than at the odd time the line happens to end.
+pub fn fitted_seconds(division: f32, bpm: f32, longest: f32) -> f32 {
+    let mut time = division_seconds(division, bpm);
+    if !(time.is_finite() && longest > 0.0) {
+        return longest.max(0.0);
+    }
+    while time > longest {
+        time *= 0.5;
+    }
+    time
+}
+
+/// The coefficient of a one-pole filter with its corner at `hz`.
+fn one_pole(hz: f32, sample_rate: f32) -> f32 {
+    1.0 - math::exp(-TWO_PI * hz / sample_rate)
+}
 const TWO_PI: f32 = core::f32::consts::TAU;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -171,6 +215,25 @@ pub struct Delay {
     wow: f32,
     flutter: f32,
     drift: [Drift; 2],
+    /// The note division the time is kept at, in whole notes; 0 when the
+    /// time is not a division (the send delay has its own `sync`).
+    division: f32,
+    /// The dub delay's loop, all off at 0: with the three at 0 what is fed
+    /// back is not touched, sample for sample.
+    damp: f32,
+    low: f32,
+    drive: f32,
+    damp_coeff: f32,
+    /// The highpass's pole and its gain: `(1 - k) / (1 + k)` and
+    /// `1 / (1 + k)` for `k = tan(pi * corner / rate)`, which puts the
+    /// corner where it is asked at any rate and leaves the top of the band
+    /// whole (a lowpass taken away from the sound loses 0.6 dB there a pass).
+    low_pole: f32,
+    low_gain: f32,
+    /// The loop's lowpass, a side.
+    damp_state: [f32; 2],
+    /// The highpass's last input and last output, a side.
+    low_state: [(f32, f32); 2],
 }
 
 impl Delay {
@@ -196,7 +259,72 @@ impl Delay {
             wow: 0.0,
             flutter: 0.0,
             drift: [Drift::new(0), Drift::new(1)],
+            division: 0.0,
+            damp: 0.0,
+            low: 0.0,
+            drive: 0.0,
+            damp_coeff: 1.0,
+            low_pole: 1.0,
+            low_gain: 1.0,
+            damp_state: [0.0; 2],
+            low_state: [(0.0, 0.0); 2],
         }
+    }
+
+    /// The longest time the line holds, in seconds.
+    pub fn longest_seconds(&self) -> f32 {
+        self.max_delay_samples as f32 / self.sample_rate
+    }
+
+    /// The time now, in seconds.
+    pub fn seconds(&self) -> f32 {
+        self.delay_samples as f32 / self.sample_rate
+    }
+
+    /// Keep the time at a note division (in whole notes: 1/8 is 0.125) of
+    /// the tempo, from now on and through every `set_bpm`. A division too
+    /// long for the line at a tempo plays halved until it fits.
+    pub fn set_division(&mut self, division: f32, bpm: f32) {
+        self.division = if division.is_finite() { division.max(0.0) } else { 0.0 };
+        self.bpm = bpm;
+        self.follow_division();
+    }
+
+    fn follow_division(&mut self) {
+        if self.division > 0.0 && self.bpm > 0.0 {
+            let time = fitted_seconds(self.division, self.bpm, self.longest_seconds());
+            // Never the zero time, which reads a whole line back.
+            self.delay_samples = ((self.sample_rate * time) as usize).clamp(1, self.max_delay_samples.max(1));
+        }
+    }
+
+    /// Damping, 0..1: a lowpass (6 dB an octave) on what is fed back, so
+    /// each repeat is darker than the one before. Its corner runs from
+    /// 20 kHz down to 400 Hz; at 0 it is out of the loop.
+    pub fn set_damp(&mut self, amount: f32) {
+        self.damp = math::clamp(amount, 0.0, 1.0);
+        let hz = DAMP_HZ.0 * math::pow(DAMP_HZ.1 / DAMP_HZ.0, self.damp);
+        self.damp_coeff = one_pole(hz, self.sample_rate);
+    }
+
+    /// Low cut, 0..1: a highpass (6 dB an octave) on what is fed back, so
+    /// each repeat is thinner than the one before and the lows do not pile
+    /// up. Its corner runs from 20 Hz up to 1 kHz; at 0 it is out of the loop.
+    pub fn set_low(&mut self, amount: f32) {
+        self.low = math::clamp(amount, 0.0, 1.0);
+        let hz = LOW_HZ.0 * math::pow(LOW_HZ.1 / LOW_HZ.0, self.low);
+        let w = core::f32::consts::PI * hz / self.sample_rate;
+        let k = math::sin(w) / math::cos(w);
+        self.low_pole = (1.0 - k) / (1.0 + k);
+        self.low_gain = 1.0 / (1.0 + k);
+    }
+
+    /// Drive, 0..10: what is fed back goes through `tanh(x * drive) / drive`,
+    /// which rounds the loud repeats and leaves the quiet ones as they are.
+    /// It never lifts anything, so the loop's gain stays the feedback's at
+    /// most and the repeats die at any drive. At 0 it is out of the loop.
+    pub fn set_drive(&mut self, drive: f32) {
+        self.drive = math::clamp(drive, 0.0, 10.0);
     }
 
     pub fn set_time(&mut self, time: f32, sample_rate: f32) {
@@ -244,6 +372,28 @@ impl Delay {
             let time = 60.0 / bpm * mult;
             self.set_time(time, sample_rate);
         }
+        self.follow_division();
+    }
+
+    /// One side of the dub loop: drive, then the lowpass, then the highpass,
+    /// so that what the drive adds is damped with the rest.
+    #[inline]
+    fn shape(&mut self, side: usize, x: f32) -> f32 {
+        let mut y = x;
+        if self.drive > 0.0 {
+            y = math::tanh(y * self.drive) / self.drive;
+        }
+        if self.damp > 0.0 {
+            self.damp_state[side] = math::flush(self.damp_state[side] + self.damp_coeff * (y - self.damp_state[side]));
+            y = self.damp_state[side];
+        }
+        if self.low > 0.0 {
+            let (last_in, last_out) = self.low_state[side];
+            let out = math::flush(self.low_gain * (y - last_in) + self.low_pole * last_out);
+            self.low_state[side] = (y, out);
+            y = out;
+        }
+        y
     }
 
     /// The sample `offset` steps behind the write head (which is written
@@ -325,8 +475,13 @@ impl Delay {
         self.fb_filter_l = fb_l + self.fb_filter_coeff * (self.fb_filter_l - fb_l);
         self.fb_filter_r = fb_r + self.fb_filter_coeff * (self.fb_filter_r - fb_r);
 
-        self.buffer_l[self.write_pos % buf_len] = input_l + self.fb_filter_l;
-        self.buffer_r[self.write_pos % buf_len] = input_r + self.fb_filter_r;
+        let (back_l, back_r) = if self.damp > 0.0 || self.low > 0.0 || self.drive > 0.0 {
+            (self.shape(0, self.fb_filter_l), self.shape(1, self.fb_filter_r))
+        } else {
+            (self.fb_filter_l, self.fb_filter_r)
+        };
+        self.buffer_l[self.write_pos % buf_len] = input_l + back_l;
+        self.buffer_r[self.write_pos % buf_len] = input_r + back_r;
 
         self.write_pos += 1;
         if self.write_pos >= buf_len {
@@ -368,5 +523,7 @@ impl Delay {
         self.fb_filter_l = 0.0;
         self.fb_filter_r = 0.0;
         self.drift = [Drift::new(0), Drift::new(1)];
+        self.damp_state = [0.0; 2];
+        self.low_state = [(0.0, 0.0); 2];
     }
 }

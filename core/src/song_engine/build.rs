@@ -215,8 +215,9 @@ impl SongEngine {
         n_inst: usize,
         tempo: f32,
     ) -> Self {
-        // The slowest tempo the song plays at, knobs included: what sizes its
-        // delay lines.
+        // The slowest tempo the song plays at, knobs included: what sizes the
+        // send delay's line (a chain `delay(...)` has the same line in every
+        // song).
         let slowest = song.slowest_tempo.min(tempo);
 
         // Build buses

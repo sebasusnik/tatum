@@ -54,7 +54,9 @@ pub(super) struct FxChain {
 }
 
 impl FxChain {
-    /// `slowest_bpm` is the song's slowest tempo, which sizes delay lines.
+    /// `slowest_bpm` is the song's slowest tempo: where a delay's division
+    /// is taken until the engine tells the chain its tempo. It sizes nothing:
+    /// a chain delay's line is the same length in every song.
     pub(super) fn new(steps: &[ChainStep], slowest_bpm: f32) -> Self {
         let nodes = steps.iter().map(|s| s.spec.instantiate_in_chain(slowest_bpm)).collect();
         let wet: Vec<f32> = steps.iter().map(|s| s.wet).collect();
