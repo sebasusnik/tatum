@@ -98,17 +98,45 @@ pub fn run_section(r: &mut Report) {
         &was,
     );
 
-    // Under the floor nothing is put aside.
-    let panned = "  osc sine(110) as a\n  a > adsr(0.01, 0.2, 1.0, 0.3) as amp\n  amp > pan(1) as p\n  p > out";
-    for (note, name) in [(33u8, "55 Hz"), (45, "110 Hz"), (57, "220 Hz"), (69, "440 Hz"), (93, "1760 Hz")] {
-        let (l, rr) = render(panned, &[note], secs(2.0));
-        let (l, rr) = (&l[secs(1.0)..], &rr[secs(1.0)..]);
-        r.info(
+    // A chord of any count is as loud on the left as on the right. One sine
+    // a note, far over the floor, none a harmonic of another.
+    let sine = "  osc sine(110) as a\n  a > adsr(0.01, 0.2, 1.0, 0.3) as amp\n  amp > out";
+    for count in 2..=8u8 {
+        let notes: Vec<u8> = (0..count).map(|i| 84 + 2 * i + i / 2).collect();
+        let (l, rr) = render(&format!("  spread 60%\n{sine}"), &notes, secs(1.5));
+        let (l, rr) = (&l[secs(0.5)..], &rr[secs(0.5)..]);
+        r.within(
             "stereo",
-            &format!("a sine at {name} panned all the way right: right over left"),
+            &format!("{count} equal notes held, spread 60%: right over left"),
             db(dsp::rms(rr) / dsp::rms(l)),
             "dB",
-            "0 at the 120 Hz floor; under it, to -3.3 at 73 Hz",
+            0.1,
+            0.3,
+        );
+    }
+
+    // Under the floor little is put aside, and none of it on the other side.
+    let panned = "  osc sine(110) as a\n  a > adsr(0.01, 0.2, 1.0, 0.3) as amp\n  amp > pan(1) as p\n  p > out";
+    for hz in [40.0f32, 55.0, 60.0, 73.0, 80.0, 110.0, 120.0, 220.0, 440.0, 1760.0] {
+        let note = 69.0 + 12.0 * (hz / 440.0).log2();
+        let body = panned.replace("sine(110)", &format!("sine(110, pitch={})", note - note.round()));
+        let (l, rr) = render(&body, &[note.round() as u8], secs(2.0));
+        let (l, rr) = (&l[secs(1.0)..], &rr[secs(1.0)..]);
+        let (mid, side) = (mid(l, rr), side(l, rr));
+        r.info(
+            "stereo",
+            &format!("a sine at {hz} Hz panned all the way right: its side against its middle"),
+            db(dsp::rms(&side) / dsp::rms(&mid)),
+            "dB",
+            "-3 at the 120 Hz floor, -9.5 at 60 Hz, -13.6 at 40 Hz",
+        );
+        r.over(
+            "stereo",
+            &format!("a sine at {hz} Hz panned all the way right: right over left"),
+            db(dsp::rms(rr) / dsp::rms(l)),
+            "dB",
+            0.0,
+            -0.2,
         );
     }
 }

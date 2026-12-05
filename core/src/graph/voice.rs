@@ -103,11 +103,9 @@ pub struct Voice {
     /// does not depend on how the blocks fell.
     level: f32,
     loose: Loose,
-    /// Which of the instrument's places ([`crate::stereo::PLACES`]) the
-    /// note took when it was struck, and where that is at the instrument's
-    /// `spread`, -1 left to 1 right. 0 and the middle without one.
-    place: u8,
-    pos: f32,
+    /// Where the note sits with the instrument's `spread`
+    /// ([`crate::stereo::seat`]); the middle without one.
+    seat: crate::stereo::Seat,
 }
 
 impl Default for Voice {
@@ -134,8 +132,7 @@ impl Voice {
             fade_left: 0,
             level: 0.0,
             loose: Loose::new(),
-            place: 0,
-            pos: 0.0,
+            seat: crate::stereo::Seat::new(),
         }
     }
 
@@ -637,25 +634,11 @@ impl Instrument {
             }
             quietest.0
         });
-        // With a `spread`, the note takes the first place no held note is
-        // in: the middle, then left and right, further out the more are held.
-        let place = if self.template.spread > 0.0 {
-            let mut taken = 0u32;
-            for (i, v) in self.voices.iter().enumerate() {
-                if i != idx && v.active && v.held {
-                    taken |= 1 << v.place;
-                }
-            }
-            match (!taken).trailing_zeros() as usize {
-                free if free < MAX_VOICES => free,
-                _ => self.hits as usize % MAX_VOICES,
-            }
-        } else {
-            0
-        };
         self.voices[idx].init(&self.template, note, velocity);
-        self.voices[idx].place = place as u8;
-        self.voices[idx].pos = crate::stereo::PLACES[place] * self.template.spread;
+        self.voices[idx].seat = crate::stereo::Seat::new();
+        if self.template.spread > 0.0 {
+            self.seat(idx);
+        }
         let hit = self.hits;
         self.voices[idx].strike = hit;
         self.voices[idx].source = source;
@@ -814,6 +797,41 @@ impl Instrument {
         self.note_off_from(note, Source::Pattern);
     }
 
+    /// With a `spread`, the note just struck in voice `idx` takes its place
+    /// among the notes held, and whichever of those the new count leaves no
+    /// place for moves to one ([`crate::stereo::seat`]). By the notes held
+    /// and the order they were struck in, never by which voice of the pool a
+    /// note landed in or by whether a released one has rung out yet.
+    fn seat(&mut self, idx: usize) {
+        let mut order = [(0usize, 0u32); POOL];
+        let mut n = 0;
+        for (i, v) in self.voices.iter().enumerate() {
+            if i != idx && v.active && v.held {
+                // Oldest first: the furthest back from this strike.
+                let back = self.hits.wrapping_sub(v.strike);
+                let mut at = n;
+                while at > 0 && order[at - 1].1 < back {
+                    order[at] = order[at - 1];
+                    at -= 1;
+                }
+                order[at] = (i, back);
+                n += 1;
+            }
+        }
+        order[n] = (idx, 0);
+        n += 1;
+        let mut places = [0u8; POOL];
+        for (place, &(i, _)) in places.iter_mut().zip(order[..n].iter()) {
+            *place = self.voices[i].seat.place();
+        }
+        crate::stereo::seat(&mut places[..n]);
+        for (&place, &(i, _)) in places.iter().zip(order[..n].iter()) {
+            if i == idx || place != self.voices[i].seat.place() {
+                self.voices[i].seat.sit(place, self.template.spread);
+            }
+        }
+    }
+
     /// Release `note` struck by `source`: the latest strike of it from that
     /// source that is still held. A voice already releasing is never the one,
     /// nor one another source struck. A note struck again while its last
@@ -949,11 +967,10 @@ impl Instrument {
             // The side: the middle at the voice's place, and whatever side
             // the voice made itself, faded as the middle is below.
             if wide {
-                let pos = voice.pos;
                 let mut fade = voice.fade_left;
                 for s in 0..len {
                     let own = right.as_deref().map_or(0.0, |r| r[out_idx][s]);
-                    let mut x = (own + pos * self.node_bufs[out_idx][s]) * vel;
+                    let mut x = (own + voice.seat.step() * self.node_bufs[out_idx][s]) * vel;
                     if voice.fade_left > 0 {
                         fade -= 1;
                         let t = fade as f32 / STEAL_FADE as f32;

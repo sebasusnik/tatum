@@ -27,8 +27,6 @@ struct FmVoice {
     amp: f32,
     amp_step: f32,
     loud_walk: Walk,
-    /// Where the voice sits with `spread`, -1 left to 1 right.
-    pos: f32,
 }
 
 impl FmVoice {
@@ -47,7 +45,6 @@ impl FmVoice {
             amp: 1.0,
             amp_step: 0.0,
             loud_walk: Walk::new(),
-            pos: 0.0,
         }
     }
 
@@ -248,6 +245,8 @@ pub struct FmModule {
     /// `spread`, 0 to 1 ([`crate::stereo`]): the side signal of the block
     /// being made and the highpass it leaves through.
     spread: f32,
+    /// Where each voice sits with it.
+    seats: [crate::stereo::Seat; MAX_VOICES],
     /// Whether there is a side to put out: `spread` is over 0, or was and
     /// a note placed with it still sounds.
     wide: bool,
@@ -292,6 +291,7 @@ impl FmModule {
             analog_count: 0,
             analog_hits: 0,
             spread: 0.0,
+            seats: [crate::stereo::Seat::new(); MAX_VOICES],
             wide: false,
             side: [0.0; crate::BLOCK_SIZE],
             side_floor: crate::stereo::SideFloor::new(),
@@ -331,7 +331,10 @@ impl FmModule {
     /// `spread` taken back to 0 while notes placed with it sounded: once
     /// the last of them has ended there is no side any more.
     fn narrow(&mut self) {
-        if self.wide && self.spread <= 0.0 && !self.voices.iter().any(|v| v.active && v.pos != 0.0) {
+        if self.wide
+            && self.spread <= 0.0
+            && !self.voices.iter().zip(&self.seats).any(|(v, s)| v.active && s.pos() != 0.0)
+        {
             self.wide = false;
             self.side_floor.reset();
         }
@@ -490,11 +493,18 @@ impl FmModule {
             FmParam::Level => self.level = value,
             FmParam::Analog => self.set_analog(math::clamp(value, 0.0, 1.0)),
             FmParam::Spread => {
-                // For the notes to come: one that sounds keeps its place
-                // until it ends (set as it is struck), so the side does not step.
+                // For the notes to come: one that sounds stays where it is,
+                // so the side does not step.
                 self.spread = math::clamp(value, 0.0, 1.0);
-                if self.spread > 0.0 {
+                if self.spread > 0.0 && !self.wide {
                     self.wide = true;
+                    // What sounds now has been heard, in the middle: a note
+                    // joining it moves it, and does not put it elsewhere at once.
+                    for (v, seat) in self.voices.iter().zip(self.seats.iter_mut()) {
+                        if v.active {
+                            seat.step();
+                        }
+                    }
                 }
             }
             FmParam::ChorusMix => {
@@ -719,7 +729,17 @@ impl Module for FmModule {
         if self.analog > 0.0 {
             self.loosen(idx);
         }
-        self.voices[idx].pos = crate::stereo::PLACES[idx] * self.spread;
+        // Its place among the voices whose key is down ([`crate::stereo::seat`]).
+        if self.spread > 0.0 {
+            let held: [Option<u32>; MAX_VOICES] = core::array::from_fn(|i| {
+                let v = &self.voices[i];
+                (v.active && v.ops[0].env.stage() != EnvStage::Release).then_some(v.age)
+            });
+            let silent = !self.voices[idx].active;
+            crate::stereo::seat_voice(&mut self.seats, &held, idx, silent, self.spread);
+        } else {
+            self.seats[idx] = crate::stereo::Seat::new();
+        }
         self.voices[idx].note_on(note, velocity);
     }
 
@@ -750,6 +770,7 @@ impl Module for FmModule {
         self.analog_count = 0;
         self.analog_hits = 0;
         self.side_floor.reset();
+        self.seats = [crate::stereo::Seat::new(); MAX_VOICES];
         self.wide = self.spread > 0.0;
     }
 }
@@ -812,11 +833,15 @@ impl FmModule {
 
             let mut sum = 0.0;
             let mut side = 0.0;
-            for voice in &mut self.voices {
+            // The places are only read, and only move, when there is a side.
+            let wide = self.wide;
+            for (voice, seat) in self.voices.iter_mut().zip(self.seats.iter_mut()) {
                 voice.amp += voice.amp_step;
                 let v = voice.next_sample() * voice.amp;
                 sum += v;
-                side += v * voice.pos;
+                if wide {
+                    side += v * seat.step();
+                }
             }
 
             // Apply LFO amplitude modulation
