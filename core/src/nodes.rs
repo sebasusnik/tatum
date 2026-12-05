@@ -314,7 +314,15 @@ pub const NODES: &[NodeDefSpec] = &[
         waveform: false, rhythm: false, in_chains: false, doc: "White noise." },
     NodeDefSpec { name: "lfo", aliases: &[], category: Category::Source,
         positional: &[arg!("rate", 0.01, 50.0, 1.0, "Hz"), arg!("depth", 0.0, 1.0, 0.5, "amplitude")],
-        named: &[], waveform: false, rhythm: false, in_chains: false, doc: "Low-frequency oscillator as a control signal. A sine, starting again with each note; its `rate` port lets another modulator speed it up and slow it down." },
+        named: &[
+            arg!("bars", 0.0, 64.0, 0.0, "cycle length in bars of the song, in place of `rate` (which is then not read): 2 is one cycle every two bars, 0.25 one a beat. The cycle is read off the song's position, not counted from the note; 0, the free lfo"),
+            arg!("phase", 0.0, 1.0, 0.0, "share of the cycle gone by on a bar line where a cycle begins, for an lfo with `bars=`: 0 rises from the middle there, 25% is at its top, 50% falls from the middle, 75% is at its bottom"),
+        ],
+        waveform: false, rhythm: false, in_chains: false, doc: "Low-frequency oscillator as a control signal. A sine, starting again with each note; its `rate` port lets another modulator speed it up and slow it down. With `bars=` it keeps the song's time instead: `lfo(1, 1, bars=2) > filt.cutoff` (the first number, the rate, is then not read) sweeps the filter an octave either way once every two bars, whatever notes play. Every note and every voice reads the same point of the same cycle, taken from where the song is, so short notes each catch the sweep where it has got to, a track that sat out a scene comes back in step, and a scene's `tempo` or a tempo edit turns it with the bars; the same live as in a render. It has no `rate` port then." },
+    NodeDefSpec { name: "vel", aliases: &[], category: Category::Source,
+        positional: &[arg!("depth", 0.0, 8.0, 1.0, "what a note at full velocity puts out, in what the port it goes into counts in: octaves on `cutoff` and `pitch`, a share on `amount`")],
+        named: &[], waveform: false, rhythm: false, in_chains: false,
+        doc: "How hard the note was struck, as a control signal held for the note: its velocity (0 to 1) times `depth`. `vel(2) > filt.cutoff` opens the filter by up to two octaves on the loudest notes and leaves the softest where the cutoff is written; into a `gain`'s `amount` port it makes a part of the sound follow the velocity twice over. A voice's level follows the velocity already, without it. Write it with its parentheses, `vel()`, so a node named `vel` stays a name." },
     NodeDefSpec { name: "rand", aliases: &[], category: Category::Source,
         positional: &[arg!("spread", 0.0, 8.0, 1.0, "how far from zero a value can land, in what the port it goes into counts in: octaves on `cutoff` and `pitch`, a share on `amount`")],
         named: &[

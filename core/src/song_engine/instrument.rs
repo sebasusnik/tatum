@@ -214,6 +214,13 @@ impl SongInstrument {
         }
     }
 
+    /// Where the song is in bars: a graph's `lfo(bars=)`.
+    pub(super) fn set_beat(&mut self, beat: crate::graph::node::BarClock) {
+        if let Self::Graph(inst) = self {
+            inst.set_beat(beat);
+        }
+    }
+
     pub(super) fn set_bpm(&mut self, bpm: f32) {
         match self {
             Self::Graph(inst) => inst.set_bpm(bpm),

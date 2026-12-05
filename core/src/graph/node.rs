@@ -234,8 +234,16 @@ pub enum NodeSpec {
     Noise {
         seed: u32,
     },
+    /// `bars` > 0: a cycle that many bars long, read off the song's position
+    /// (see [`BarLfo`]); `phase` is where in the cycle a bar line falls.
     Lfo {
         rate: f32,
+        depth: f32,
+        bars: f32,
+        phase: f32,
+    },
+    /// The note's velocity (0..1) times `depth`, held for the note.
+    Vel {
         depth: f32,
     },
     /// One random value per note, held; drawn again on each impulse into its
@@ -586,7 +594,11 @@ impl NodeSpec {
             NodeSpec::Snare { .. } => NodeKind::Snare(SnareState::new(self)),
             NodeSpec::Clap { .. } => NodeKind::Clap(ClapState::new(self)),
             NodeSpec::Noise { seed } => NodeKind::Noise(NoiseGen::new(seed)),
-            NodeSpec::Lfo { rate, depth } => {
+            NodeSpec::Lfo { depth, bars, phase, .. } if bars > 0.0 => {
+                NodeKind::BarLfo(BarLfo { beat: BarClock::new(), clock: 0, per_bar: 1.0 / bars as f64, phase, depth })
+            }
+            NodeSpec::Vel { depth } => NodeKind::Vel { depth, value: depth },
+            NodeSpec::Lfo { rate, depth, .. } => {
                 let mut lfo = Lfo::new(SAMPLE_RATE);
                 lfo.set_rate(rate);
                 lfo.set_depth(depth);
@@ -888,10 +900,19 @@ impl NodeSpec {
         matches!(self, NodeSpec::PitchOsc { .. })
     }
 
-    /// The nodes a note has to be told its number and its moment: what they
-    /// play is drawn from those. See [`NodeKind::strike`].
+    /// The nodes a note has to be told its number, its moment and how hard
+    /// it was struck: what they play is drawn from those. See
+    /// [`NodeKind::strike`].
     pub fn is_random(&self) -> bool {
-        matches!(self, NodeSpec::Rand { .. } | NodeSpec::Wander { .. } | NodeSpec::Dust { .. } | NodeSpec::Tape { .. })
+        match self {
+            NodeSpec::Rand { .. }
+            | NodeSpec::Wander { .. }
+            | NodeSpec::Dust { .. }
+            | NodeSpec::Tape { .. }
+            | NodeSpec::Vel { .. } => true,
+            NodeSpec::Lfo { bars, .. } => *bars > 0.0,
+            _ => false,
+        }
     }
 
     /// The nodes whose sweep is written in bars (`bars=`, a filter's
@@ -1691,6 +1712,86 @@ impl WanderState {
     }
 }
 
+/// Where the song is, in bars: so many at sample `from` of the clock, and
+/// `per_sample` more with each one since. The song engine and every graph
+/// instrument keep one, moved on together at a change of tempo, so the
+/// position is the bars that have gone by whatever tempos they went by at.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BarClock {
+    bars: f64,
+    from: u32,
+    per_sample: f64,
+}
+
+impl Default for BarClock {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl BarClock {
+    /// At the top of the song, at 120 BPM until somebody says.
+    pub fn new() -> Self {
+        Self::from_top(120.0)
+    }
+
+    /// A song at `bpm` whose clock counts its samples from the top.
+    pub fn from_top(bpm: f32) -> Self {
+        Self { bars: 0.0, from: 0, per_sample: Self::rate(bpm) }
+    }
+
+    /// Bars a sample, four beats to the bar.
+    fn rate(bpm: f32) -> f64 {
+        bpm as f64 / (240.0 * SAMPLE_RATE as f64)
+    }
+
+    /// The song's position at sample `clock`, in bars.
+    #[inline]
+    pub fn at(&self, clock: u32) -> f64 {
+        self.bars + clock.wrapping_sub(self.from) as f64 * self.per_sample
+    }
+
+    /// The tempo is `bpm` from sample `clock` on. The same tempo again moves
+    /// nothing, so the position stays the one sum it was.
+    pub fn set_bpm(&mut self, bpm: f32, clock: u32) {
+        let per_sample = Self::rate(bpm);
+        if per_sample != self.per_sample && bpm > 0.0 {
+            *self = Self { bars: self.at(clock), from: clock, per_sample };
+        }
+    }
+}
+
+/// `lfo(..., bars=)`: a sine whose cycle is so many bars of the song, read
+/// off the song's position rather than counted from the note. Every voice
+/// and every note reads the same point of the same cycle, a track that sat
+/// out a scene comes back to it where the song is, and it turns with the
+/// tempo: the timbre repeats every `bars` bars whatever notes play.
+///
+/// The value is a function of the clock and of where the bars were last
+/// counted from, with no state added up between samples, so it is the same
+/// however the song is cut into blocks, live or in a render.
+pub struct BarLfo {
+    beat: BarClock,
+    clock: u32,
+    /// Cycles a bar.
+    per_bar: f64,
+    /// Where in the cycle a bar line falls, in cycles.
+    phase: f32,
+    depth: f32,
+}
+
+impl BarLfo {
+    #[inline]
+    fn next_sample(&mut self) -> f32 {
+        let cycles = self.beat.at(self.clock) * self.per_bar;
+        self.clock = self.clock.wrapping_add(1);
+        // The whole cycles taken off while it is still an f64: an hour in,
+        // an f32 would step the phase by a thousandth of a cycle.
+        let turn = (cycles - (cycles as i64) as f64) as f32 + self.phase;
+        crate::math::sin(core::f32::consts::TAU * (turn - crate::math::floor(turn))) * self.depth
+    }
+}
+
 /// `dust`: impulses one sample long at random moments, `density` a second on
 /// average. Into a resonant filter each is a ping, so one held note becomes a
 /// stream of them off the grid; into a `rand`'s `draw` port each gives that
@@ -2185,6 +2286,12 @@ pub enum NodeKind {
     Clap(ClapState),
     Noise(NoiseGen),
     Lfo(Lfo),
+    BarLfo(BarLfo),
+    /// The note's velocity times `depth`: `value` is the two multiplied.
+    Vel {
+        depth: f32,
+        value: f32,
+    },
     Rand(RandState),
     Wander(WanderState),
     Dust(DustState),
@@ -2335,6 +2442,8 @@ impl NodeKind {
             NodeKind::Clap(c) => c.next_sample(),
             NodeKind::Noise(noise) => noise.next_sample(),
             NodeKind::Lfo(lfo) => lfo.next_sample(),
+            NodeKind::BarLfo(l) => l.next_sample(),
+            NodeKind::Vel { value, .. } => *value,
             NodeKind::Rand(r) => r.next_sample(),
             NodeKind::Wander(w) => w.next_sample(),
             NodeKind::Dust(d) => d.next_sample(),
@@ -2785,6 +2894,7 @@ impl NodeKind {
             NodeKind::Ladder(m) => m.set_velocity(vel),
             NodeKind::Biquad(m) => m.set_velocity(vel),
             NodeKind::Svf(m) => m.velocity = vel,
+            NodeKind::Vel { depth, value } => *value = *depth * vel,
             _ => {}
         }
     }
@@ -2804,9 +2914,12 @@ impl NodeKind {
     /// among those the instrument has played, and `clock`, the samples since
     /// the instrument started. A `rand` and a `dust` draw from the first, so
     /// each note gets its own; a `wander` goes to the second, so every note
-    /// finds the one curve where it is. Anything else has nothing to hear.
-    pub fn strike(&mut self, spec: &NodeSpec, hit: u32, clock: u32) {
+    /// finds the one curve where it is, and an `lfo` with `bars=` to the
+    /// second and to `beat`, where the song is in bars. Anything else has
+    /// nothing to hear.
+    pub fn strike(&mut self, spec: &NodeSpec, hit: u32, clock: u32, beat: &BarClock) {
         match self {
+            NodeKind::BarLfo(l) => (l.clock, l.beat) = (clock, *beat),
             NodeKind::Rand(r) => *r = RandState::new(spec, hit),
             NodeKind::Dust(d) => *d = DustState::new(spec, hit),
             NodeKind::Wander(w) => *w = WanderState::new(spec, clock),
@@ -2831,12 +2944,14 @@ impl NodeKind {
     /// Put a `wander` back on its curve at `clock` if it is anywhere else:
     /// a voice that was not run while its track sat out a scene. A voice
     /// that has run every sample is there already and nothing is done.
+    /// An `lfo` with `bars=` is told where the song is, clock and bars: a
+    /// tempo may have changed since the block before.
     #[inline]
-    pub fn keep_time(&mut self, spec: &NodeSpec, clock: u32) {
-        if let NodeKind::Wander(w) = self {
-            if w.clock != clock {
-                *w = WanderState::new(spec, clock);
-            }
+    pub fn keep_time(&mut self, spec: &NodeSpec, clock: u32, beat: &BarClock) {
+        match self {
+            NodeKind::Wander(w) if w.clock != clock => *w = WanderState::new(spec, clock),
+            NodeKind::BarLfo(l) => (l.clock, l.beat) = (clock, *beat),
+            _ => {}
         }
     }
 
@@ -2882,6 +2997,7 @@ impl NodeKind {
             NodeKind::Noise(_) => {}
             // Made again for each note (`renew`, then `strike`).
             NodeKind::Rand(_) | NodeKind::Wander(_) | NodeKind::Dust(_) => {}
+            NodeKind::BarLfo(_) | NodeKind::Vel { .. } => {}
             NodeKind::Lfo(lfo) => lfo.reset(),
             NodeKind::AutoPan { lfo, .. } => lfo.reset(),
             NodeKind::Capture(c) => c.reset(),

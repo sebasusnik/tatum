@@ -24,6 +24,7 @@ impl SongEngine {
         if let Some(t) = self.scenes[scene_idx].tempo {
             let t = t.clamp(20.0, 999.0);
             self.tempo = t;
+            self.beat.set_bpm(t, self.song_now);
             self.samples_per_step = SAMPLE_RATE * 60.0 / t / 4.0;
             // Update BPM on module instruments
             for inst in self.instruments.iter_mut() {

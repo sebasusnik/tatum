@@ -77,6 +77,7 @@ impl SongEngine {
         }
         let bpm = bpm.clamp(20.0, 999.0);
         self.tempo = bpm;
+        self.beat.set_bpm(bpm, self.song_now);
         self.samples_per_step = SAMPLE_RATE * 60.0 / bpm / 4.0;
         self.current_step_duration = self.effective_step_samples(self.global_step);
         for inst in self.instruments.iter_mut() {

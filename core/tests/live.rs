@@ -633,6 +633,45 @@ fn an_edited_instrument_finds_its_wander_where_the_song_is() {
     assert!(apart > 0.05, "the curve never left where it starts: {apart}");
 }
 
+/// An `lfo(bars=)` reads its cycle off the bars the song has played, and
+/// the song here played its first two at another tempo. The engine an edit
+/// builds counts its samples on from the old one's; it takes the bars over
+/// too, or the cycle would be where a song at 120 BPM from the top has it.
+#[test]
+fn an_edited_instrument_finds_its_bar_lfo_on_the_bars_the_song_has_played() {
+    let song = "tempo 120\n\
+        instrument i {\n  osc sine(220) as src\n  lfo(1, 0.5, bars=2) as l\n  l > src.pitch\n  src > adsr(0.01, 0.2, 1, 0.05) as amp\n  amp > out\n}\n\
+        pattern p { C4 ..*13 - - }\n\
+        track t { play p using i out > master }\n\
+        scene a { tempo 150 track t { play p using i } }\n\
+        scene b { tempo 120 track t { play p using i } }\n\
+        arrange { a x2 b x6 }\n";
+    let edited = song.replace("adsr(0.01, 0.2, 1, 0.05)", "adsr(0.01, 0.2, 1, 0.08)");
+    let straight = render_straight(song, 8).0;
+    // Two bars at 150 BPM are 3.2 s; the edit comes in on the bar line at 5.2 s.
+    let (live, _, swaps) = render_live(song, &[((5.0 * SAMPLE_RATE) as usize, &edited)], 6);
+    assert_eq!(swaps, vec![3]);
+    let pitch = |buf: &[f32], seconds: f32| {
+        let at = (seconds * SAMPLE_RATE) as usize;
+        let w = &buf[at..at + (0.03 * SAMPLE_RATE) as usize];
+        let ups: Vec<f32> = (1..w.len())
+            .filter(|&i| w[i - 1] < 0.0 && w[i] >= 0.0)
+            .map(|i| (i - 1) as f32 + w[i - 1] / (w[i - 1] - w[i]))
+            .collect();
+        (ups.len() - 1) as f32 * SAMPLE_RATE / (ups[ups.len() - 1] - ups[0])
+    };
+    let mut span = (f32::MAX, 0.0f32);
+    for bar in 1..4 {
+        for into in [0.2f32, 0.8, 1.4] {
+            let t = 3.2 + bar as f32 * 2.0 + into;
+            let (here, there) = (pitch(&live, t), pitch(&straight, t));
+            assert!((here / there - 1.0).abs() < 0.003, "{t} s: {here} Hz after the edit, {there} Hz played straight");
+            span = (span.0.min(here), span.1.max(here));
+        }
+    }
+    assert!(span.1 / span.0 > 1.5, "the cycle moves the pitch: {span:?}");
+}
+
 /// A low held chord into the send, and nothing else: whatever an edit does
 /// to the reverb is all there is to hear.
 const WASH: &str = r#"

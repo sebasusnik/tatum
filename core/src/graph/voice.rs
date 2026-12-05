@@ -2,7 +2,7 @@ extern crate alloc;
 use alloc::boxed::Box;
 
 use crate::graph::{GraphTemplate, MAX_GRAPH_NODES};
-use crate::graph::node::{NodeKind, NodeSpec};
+use crate::graph::node::{BarClock, NodeKind, NodeSpec};
 use crate::analog::{self, Walk};
 use crate::primitives::oscillator::Waveform;
 use crate::math;
@@ -516,6 +516,10 @@ pub struct Instrument {
     /// engine sets it to the song's own count, so it runs on while the
     /// track is not rendered; alone, an instrument counts what it plays.
     clock: u32,
+    /// Where the song is in bars, for an `lfo` with `bars=`. The song engine
+    /// hands its own over ([`Self::set_beat`]); alone, an instrument counts
+    /// from its first sample at the tempo it is told.
+    beat: BarClock,
     /// The song's tempo, for the nodes whose sweep is written in bars; 0
     /// until somebody says, and they keep the rate they were built with.
     bpm: f32,
@@ -549,6 +553,7 @@ impl Instrument {
             hits: 0,
             struck: false,
             clock: 0,
+            beat: BarClock::new(),
             bpm: 0.0,
         }
     }
@@ -576,6 +581,7 @@ impl Instrument {
     /// at the rate it has with no `bars=` at all, whatever the tempo.
     pub fn set_bpm(&mut self, bpm: f32) {
         self.bpm = bpm;
+        self.beat.set_bpm(bpm, self.clock);
         let mask = self.template.tempo_mask;
         if mask == 0 {
             return;
@@ -684,7 +690,8 @@ impl Instrument {
             for i in 0..self.template.node_count as usize {
                 if random & (1 << i) != 0 {
                     if let Some(node) = self.voices[idx].nodes[i].as_deref_mut() {
-                        node.strike(&self.template.specs[i], hit, self.clock);
+                        node.strike(&self.template.specs[i], hit, self.clock, &self.beat);
+                        node.set_velocity(velocity);
                     }
                 }
             }
@@ -892,6 +899,7 @@ impl Instrument {
 
         let template = &self.template;
         let now = self.clock;
+        let beat = self.beat;
         self.clock = self.clock.wrapping_add(len as u32);
         // Both channels of every node only where some node has two.
         let mut right = if wide { self.node_bufs_r.as_deref_mut() } else { None };
@@ -906,7 +914,7 @@ impl Instrument {
                 for i in 0..template.node_count as usize {
                     if template.random_mask & (1 << i) != 0 {
                         if let Some(node) = voice.nodes[i].as_deref_mut() {
-                            node.keep_time(&template.specs[i], now);
+                            node.keep_time(&template.specs[i], now, &beat);
                         }
                     }
                 }
@@ -1028,6 +1036,12 @@ impl Instrument {
         self.clock = clock;
     }
 
+    /// Where the song is in bars, from whoever keeps the time: after a jump
+    /// of the clock, or a swap that carries the position over.
+    pub fn set_beat(&mut self, beat: BarClock) {
+        self.beat = beat;
+    }
+
     pub fn all_notes_off(&mut self) {
         for voice in self.voices.iter_mut() {
             if voice.active {
@@ -1046,6 +1060,7 @@ impl Instrument {
         self.hits = 0;
         self.struck = false;
         self.clock = 0;
+        self.beat = BarClock::from_top(if self.bpm > 0.0 { self.bpm } else { 120.0 });
         self.side_floor.reset();
     }
 }

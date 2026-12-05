@@ -151,10 +151,16 @@ impl SongEngine {
 
     /// Put the song's sample count at `samples`, and every instrument's
     /// clock with it.
+    ///
+    /// The clock is put where a song played from the top at the tempo it has
+    /// now would be, so the bars are counted from the top at that tempo too.
     pub(super) fn set_song_clock(&mut self, samples: u32) {
         self.song_clock = samples;
+        self.song_now = samples;
+        self.beat = crate::graph::node::BarClock::from_top(self.tempo);
         for inst in self.instruments.iter_mut() {
             inst.set_clock(samples);
+            inst.set_beat(self.beat);
         }
     }
 
