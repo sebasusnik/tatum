@@ -399,12 +399,14 @@ pub struct Hall {
 
     /// `grain`, from the setting as it is now. How much of the cut to
     /// `GRAIN_KEPT` bits is taken; how much of the tank's feed is the
-    /// whole diffuser's and how much its first step's (8 echoes, not 4096);
+    /// diffuser's and how much the sound as it came (one echo, not 4096);
+    /// how loud the four places a side that stay are heard, and the rest;
     /// and the two stages of the output's lowpass (b0, a1, a2) with their
     /// states, a pair a side.
     grainy: bool,
     cut: f32,
     feed: [f32; 2],
+    heard: [f32; 2],
     top: [[f32; 3]; 2],
     top_z: [[f32; 4]; 2],
 
@@ -473,6 +475,7 @@ impl Hall {
             grainy: false,
             cut: 0.0,
             feed: [1.0, 0.0],
+            heard: [1.0; 2],
             top: [[1.0, 0.0, 0.0]; 2],
             top_z: [[0.0; 4]; 2],
             asked: [0.3, 0.6, DEFAULT_LOW, DEFAULT_MOD, 0.0, 0.0],
@@ -638,6 +641,11 @@ impl Hall {
         // Two feeds that share no echo: their powers add, to one.
         let turn = grain * 0.25 * math::TWO_PI;
         self.feed = [math::cos(turn), math::sin(turn)];
+        // Of the sixteen places a side, four at `kept` and twelve at `rest`:
+        // 4 kept^2 + 12 rest^2 = 16, and `rest` is nothing at `grain` 1.
+        let rest = (1.0 - grain) * (1.0 - grain);
+        let kept = 4.0 / math::sqrt(4.0 + 12.0 * rest * rest);
+        self.heard = [kept, kept * rest];
         let hz = (GRAIN_TOP[0] * math::pow(GRAIN_TOP[1] / GRAIN_TOP[0], grain)).min(0.45 * SAMPLE_RATE);
         let w = math::TWO_PI * hz / SAMPLE_RATE;
         let (sin, cos) = (math::sin(w), math::cos(w));
@@ -750,7 +758,9 @@ impl Hall {
 
         // The diffuser: left into the even channels, right into the odd.
         let mut v = [l, r, l, r, l, r, l, r];
-        let mut sparse = [0.0; N];
+        // What `grain` feeds the tank beside the diffuser's sound: the sound
+        // itself, one echo a line where the diffuser gives 4096.
+        let sparse: [f32; N] = core::array::from_fn(|i| v[i] * FLIPS[0][i]);
         let mut early = (0.0, 0.0);
         for s in 0..STEPS {
             for i in 0..N {
@@ -760,9 +770,6 @@ impl Hall {
                 v[i] = out * FLIPS[s][i];
             }
             hadamard(&mut v);
-            if s == 0 && grainy {
-                sparse = v;
-            }
             if s == 1 || s == 2 {
                 let level = if s == 1 { EARLY[0] } else { EARLY[1] };
                 early.0 +=
@@ -834,15 +841,22 @@ impl Hall {
 
         // Out: each side reads every line, at its own place along it.
         let (mut l, mut r) = (0.0, 0.0);
+        if self.grainy {
+            // `grain` hears the tank through fewer places: four a side keep
+            // their say, the other twelve lose theirs, at the same power.
+            for k in 0..2 * N {
+                let heard = self.heard[usize::from(k % 4 != 0)];
+                l += self.tank[k / 2].read(self.taps[0][k]) * TAP_SIGNS[0][k] * heard;
+                r += self.tank[k / 2].read(self.taps[1][k]) * TAP_SIGNS[1][k] * heard;
+            }
+            let (l, r) = ((l + early.0) * LEVEL, (r + early.1) * LEVEL);
+            return (self.under_the_top(0, l), self.under_the_top(1, r));
+        }
         for k in 0..2 * N {
             l += self.tank[k / 2].read(self.taps[0][k]) * TAP_SIGNS[0][k];
             r += self.tank[k / 2].read(self.taps[1][k]) * TAP_SIGNS[1][k];
         }
-        let (l, r) = ((l + early.0) * LEVEL, (r + early.1) * LEVEL);
-        if self.grainy {
-            return (self.under_the_top(0, l), self.under_the_top(1, r));
-        }
-        (l, r)
+        ((l + early.0) * LEVEL, (r + early.1) * LEVEL)
     }
 
     /// Empty and as new, the settings kept.

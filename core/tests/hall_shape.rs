@@ -293,7 +293,7 @@ fn grit_rides_the_sound() {
     let (plain, some, all) = (above(&tone(0.0, 0.25)), above(&tone(0.4, 0.25)), above(&tone(1.0, 0.25)));
     println!("noise over an octave, far above a steady tone, against the tone: plain {plain:.1} dB, grain 0.4 {some:.1}, grain 1 {all:.1}");
     assert!(all > plain + 10.0 && all < -30.0, "grain=1: {all:.1} dB against {plain:.1}");
-    assert!(some > plain + 2.0 && some < all - 6.0, "grain=0.4: {some:.1} dB");
+    assert!(some > plain + 2.0 && some < all - 3.0, "grain=0.4: {some:.1} dB");
     let quiet = above(&tone(1.0, 0.25 / 64.0));
     assert!((quiet - all).abs() < 1.0, "under a tone 36 dB quieter the grit is {quiet:.1} dB under it, not {all:.1}");
 }
