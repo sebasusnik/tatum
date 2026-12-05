@@ -992,6 +992,12 @@ pub const TRACK_OPTIONS: &[TrackOption] = &[
         doc: "Arpeggiate the held notes; a scene can add, change or turn it off",
     },
     TrackOption {
+        name: "choke",
+        range: "the name of a track that plays an `instrument`",
+        default: "none",
+        doc: "Every note of this track fades out, in 4 ms, what that track is sounding: a closed hat cutting an open one. Both play an `instrument`; top-level tracks only",
+    },
+    TrackOption {
         name: "out",
         range: "`> node(...) > ... > master` or `> <bus>`",
         default: "`> master`",

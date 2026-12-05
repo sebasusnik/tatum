@@ -6,6 +6,7 @@ use crate::graph::node::{NodeKind, NodeSpec};
 use crate::analog::{self, Walk};
 use crate::primitives::oscillator::Waveform;
 use crate::math;
+use crate::rng::stir;
 use crate::{BLOCK_SIZE, MAX_VOICES};
 
 /// Voices kept beyond the ones that play, for a stolen voice to fade out in
@@ -233,14 +234,16 @@ impl Voice {
         for i in 0..template.osc_count as usize {
             let idx = template.osc_nodes[i] as usize;
             let locked = template.locked_mask & (1 << idx) != 0;
-            let own =
-                if locked { 0.0 } else { analog::bi(seed, 0x100 + idx as u32 * 8 + card) * analog::TUNE_OSC_CENTS };
+            // The node's own number, not its place in the graph: a node
+            // declared before this one leaves its differences alone.
+            let key = template.keys[idx];
+            let own = if locked { 0.0 } else { analog::bi(stir(seed, key), 0x100 + card) * analog::TUNE_OSC_CENTS };
             self.loose.tune[i] = analog::cents((voice_cents + own) * a);
             if let Some(NodeKind::Osc(osc)) = self.nodes[idx].as_deref_mut() {
-                let phase = (!locked).then(|| crate::rng::stir_unit(note, 0x200 + idx as u32));
+                let phase = (!locked).then(|| crate::rng::stir_unit(stir(note, key), 0x200));
                 // Those in step share one drift, and so keep their ratio.
-                let walk = if locked { 0x2ff } else { 0x300 + idx as u32 };
-                osc.loosen(crate::rng::stir(note, walk), 1.0 + analog::DRIFT_MORE * a, phase);
+                let walk = if locked { stir(note, 0x2ff) } else { stir(stir(note, key), 0x300) };
+                osc.loosen(walk, 1.0 + analog::DRIFT_MORE * a, phase);
             }
         }
         self.tune(template, self.freq);
@@ -264,10 +267,11 @@ impl Voice {
                 }
             }
             // How long this card's envelopes take, and this note's attack and decay.
+            let (own, own_note) = (stir(seed, template.keys[idx]), stir(note, template.keys[idx]));
             let times = || {
-                let k = 1.0 + analog::spread(seed, 0x400 + idx as u32, card) * analog::ENV_VOICE * a;
-                let attack = k * (1.0 + analog::bi(note, 0x500 + idx as u32) * analog::ENV_NOTE * a);
-                let decay = k * (1.0 + analog::bi(note, 0x600 + idx as u32) * analog::ENV_NOTE * a);
+                let k = 1.0 + analog::spread(own, 0x400, card) * analog::ENV_VOICE * a;
+                let attack = k * (1.0 + analog::bi(own_note, 0x500) * analog::ENV_NOTE * a);
+                let decay = k * (1.0 + analog::bi(own_note, 0x600) * analog::ENV_NOTE * a);
                 (attack, decay, k)
             };
             if let Some(NodeKind::Env(env)) = self.nodes[idx].as_deref_mut() {
@@ -277,9 +281,9 @@ impl Voice {
             if template.filter_mask & bit == 0 {
                 continue;
             }
-            let off = math::pow2(analog::spread(seed, 0x700 + idx as u32, card) * analog::CUTOFF_OCTAVES * a);
+            let off = math::pow2(analog::spread(own, 0x700, card) * analog::CUTOFF_OCTAVES * a);
             let k = off * walk;
-            let more = analog::bi(seed, 0x800 + idx as u32 * 8 + card) * analog::RESONANCE * a;
+            let more = analog::bi(own, 0x800 + card) * analog::RESONANCE * a;
             // A step's lock reaches the filters it reaches without `analog`:
             // those with an envelope of their own. The others keep what
             // they were written with.
@@ -505,6 +509,9 @@ pub struct Instrument {
     /// Notes started so far: the hit number a drum node with `vary=` sways
     /// by, and a `rand` or a `dust` draws from.
     hits: u32,
+    /// A note was struck since [`Self::take_struck`] last asked: what a
+    /// track that chokes another goes by.
+    struck: bool,
     /// Samples since the start: where a `wander` is on its curve. The song
     /// engine sets it to the song's own count, so it runs on while the
     /// track is not rendered; alone, an instrument counts what it plays.
@@ -540,8 +547,26 @@ impl Instrument {
             staged_env_depth: None,
             staged_resonance: None,
             hits: 0,
+            struck: false,
             clock: 0,
             bpm: 0.0,
+        }
+    }
+
+    /// True once for every sample a note was struck on, a slide not counted.
+    pub fn take_struck(&mut self) -> bool {
+        core::mem::take(&mut self.struck)
+    }
+
+    /// Choked, as an open hat is by the closed one: every voice that has
+    /// sounded fades out over the 4 ms a stolen voice does, where it is, and
+    /// is nobody's note any more. A note struck on this very sample has not
+    /// sounded yet and plays whole, and so does every note after it.
+    pub fn choke(&mut self) {
+        for voice in self.voices.iter_mut() {
+            if voice.sounding() && voice.age > 0 {
+                voice.steal();
+            }
         }
     }
 
@@ -574,6 +599,7 @@ impl Instrument {
 
     /// Strike `note` from `source`: its note-off has to come from the same one.
     pub fn note_on_from(&mut self, note: u8, velocity: f32, source: Source) {
+        self.struck = true;
         // At the limit, a voice gives way: of those already releasing the
         // quietest, else the oldest (the first of the oldest). It is not cut:
         // it fades out where it is while the note starts in another voice.
@@ -1018,6 +1044,7 @@ impl Instrument {
         }
         // The next play counts its hits from the top, as a render does.
         self.hits = 0;
+        self.struck = false;
         self.clock = 0;
         self.side_floor.reset();
     }

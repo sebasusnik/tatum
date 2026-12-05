@@ -168,6 +168,9 @@ pub struct CompiledTrack {
     /// source is, which is the kick unless `sidechain ... from=` says otherwise.
     pub sidechain_source: Option<String>,
     pub arp: Option<ArpConfig>, // arpeggiator driven by the pattern's held notes
+    /// `choke <track>`: the track whose sound a note of this one fades out.
+    /// Only read on the song's own tracks: a scene cannot change it.
+    pub choke: Option<String>,
     /// Index into `CompiledSong::plays` when the `play` line alternates or
     /// transforms on some loops and not others. `None`: `pattern_idx` loops.
     pub play: Option<usize>,

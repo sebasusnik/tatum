@@ -2,7 +2,7 @@
 //! nodes defined inline in it, and the parameter list every node takes.
 
 use alloc::boxed::Box;
-use alloc::string::String;
+use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use alloc::format;
 
@@ -25,6 +25,7 @@ impl Parser {
             return;
         }
 
+        self.reserved_names.clear();
         let mut inst = InstrumentDef {
             name,
             line,
@@ -347,15 +348,54 @@ impl Parser {
 
             _ => {
                 let s = self.span().clone();
-                self.errors.push(ParseError {
-                    line: s.line,
-                    col: s.col,
-                    message: format!("expected node or identifier in chain, got {:?}", s.token),
-                });
+                // The reserved-word message is for a word being used as a
+                // NAME: one an `as` took in this instrument, or one written
+                // `word = ...`. Any other stray keyword is not a name, and
+                // saying so sends the reader the wrong way.
+                if let Some(word) = reserved_word(&s.token) {
+                    let a_name = self.reserved_names.contains(&word) || matches!(self.peek_ahead(1), Token::Eq);
+                    if a_name {
+                        // One error for the line, not one per token of it.
+                        self.errors.push(ParseError { line: s.line, col: s.col, message: reserved_message(&word) });
+                        // up to the end of the line or the block's `}`
+                        while !matches!(self.peek(), Token::Newline | Token::Eof | Token::RBrace) {
+                            self.pos += 1;
+                        }
+                        return ChainElement::Ref(String::from("_error"));
+                    }
+                }
+                let message = if matches!(s.token, Token::Pan) {
+                    String::from("`pan` is a node only with its parentheses: `pan(0.3)`")
+                } else {
+                    format!("expected node or identifier in chain, got {:?}", s.token)
+                };
+                self.errors.push(ParseError { line: s.line, col: s.col, message });
                 self.advance();
                 ChainElement::Ref(String::from("_error"))
             }
         }
+    }
+
+    /// The name after `as`: any word that is not one the language keeps.
+    fn expect_node_name(&mut self) -> Option<String> {
+        self.skip_newlines();
+        let s = self.span().clone();
+        // `as o` and `as x` have always been taken (a name nothing uses is
+        // harmless, and `expect_ident` says why); wiring to one is what the
+        // error at the head of a chain is for.
+        if !matches!(s.token, Token::DrumHit | Token::DrumAccent | Token::DrumGhost(_)) {
+            if let Some(word) = reserved_word(&s.token) {
+                self.errors.push(ParseError { line: s.line, col: s.col, message: reserved_message(&word) });
+                self.advance();
+                self.reserved_names.push(word.clone());
+                return Some(word);
+            }
+        }
+        let name = self.expect_ident();
+        if let (Some(n), true) = (&name, reserved_word(&s.token).is_some()) {
+            self.reserved_names.push(n.clone());
+        }
+        name
     }
 
     fn parse_inline_node_def(&mut self, kind: String) -> ChainElement {
@@ -386,7 +426,7 @@ impl Parser {
         // Parse optional "as alias"
         let alias = if matches!(self.peek(), Token::As) {
             self.advance();
-            self.expect_ident()
+            self.expect_node_name()
         } else {
             None
         };
@@ -418,6 +458,9 @@ impl Parser {
                     self.advance();
                     if let Some(val) = self.named_arg_value(kind, kn) {
                         params.push(Param::Named(String::from(kn), val));
+                    }
+                    if matches!(self.peek(), Token::Comma) {
+                        self.advance();
                     }
                     continue;
                 }
@@ -600,4 +643,52 @@ fn is_waveform(word: &str) -> bool {
 /// Filter modes, for the nodes that take one as a bare word (`autowah`).
 fn is_filter_mode(word: &str) -> bool {
     matches!(word, "lowpass" | "bandpass" | "highpass" | "lp" | "bp" | "hp")
+}
+
+/// The word of a token the language keeps for itself (a block keyword, a
+/// track option, a drum letter or something that reads as a note), which a
+/// node cannot be named. `master`, `in`, `out` and `mix` are not here: they
+/// are names in a graph already.
+fn reserved_word(t: &Token) -> Option<String> {
+    let w = match t {
+        Token::Tempo => "tempo",
+        Token::Meter => "meter",
+        Token::Scale => "scale",
+        Token::Bus => "bus",
+        Token::Instrument => "instrument",
+        Token::Module => "module",
+        Token::Pattern => "pattern",
+        Token::Track => "track",
+        Token::Arrange => "arrange",
+        Token::Scene => "scene",
+        Token::Extends => "extends",
+        Token::Play => "play",
+        Token::Using => "using",
+        Token::Velocity => "velocity",
+        Token::Level => "level",
+        Token::Pan => "pan",
+        Token::As => "as",
+        Token::Sidechain => "sidechain",
+        Token::Swing => "swing",
+        Token::Humanize => "humanize",
+        Token::Auto => "auto",
+        Token::DrumHit => "x",
+        Token::DrumAccent => "X",
+        Token::DrumGhost(c) => return Some(c.to_string()),
+        Token::Note(n) => return Some(n.clone()),
+        Token::Repeat(n) => return Some(format!("x{n}")),
+        _ => return None,
+    };
+    Some(w.to_string())
+}
+
+fn reserved_message(word: &str) -> String {
+    let suggestion = match word {
+        "level" => String::from("lvl"),
+        "pan" => String::from("panner"),
+        w => format!("{w}_node"),
+    };
+    format!(
+        "`{word}` is a reserved word (a keyword, a drum letter or a note name) and cannot name a node; use another name, such as `{suggestion}`"
+    )
 }

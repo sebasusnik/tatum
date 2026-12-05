@@ -45,6 +45,65 @@ fn freeze_holds_the_tail() {
     assert!(frozen > 0.7, "a frozen tail holds its level: {}", frozen);
 }
 
+/// The lanes, heard: `auto reverb_freeze 0 > 1` holds the tail from the
+/// middle of the scene on, and `auto reverb_mix 0 > 1` opens the return over
+/// the scene without a step in it.
+#[test]
+fn the_freeze_and_mix_lanes_are_heard() {
+    let lanes = r#"
+tempo 120
+scale F minor
+reverb size=0.5 damp=0.2
+module keys pad { attack 0.2 release 0.3 cutoff 500hz }
+pattern chord { Fm9:0.7 ..*15 }
+pattern silence { -*16 }
+track pad { play chord using pad level 0.5 reverb_send SEND out > master }
+scene bloom { track pad { play chord using pad } }
+scene tail { LANE track pad { play PLAYS using pad } }
+arrange { bloom x1 tail x1 }
+"#;
+    let play = |lane: &str, plays: &str, send: &str| {
+        let src = lanes.replace("LANE", lane).replace("PLAYS", plays).replace("SEND", send);
+        let mut e = SongEngine::from_source(&src).expect("load");
+        e.start();
+        let _ = e.render_steps(16);
+        e.render_steps(16).0
+    };
+    // Freeze: the last quarter of the scene against its first, the pad
+    // silent. Free it has fallen; frozen from the middle on it has not
+    // fallen since.
+    let quarters =
+        |x: &[f32]| (rms(&x[..x.len() / 4]), rms(&x[x.len() * 5 / 8..x.len() * 3 / 4]), rms(&x[x.len() * 7 / 8..]));
+    let free = quarters(&play("", "silence", "0.8"));
+    let held = quarters(&play("auto reverb_freeze 0 > 1", "silence", "0.8"));
+    assert!(free.2 < free.1 * 0.75, "an unfrozen tail falls: {free:?}");
+    assert!(held.2 > held.1 * 0.9, "the lane froze nothing: {held:?}");
+    assert!(held.2 > free.2 * 1.5, "the frozen tail is no louder than the free one: {held:?} {free:?}");
+
+    // Mix: what the send adds (the song less the song with the send shut),
+    // the chord held. It grows over the scene, ends where a mix of 1 is,
+    // and has no corner sharper than the steady one has.
+    let wet = |lane: &str| -> Vec<f32> {
+        play(lane, "chord", "0.8").iter().zip(play(lane, "chord", "0")).map(|(a, b)| a - b).collect()
+    };
+    let (rising, full) = (wet("auto reverb_mix 0 > 1"), wet("reverb_mix = 1"));
+    let n = rising.len();
+    let (first, last) = (rms(&rising[n / 16..n / 8]), rms(&rising[n * 7 / 8..]));
+    assert!(first < last * 0.3, "the return did not open: {first} then {last}");
+    assert!(
+        (last / rms(&full[n * 7 / 8..]) - 1.0).abs() < 0.15,
+        "the lane ends at {last}, a mix of 1 at {}",
+        rms(&full[n * 7 / 8..])
+    );
+    let sharpest = |x: &[f32]| x[n / 16..].windows(3).map(|w| (w[0] - 2.0 * w[1] + w[2]).abs()).fold(0.0f32, f32::max);
+    assert!(
+        sharpest(&rising) < sharpest(&full) * 1.5,
+        "the lane's corner {} against {}",
+        sharpest(&rising),
+        sharpest(&full)
+    );
+}
+
 #[test]
 fn freeze_lane_and_override_validate() {
     use tatum_core::dsl::{self, compiler};

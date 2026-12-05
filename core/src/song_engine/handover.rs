@@ -106,6 +106,20 @@ impl SongEngine {
         self.set_song_clock(self.samples_at_bar(bar));
     }
 
+    /// Whether the bar this engine is about to cross into is frozen: the
+    /// scene that bar opens when it is the first of the next entry of the
+    /// arrangement, else what holds now.
+    fn starts_frozen(&self) -> bool {
+        if let Some(&(_, repeat)) = self.arrangement.get(self.arrangement_idx) {
+            if self.arrangement_bar_count + 1 >= repeat {
+                if let Some(&(scene, _)) = self.arrangement.get(self.arrangement_idx + 1) {
+                    return self.freeze_pad || self.scenes[scene].reverb_freeze.unwrap_or(false);
+                }
+            }
+        }
+        self.send_reverb.is_frozen()
+    }
+
     /// Carry on counting the song's samples where `old`, the engine this
     /// one takes over from, has got to: a `wander` goes on from where it
     /// is across a swap, in an instrument that was edited as in one that
@@ -150,6 +164,9 @@ impl SongEngine {
                 if i < self.instruments.len() && j < old.instruments.len() {
                     core::mem::swap(&mut self.instruments[i], &mut old.instruments[j]);
                     self.instruments[i].set_bpm(self.tempo);
+                    // A strike nobody asked about in the old song is not
+                    // one of this song's: it chokes nothing here.
+                    self.instruments[i].take_struck();
                 }
             }
         }
@@ -214,17 +231,38 @@ impl SongEngine {
                 self.buses[i].fx_chain.keep(&old.buses[j].fx_chain);
             }
         }
-        if map.sends {
-            // Freeze belongs to the scene this engine is starting, not to the
-            // reverb that carried the tail here.
-            let frozen = self.send_reverb.is_frozen();
-            core::mem::swap(&mut self.send_delay, &mut old.send_delay);
+        // The sends, a piece at a time: what its own text did not change
+        // keeps what it holds.
+        //
+        // The reverb crosses with its tail even when the `reverb` line
+        // changed: it takes the new line's settings, which glide, so an
+        // edit to the line bends the tail that is sounding instead of
+        // cutting it. Two things stop it. A return chain that was edited
+        // is a new chain, its filters at rest, and a tail arriving in it
+        // at full level would step: the reverb then starts with its chain.
+        // And a scene that starts frozen under a new `reverb` line would
+        // hold the tail of another reverb's settings for as long as it is
+        // frozen: that freeze starts from its own reverb. Freeze itself
+        // belongs to the scene this engine is starting, not to the reverb
+        // that carried the tail here.
+        let frozen = self.send_reverb.is_frozen();
+        if map.reverb_return && (map.reverb || !self.starts_frozen()) {
+            old.send_reverb.adopt(&self.send_reverb);
             core::mem::swap(&mut self.send_reverb, &mut old.send_reverb);
-            core::mem::swap(&mut self.reverb_return, &mut old.reverb_return);
-            core::mem::swap(&mut self.delay_return, &mut old.delay_return);
             self.send_reverb.set_freeze(frozen);
-            self.send_delay.set_bpm(self.tempo, SAMPLE_RATE);
+        }
+        if map.reverb_return {
+            core::mem::swap(&mut self.reverb_return, &mut old.reverb_return);
             self.reverb_return.set_bpm(self.tempo);
+        }
+        // The delay keeps its echoes when its line is the same, and for
+        // the same reason only into a return chain that is the same.
+        if map.delay && map.delay_return {
+            core::mem::swap(&mut self.send_delay, &mut old.send_delay);
+            self.send_delay.set_bpm(self.tempo, SAMPLE_RATE);
+        }
+        if map.delay_return {
+            core::mem::swap(&mut self.delay_return, &mut old.delay_return);
             self.delay_return.set_bpm(self.tempo);
         }
         if map.master {

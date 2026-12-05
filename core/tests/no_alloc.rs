@@ -175,7 +175,8 @@ track kick { play four using deep }
 
 /// The rest of the kit as nodes, every one swaying: a `tom` (the kick's
 /// state), a `hat`, a `snare` and a `clap` are each made again on every hit,
-/// by the hit's number, in the box their voice already has.
+/// by the hit's number, in the box their voice already has. The closed hat
+/// chokes the open one: a fade in the voice it is in.
 #[test]
 fn the_drum_nodes_never_allocate() {
     let src = r#"
@@ -194,7 +195,7 @@ pattern four  { C3 - - -  C3 - - -  C3 - - -  C3 - - - }
 pattern eight { C3 - C3 -  C3 - C3 -  C3 - C3 -  C3 C3 C3 C3 }
 pattern back  { - - - -  C3 - - -  - - - -  C3 - - C3 }
 track tom   { play four using low }
-track hat   { play eight using tick }
+track hat   { play eight using tick choke open }
 track open  { play back using ring }
 track snare { play back using crack }
 track clap  { play back using room }
@@ -761,6 +762,54 @@ track b { play q using tick level 0.4 out > drums }
 master { in > highpass(25hz, 0.011) > mono(120hz) > glue(50%) > out }
 "#;
 
+const CHORUS: &str = r#"
+tempo 130
+bus pads
+pads { in > chorus(0.5, rate=0.5hz, depth=1.85ms, delay=3.5ms, bbd=50%) > out }
+instrument pad {
+  osc saw(110) as a
+  a > lowpass(3000hz, 0.1) as f
+  f > adsr(0.01, 0.2, 0.7, 0.2) as amp
+  amp > chorus(0.4, rate=3hz, depth=1ms, bbd=100%) as ch
+  ch > out
+}
+instrument wide {
+  osc saw(220, pan=0.5) as a
+  a > adsr(0.01, 0.2, 0.7, 0.2) as amp
+  amp > chorus(0.4, rate=0.8hz, depth=8ms, bbd=30%) as ch
+  ch > out
+}
+pattern p { [A2 C3 E3] ... [F2 A2 C3] ... }
+pattern q { E4 G4 A4 C5 }
+track a { play p using pad level 0.4 out > pads }
+track b { play q using wide level 0.3 out > chorus(0.3, bbd=80%) > master }
+"#;
+
+/// The chorus with its arguments and its bucket-brigade character: on a bus,
+/// on a track's chain and inside a voice (made new on every note), one
+/// channel and two. Nothing is allocated while they play.
+#[test]
+fn the_chorus_never_allocates() {
+    let mut engine = SongEngine::from_source(CHORUS).expect("compiles");
+    engine.start();
+    let mut l = [0.0f32; BLOCK_SIZE];
+    let mut r = [0.0f32; BLOCK_SIZE];
+    for _ in 0..64 {
+        engine.process_block_stereo(&mut l, &mut r);
+    }
+    reset();
+    counting(true);
+    let mut heard = false;
+    for _ in 0..6000 {
+        engine.process_block_stereo(&mut l, &mut r);
+        heard |= l.iter().any(|v| *v != 0.0);
+    }
+    counting(false);
+    let n = allocs();
+    assert_eq!(n, 0, "the chorus allocated {} times over 6000 blocks", n);
+    assert!(heard, "rendered silence, so the test proved nothing");
+}
+
 /// `glue` on the master, on a bus and inside a voice (made new on every
 /// note), and `mono` on the master: nothing is allocated while they play.
 #[test]
@@ -782,5 +831,110 @@ fn the_master_bus_never_allocates() {
     counting(false);
     let n = allocs();
     assert_eq!(n, 0, "the master bus allocated {} times over 6000 blocks", n);
+    assert!(heard, "rendered silence, so the test proved nothing");
+}
+
+/// A live edit of the master chain and of a bus's chain, with a `glue` in
+/// each: the new chains are built outside the count, and the handover, where
+/// each glue takes over from the old one (and, on the master, finds the
+/// scale of the sound behind the filter turned and the `gain` written in
+/// front of it by listening for a second), allocates nothing.
+#[test]
+fn a_live_edit_of_a_chain_with_glue_never_allocates() {
+    use tatum_core::live::{Applied, LivePlanner, LivePlayer};
+
+    let mut planner = LivePlanner::new();
+    let mut player = LivePlayer::new();
+    assert_eq!(player.apply(planner.plan(MASTER_BUS, player.generation()).expect("compiles")), Applied::Loaded);
+    player.start();
+    let mut l = [0.0f32; BLOCK_SIZE];
+    let mut r = [0.0f32; BLOCK_SIZE];
+    for _ in 0..64 {
+        player.process(&mut l, &mut r);
+    }
+    let edit = MASTER_BUS
+        .replace(
+            "highpass(25hz, 0.011) > mono(120hz) > glue(50%)",
+            "highpass(30hz, 0.011) > mono(120hz) > gain(0.5) > glue(50%)",
+        )
+        .replace("glue(60%, hp=0)", "glue(70%, hp=0)");
+    assert_ne!(edit, MASTER_BUS);
+    let plan = planner.plan(&edit, player.generation()).expect("compiles");
+
+    reset();
+    counting(true);
+    assert_eq!(player.apply(plan), Applied::Queued);
+    let mut swaps = 0;
+    let mut blocks = 0;
+    while swaps < 1 && blocks < 4000 {
+        if player.process(&mut l, &mut r).is_some() {
+            swaps += 1;
+        }
+        blocks += 1;
+    }
+    // The glue behind the edit finds its scale over the next second of
+    // sound: that, and the old engine's retirement, inside the count.
+    let mut heard = false;
+    for _ in 0..600 {
+        player.process(&mut l, &mut r);
+        heard |= l.iter().any(|v| *v != 0.0);
+    }
+    counting(false);
+    assert_eq!(swaps, 1, "the swap must land");
+    let n = allocs();
+    assert_eq!(n, 0, "a live edit of the chains with glue allocated {} times", n);
+    assert!(heard, "rendered silence, so the test proved nothing");
+    while player.take_retired().is_some() {}
+}
+
+const DUB_DELAY: &str = r#"
+tempo 126
+scale A minor
+instrument stab {
+  osc saw(110) as a
+  a > lowpass(1.2khz, 0.2) as f
+  f > adsr(0.002, 0.12, 0, 0.1) as amp
+  amp > delay(1/16, 0.4, damp=40%, drive=1) as slap
+  amp > out
+  slap > out
+}
+module beats kit { hihat_level 0.8 }
+pattern s { C3 - - - - - E3 - - - - - G3 - - - }
+pattern h { hat: - - X - - - X - - - X - - - X - }
+bus echo
+echo { in > delay(3/16, 0.7, damp=50%, low=30%, drive=3, wow=30%, flutter=10%) > master }
+track stab { play s using stab level 0.5 out > echo }
+track hats { play h using kit level 0.4 out > delay(1/8, 0.5, damp=20%, wet=0.4) > master }
+scene fast { tempo 126 track stab { play s using stab } track hats { play h using kit } }
+scene slow { tempo 98 track stab { play s using stab } track hats { play h using kit } }
+arrange { fast x2 slow x2 fast x2 }
+"#;
+
+/// The delay with its division, its `damp`, `low` and `drive`: on a bus, on
+/// a track's chain and inside a voice (made again on every note), through
+/// two changes of tempo, each of which sets every line's time again.
+#[test]
+fn the_dub_delay_never_allocates() {
+    let mut engine = SongEngine::from_source(DUB_DELAY).expect("compiles");
+    engine.start();
+    let mut l = [0.0f32; BLOCK_SIZE];
+    let mut r = [0.0f32; BLOCK_SIZE];
+    for _ in 0..64 {
+        engine.process_block_stereo(&mut l, &mut r);
+    }
+    reset();
+    counting(true);
+    let mut heard = false;
+    for _ in 0..8000 {
+        engine.process_block_stereo(&mut l, &mut r);
+        heard |= l.iter().any(|v| *v != 0.0);
+    }
+    engine.set_tempo(110.0);
+    for _ in 0..500 {
+        engine.process_block_stereo(&mut l, &mut r);
+    }
+    counting(false);
+    let n = allocs();
+    assert_eq!(n, 0, "the delay allocated {} times over 8500 blocks", n);
     assert!(heard, "rendered silence, so the test proved nothing");
 }

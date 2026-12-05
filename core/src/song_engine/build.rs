@@ -7,7 +7,7 @@ use alloc::vec::Vec;
 use crate::analysis::BandMeter;
 use crate::dsl::compiler::{self, *};
 use crate::effects::delay::{Delay, DelaySync};
-use crate::effects::reverb::SendReverb;
+use crate::effects::hall::Hall;
 use crate::graph::voice::Instrument;
 use crate::modules::bass::BassModule;
 use crate::modules::beats::BeatsModule;
@@ -215,8 +215,9 @@ impl SongEngine {
         n_inst: usize,
         tempo: f32,
     ) -> Self {
-        // The slowest tempo the song plays at, knobs included: what sizes its
-        // delay lines.
+        // The slowest tempo the song plays at, knobs included: what sizes the
+        // send delay's line (a chain `delay(...)` has the same line in every
+        // song).
         let slowest = song.slowest_tempo.min(tempo);
 
         // Build buses
@@ -282,6 +283,7 @@ impl SongEngine {
                     sc_source: None,
                     sc_env: 0.0,
                     is_sc_source: false,
+                    chokes: t.choke.as_deref().and_then(|name| song.tracks.iter().position(|o| o.name == name)),
                     heard: Heard {
                         left: t.level * pan_l,
                         right: t.level * pan_r,
@@ -343,7 +345,7 @@ impl SongEngine {
         send_delay.set_flutter(d.flutter.unwrap_or(0.0));
 
         let r = &song.globals.send_reverb;
-        let mut send_reverb = SendReverb::new(r.kind.unwrap_or_default());
+        let mut send_reverb = alloc::boxed::Box::new(Hall::new());
         send_reverb.set_room_size(r.size.unwrap_or(0.3));
         send_reverb.set_damping(r.damp.unwrap_or(0.6));
         if let Some(pd) = r.predelay {
@@ -392,6 +394,7 @@ impl SongEngine {
             humanize_timing,
             timing_rng: Rng::new(7919),
             master_level: 0.8,
+            any_choke: song.tracks.iter().any(|t| t.choke.is_some()),
             sidechain_amount,
             sc_envelope: 0.0,
             sc_curve: [0.0; BLOCK_SIZE],

@@ -178,7 +178,13 @@ const FILTER_POS: &[Arg] = &[
     // 0.01 is flat, 0.1 is already a 2.5 dB bump, 0.3 is a clear whistle. The
     // default used to be 0.5, which is a Q of 10 -- a resonant filter for
     // anyone who just wrote `lowpass(2000)`.
-    arg!("resonance", 0.0, 1.0, 0.01, "0.01 is flat, 0.1 a bump, 0.3 a whistle, 1 a Q of 20 (Q = 0.5 + n*19.5); it does not sing: `svf` and `ladder` do"),
+    arg!(
+        "resonance",
+        0.0,
+        1.0,
+        0.01,
+        "0.01 is flat, 0.1 a bump, 0.3 a whistle, 1 a Q of 20 (Q = 0.5 + n*19.5); it does not sing: `ladder` does"
+    ),
 ];
 const LADDER_POS: &[Arg] = &[
     arg!("cutoff", 20.0, 20000.0, 1000.0, "Hz: where it resonates, and 12 dB down with no resonance; from 10 kHz up it opens faster than written, and 20 kHz is wide open (1 dB down at 6.6 kHz, 4.7 dB at 15 kHz)"),
@@ -192,8 +198,8 @@ const LADDER_POS: &[Arg] = &[
 ];
 const SVF_POS: &[Arg] = &[
     arg!("cutoff", 20.0, 20000.0, 1000.0, "Hz"),
-    // As the biquads' up to 1; the svf alone goes on from there.
-    arg!("resonance", 0.0, crate::primitives::filter::SVF_RESONANCE_TOP, 0.01, "0.01 is flat, 0.1 a bump, 0.3 a whistle, 1 a Q of 20 (Q = 0.5 + n*19.5 up to there); past 1 the ring grows much longer (Q 37 at 1.05, 133 at 1.1) and from 1.12 to 1.2 it sings at the cutoff by itself"),
+    // As the biquads': 1 is the top, and it does not sing there.
+    arg!("resonance", 0.0, crate::primitives::filter::SVF_RESONANCE_TOP, 0.01, "0.01 is flat, 0.1 a bump, 0.3 a whistle, 1 a Q of 20 (Q = 0.5 + n*19.5); it rings and dies with the sound, it does not sing by itself: `ladder` does"),
 ];
 /// `pan=` on a source: where it sits, for two detuned oscillators to sit
 /// left and right of each other.
@@ -360,8 +366,15 @@ pub const NODES: &[NodeDefSpec] = &[
         positional: &[arg!("drive", 0.0, 10.0, 1.0, "input gain into the tanh; 0.3 warm, 2 heavy")], named: &[],
         waveform: false, rhythm: false, in_chains: true, doc: "tanh soft clipping, run at four times the sample rate so that what it makes past the top of the band does not fold back. It lifts quiet sound (`tanh(x * drive) / tanh(drive)`: +2.4 dB at drive 1, +9.6 dB at drive 3) and leaves an offset from a lopsided wave." },
     NodeDefSpec { name: "chorus", aliases: &[], category: Category::Effect,
-        positional: &[arg!("mix", 0.0, 1.0, 0.3, "wet amount")], named: &[],
-        waveform: false, rhythm: false, in_chains: true, doc: "Stereo chorus." },
+        positional: &[arg!("mix", 0.0, 1.0, 0.3, "wet amount")],
+        named: &[
+            arg!("rate", 0.01, 20.0, 1.2, "Hz of the sweep: 0.5 a slow turn, 1.2 as it comes, 8 and up a shimmer (with a small `depth`)"),
+            arg!("depth", 0.0, 20.0, 5.0, "ms the delayed copy sweeps each way around `delay`; with `rate` it sets the detune, about `11 cents * rate * depth` at the steepest (64 cents as it comes: 1.2 Hz, 5 ms). Held 2 samples short of `delay` when it is written longer"),
+            arg!("delay", 1.0, 40.0, 25.0, "ms where the delayed copy rests: 25 is a doubling, 3 to 8 the short line of a string machine or a Juno, whose notches sit wider apart"),
+            arg!("bbd", 0.0, 1.0, 0.0, "share of bucket-brigade character on the delayed copy: a soft ceiling (`tanh`), a 12 dB lowpass that falls from 18 kHz to 10 kHz at 50% and 6 kHz at 100%, and a 6 dB low cut at `100 Hz * bbd`. 0 is the clean chorus; `bbd=50%` reads the same as 0.5. No hiss: silence in is silence out"),
+        ],
+        waveform: false, rhythm: false, in_chains: true,
+        doc: "Chorus: a delayed copy whose delay sweeps, mixed with the sound. In a chain it is stereo, left and right sweeping in opposite directions as in a Juno; inside an instrument it is one channel unless a `pan` made the instrument stereo. `chorus(0.5)` is the clean one it has always been; `chorus(0.5, rate=0.5hz, depth=1.8ms, delay=3.5ms, bbd=50%)` is slow, short and dark, the pad of a 1990s ambient record. It moves the whole band, bass too: `mono(120hz)` after it keeps the low end in the middle." },
     NodeDefSpec { name: "bitcrush", aliases: &[], category: Category::Effect,
         positional: &[arg!("bits", 1.0, 16.0, 8.0, "bit depth"), arg!("rate", 0.0, 1.0, 0.0, "sample-rate reduction, 0 = none")], named: &[],
         waveform: false, rhythm: false, in_chains: true, doc: "Bit and sample-rate reduction." },
@@ -416,17 +429,20 @@ pub const NODES: &[NodeDefSpec] = &[
                  arg!("release", 0.0, 3000.0, 0.0, "ms; 0 follows the programme: quick after one hit, slow after a loud passage. A written one is at least 10 ms: anything from 0 up to 10 plays as 10"),
                  arg!("hp", 0.0, 1000.0, 120.0, "Hz of the highpass in front of the detector, so that the kick's body does not duck the mix; 0 takes it out. A written one is at least 20 Hz: anything from 0 up to 20 plays as 20")],
         waveform: false, rhythm: false, in_chains: true,
-        doc: "Bus compressor for the master (or a bus) with no threshold to set: it works on what stands over the loudest fifth of a second the song has had lately, so it does the same to a mix at any level (down to about -85 dBFS), and a break under a drop is left alone. Level detector (not peak), soft knee of 6 dB, never more than `8 dB * amount`, no makeup: the output stage levels the song after it. `master { in > glue(50%) > out }`; `wet=0.5` makes it parallel. The first hit of a drop after a quiet opening is held more than the ones after it (about a dB, never over the range) while the reference catches up; a fade-in at the start is taken close to the range while it rises." },
+        doc: "Bus compressor for the master (or a bus) with no threshold to set: it works on what stands over the loudest fifth of a second the song has had lately, so it does the same to a mix at any level (down to about -85 dBFS), and a break under a drop is left alone. Level detector (not peak), soft knee of 6 dB, never more than `8 dB * amount`, no makeup: the output stage levels the song after it. `master { in > glue(50%) > out }`; `wet=0.5` makes it parallel. The first hit of a drop after an opening with no hit in it (quiet, steady or a riser) is held more than the ones after it (0.5 dB at 50%, 1.2 at 100%, never over the range) while the reference catches up; a sound that rises from nothing at the start by 3 dB a second or more (a fade-in, a slow attack) is taken as the same sound steady is, once 150 ms have told it from a hit." },
     NodeDefSpec { name: "mono", aliases: &[], category: Category::Effect,
         positional: &[arg!("freq", 20.0, 1000.0, 120.0, "Hz under which everything goes to the middle")], named: &[],
         waveform: false, rhythm: false, in_chains: true,
         doc: "Bass mono: the difference between left and right is cut under `freq` at 12 dB an octave (3 dB down at it) and the middle is not touched, so the mono sum is the same and a sub that a chorus or a reverb had spread plays from both speakers alike: `master { in > mono(120hz) > out }`. For a chain; inside an instrument, where a voice is one channel, it passes the sound." },
     NodeDefSpec { name: "delay", aliases: &[], category: Category::Effect,
-        positional: &[arg!("feedback", 0.0, 0.95, 0.3, "repeat level")],
+        positional: &[arg!("feedback", 0.0, 0.95, 0.3, "repeat level: how much of each repeat goes round again")],
         named: &[arg!("wow", 0.0, 1.0, 0.0, "share of a slow (~0.5 Hz), wandering drift of the delay time: the repeats sag and rise in pitch, up to about ±25 cents at 1; `wow=30%` reads the same as 0.3"),
-                 arg!("flutter", 0.0, 1.0, 0.0, "share of a fast (~7 Hz), irregular tremble of the delay time, up to about ±18 cents at 1; `flutter=20%` reads the same as 0.2")],
+                 arg!("flutter", 0.0, 1.0, 0.0, "share of a fast (~7 Hz), irregular tremble of the delay time, up to about ±18 cents at 1; `flutter=20%` reads the same as 0.2"),
+                 arg!("damp", 0.0, 1.0, 0.0, "share by which each repeat is darker than the one before: a lowpass (6 dB an octave) on what is fed back, at 20 kHz just over 0, 2.8 kHz at 0.5, 400 Hz at 1; 0 takes it out. `damp=50%` reads the same as 0.5"),
+                 arg!("low", 0.0, 1.0, 0.0, "share by which each repeat is thinner than the one before: a highpass (6 dB an octave) on what is fed back, at 20 Hz just over 0, 140 Hz at 0.5, 1 kHz at 1; 0 takes it out"),
+                 arg!("drive", 0.0, 10.0, 0.0, "gain into a tanh on what is fed back, taken off again after it (`tanh(x * drive) / drive`): loud repeats are rounded and held under `1 / drive`, quiet ones pass as they are, nothing is lifted; 1 warm, 4 heavy, 0 takes it out")],
         waveform: false, rhythm: true, in_chains: true,
-        doc: "Tempo-synced delay inside a chain: `delay(1/8, 0.4)`. Division defaults to 1/4. `wow` and `flutter` give it a bucket-brigade wobble, left and right drifting apart: `delay(1/8, 0.5, wow=30%, flutter=15%)`." },
+        doc: "Tempo-synced delay, wet only: `delay(1/8, 0.4)` repeats every eighth note of the song's tempo and follows it when it changes; `3/16` is a dotted eighth, `1/12` an eighth triplet, and with no division it is 1/4. On a track's own chain give it a `wet=` under 1, or the track is heard only as its echoes; on a bus that tracks send to, leave it. Left feeds right and right feeds left. `wow` and `flutter` give it a bucket-brigade wobble, left and right drifting apart: `delay(1/8, 0.5, wow=30%, flutter=15%)`. `damp`, `low` and `drive` work on what is fed back, so they add up repeat after repeat, the way a tape or dub echo wears a sound down: `delay(3/16, 0.6, damp=50%, low=30%, drive=2)`; the first repeat is the sound as it went in. The drive is not oversampled: what it makes past the top of the band folds back, and `damp` takes most of that off again. Every line holds 4 seconds in a chain and 2 inside an instrument, whatever the division and the tempo, so a division is halved (until it fits) only when it is longer than that at the tempo playing: in a chain 1/1 under 60 BPM plays as 1/2, in an instrument 1/1 under 120 BPM or 1/2 under 60. The same live, after a tempo edit or through a set's tempo ramp, as in a render; `tatum check` warns of it at the song's slowest tempo (`delay_too_long`). Memory at 44.1 kHz: 1.4 MB for each delay in a chain; inside an instrument 0.7 MB for each voice, 11.3 MB for each track that plays the instrument (16 voices), and a note that starts clears its voice's line, so on a bus is the cheap place for an echo." },
     NodeDefSpec { name: "autopan", aliases: &[], category: Category::Effect,
         positional: &[arg!("depth", 0.0, 1.0, 0.5, "0 = still, 1 = full left/right")],
         named: &[arg!("bars", 0.0, 64.0, 0.0, "cycle length in bars (tempo-synced)"), arg!("hz", 0.0, 20.0, 0.25, "free rate in Hz when bars is 0")],
@@ -465,7 +481,7 @@ pub const NODES: &[NodeDefSpec] = &[
                  arg!("low", 0.0, 1.0, 0.0, "share by which the lows (under 200 Hz) die sooner than the middle: as long at 0, a quarter of its time at 1"),
                  arg!("mod", 0.0, 1.0, 0.3, "share of the slow breathing of the tank's lines (0.8 ms at 1) that keeps the tail from standing on a note; 0 stands still"),
                  arg!("predelay", 0.0, 100.0, 0.0, "ms of silence before the reverb starts")],
-        waveform: false, rhythm: false, in_chains: true, doc: "Hall reverb, wet only; use it on a bus or a track's chain: `hall(0.6, damp=40%, predelay=20ms)`. Inside an instrument it is one reverb for every voice (3.4 MB per instrument) and its tail is cut when the note's envelope ends. Starts on the sound (1 ms), a dense, moving tail with nothing in common between left and right. The same reverb as the send's `reverb type=hall`." },
+        waveform: false, rhythm: false, in_chains: true, doc: "Hall reverb, wet only; use it on a bus or a track's chain: `hall(0.6, damp=40%, predelay=20ms)`. Inside an instrument it is one reverb for every voice (3.4 MB per instrument) and its tail is cut when the note's envelope ends. Starts on the sound (1 ms), a dense, moving tail with nothing in common between left and right. The same reverb as the send's (the top-level `reverb` line)." },
 ];
 
 /// A modulation input on a node inside an `instrument` graph: `src > a.fm`.
@@ -733,8 +749,10 @@ pub fn markdown() -> String {
     }
     out.push('\n');
     out.push_str("### the send reverb\n\n");
-    out.push_str("The top-level `reverb` line sets the reverb every track's `reverb_send` feeds:\n");
-    out.push_str("`reverb type=hall size=0.65 damp=0.5 predelay=15 low=20% mod=30%`.\n\n");
+    out.push_str("The top-level `reverb` line sets the reverb every track's `reverb_send` feeds, a hall (a diffuser\n");
+    out.push_str("into a feedback delay network): `reverb size=0.65 damp=0.5 predelay=15 low=20% mod=30%`.\n");
+    out.push_str("`size` and `damp` outside 0..1 are an error. `type=hall`, from when the send had two reverbs,\n");
+    out.push_str("is still read and changes nothing; `type=classic` is an error, that reverb is gone.\n\n");
     out.push_str("| option | range | default | what it does |\n");
     out.push_str("|--------|-------|---------|--------------|\n");
     for s in SEND_REVERB {
@@ -755,28 +773,22 @@ pub struct InstrumentSetting {
 /// The options of the top-level `reverb` line.
 pub const SEND_REVERB: &[InstrumentSetting] = &[
     InstrumentSetting {
-        name: "type",
-        range: "`classic` or `hall`",
-        default: "`classic`",
-        doc: "Which reverb. `classic`: eight combs and four allpasses a side, the reverb every song without `type` plays; its first sound comes 75 ms after the note and its tail rings on a few fixed notes. `hall`: a diffuser into a feedback delay network; it starts 1 ms after the note, is as dense as noise from 30 ms on, its tail has no notes of its own and moves, and left and right share nothing. Both take the same `size` for the same decay time and return at the same level, so one word changes the reverb and nothing else.",
-    },
-    InstrumentSetting {
         name: "size",
-        range: "0..1",
+        range: "0..1 (or 0%..100%)",
         default: "0.3",
-        doc: "Decay time, for both types: about 0.6 s at 0, 0.9 at 0.3, 1.3 at 0.5, 2.1 at 0.7, 4.4 at 0.88, 14.5 at 1.",
+        doc: "Decay time: about 0.6 s at 0, 0.9 at 0.3, 1.3 at 0.5, 2.1 at 0.7, 4.4 at 0.88, 14.5 at 1.",
     },
     InstrumentSetting {
         name: "damp",
-        range: "0..1",
+        range: "0..1 (or 0%..100%)",
         default: "0.6",
-        doc: "How much sooner the highs die. `classic`: a fixed loss a pass, so long tails are always dark (at 0.88 the middle lasts 4.3 s and 8 kHz 0.75). `hall`: the highs (over 3 kHz) last a share of the middle's time, 0.9 of it at 0, a quarter at 0.6, a tenth at 1, whatever the size.",
+        doc: "How much sooner the highs die: over 3 kHz they last a share of the middle's time, 0.9 of it at 0, a quarter at 0.6, a tenth at 1, whatever the size.",
     },
     InstrumentSetting {
         name: "predelay",
         range: "0..100 (ms)",
         default: "0",
-        doc: "Silence before the reverb starts, in milliseconds, on top of the type's own (75 ms for `classic`, 1 for `hall`): `hall` with `predelay=75` starts where `classic` does.",
+        doc: "Silence before the reverb starts, in milliseconds. At 0 it starts on the sound (1 ms after it).",
     },
     InstrumentSetting {
         name: "sidechain",
@@ -786,13 +798,13 @@ pub const SEND_REVERB: &[InstrumentSetting] = &[
     },
     InstrumentSetting {
         name: "low",
-        range: "0%..100% (or 0..1), `hall` only",
+        range: "0%..100% (or 0..1)",
         default: "0",
         doc: "How much sooner the lows (under 200 Hz) die than the middle: as long at 0, half its time at 67%, a quarter at 100%. Keeps a long tail from filling the bass.",
     },
     InstrumentSetting {
         name: "mod",
-        range: "0%..100% (or 0..1), `hall` only",
+        range: "0%..100% (or 0..1)",
         default: "30%",
         doc: "How far four of the tank's lines breathe in length (0.8 ms at 100%, each at its own rate under 1 Hz), so no resonance stays on a note. 0 stands still. A pass through a breathing line bends the pitch by up to 2 cents at 30% and 8 at 100%: high settings waver like a chorus.",
     },

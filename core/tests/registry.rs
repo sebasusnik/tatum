@@ -282,6 +282,77 @@ fn a_tempo_change_reaches_a_sweep_in_bars_inside_an_instrument() {
     assert!(synced[half..] != fixed[half..], "the sweep in bars did not follow the tempo");
 }
 
+/// The filters an instrument can hold, each with room for an LFO's options.
+const FILTERS_WITH_AN_LFO: [&str; 6] = [
+    "lowpass(800, 0.3, LFO)",
+    "highpass(800, 0.3, LFO)",
+    "bandpass(800, 0.3, LFO)",
+    "ladder(800, 0.3, LFO)",
+    "svf(800, 0.3, LFO)",
+    "svf(800, 0.3, bandpass, LFO)",
+];
+
+/// A filter's `lfo_bars=` inside an instrument follows the tempo, as it does
+/// in a chain. The filters were left out when the voices were first told the
+/// tempo, and theirs swept at the quarter of a hertz an LFO has before it is
+/// given a rate, at every tempo. At 120 BPM half a bar is one second: the
+/// filter written in bars has to play what the one written `lfo_hz=1` plays.
+#[test]
+fn a_filter_lfo_written_in_bars_inside_an_instrument_follows_the_tempo() {
+    let play = |tempo: u32, node: &str| {
+        let src = format!(
+            "tempo {tempo}\ninstrument v {{\n  osc saw as src\n  src > {node} as fx\n  fx > adsr(0.01, 0.1, 0.8, 0.1) as amp\n  amp > out\n}}\n\
+             pattern p {{ C3 ..*7 C4 ..*7 }}\ntrack t {{ play p using v out > master }}\n"
+        );
+        let mut engine = SongEngine::from_source(&src).unwrap_or_else(|e| panic!("{e}\n{src}"));
+        engine.start();
+        engine.render_steps(16).0
+    };
+    for filter in FILTERS_WITH_AN_LFO {
+        let with = |lfo: &str| filter.replace("LFO", lfo);
+        let (bars, hz) = (with("lfo_bars=0.5, lfo_depth=600"), with("lfo_hz=1, lfo_depth=600"));
+        let (a, b) = (play(120, &bars), play(120, &hz));
+        assert!(a.iter().any(|v| *v != 0.0), "{bars}: silent");
+        assert!(a == b, "{bars} at 120 BPM does not play what {hz} plays");
+        assert!(a != play(120, &with("lfo_depth=0")), "{bars}: the test's sweep is not heard at all");
+        // And at another tempo it is another rate: a quarter of a bar at 60
+        // BPM is the same second.
+        let quarter = with("lfo_bars=0.25, lfo_depth=600");
+        let (c, d) = (play(60, &quarter), play(60, &hz));
+        assert!(c == d, "{quarter} at 60 BPM does not play what {hz} plays");
+    }
+}
+
+/// And the tempo reaches the filter of a note that is sounding when it
+/// changes: one bar is 2 s at 120 BPM and 4 s at 60, a filter that sweeps
+/// once a bar against one that stays at half a hertz, then against one that
+/// was at a quarter of a hertz all along.
+#[test]
+fn a_tempo_change_reaches_a_filter_lfo_in_bars_inside_an_instrument() {
+    let play = |node: &str| {
+        let src = format!(
+            "tempo 120\ninstrument v {{\n  osc saw as src\n  src > {node} as fx\n  fx > adsr(0.01, 0.1, 0.8, 0.1) as amp\n  amp > out\n}}\n\
+             pattern p {{ C3 ..*15 }}\ntrack t {{ play p using v out > master }}\n"
+        );
+        let mut engine = SongEngine::from_source(&src).unwrap_or_else(|e| panic!("{e}\n{src}"));
+        engine.start();
+        let mut x = engine.render_steps(4).0;
+        engine.set_tempo(60.0);
+        x.extend(engine.render_steps(4).0);
+        x
+    };
+    for filter in FILTERS_WITH_AN_LFO {
+        let with = |lfo: &str| filter.replace("LFO", lfo);
+        let bars = with("lfo_bars=1, lfo_depth=600");
+        let (synced, fixed) = (play(&bars), play(&with("lfo_hz=0.5, lfo_depth=600")));
+        let never = play(&with("lfo_hz=0.25, lfo_depth=600"));
+        let half = synced.len() / 3;
+        assert!(synced[..half / 2] == fixed[..half / 2], "{bars}: not half a hertz at 120 BPM");
+        assert!(synced[half..] != fixed[half..], "{bars}: the sweep did not follow the tempo to 60 BPM");
+        assert!(synced[..half / 2] != never[..half / 2], "{bars}: a quarter of a hertz at 120 BPM");
+    }
+}
+
 /// `clip(..., exact=1)` written in a song holds every sample under the
 /// ceiling; without it noise tops the ceiling by several dB (the band-limited
 /// clip keeps neither the harmonics past the band nor the phase at its top).

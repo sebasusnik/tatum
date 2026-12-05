@@ -29,39 +29,49 @@ delay sync=dotted_eighth feedback=0.45 filter=0.5   # sync: free | quarter | dot
                                                     # wow=30% flutter=10%: bucket-brigade wobble, 0..1 each
 reverb size=0.7 damp=0.4 predelay=20 sidechain=0.5  # predelay in ms; size 1.0 is a ~15 s hall;
                                                     # sidechain= ducks the return against the kick (delay too)
-                                                    # type=hall: the other reverb, with low=20% mod=30% (below)
+                                                    # low=20% mod=30%: the lows' decay and the tail's movement (below)
 ```
 
 A value outside those spans is an error at its line (a scene's `tempo` too),
 not something the engine quietly plays as the nearest thing.
 
-The send has two reverbs, chosen by `type`. A `reverb` line without it plays `classic`,
-the one every song was written for, and renders as it always did:
+The send's reverb is a hall: a diffuser (4096 echoes inside 70 ms) into eight delay lines
+fed back through each other. It starts on the sound (1 ms after it, at level from 5 ms
+on), is as dense as noise from 30 ms on, its tail has no notes of its own and moves, and
+left and right share nothing. A song that writes no `reverb` line plays it at `size=0.3
+damp=0.6`.
 
 ```
-reverb size=0.65 damp=0.5                                  # type=classic, said or not
-reverb type=hall size=0.65 damp=0.5 predelay=15 low=20% mod=30%
+reverb size=0.65 damp=0.5 predelay=15 low=20% mod=30%
 ```
 
-| | `classic` | `hall` |
-|---|---|---|
-| what it is | eight combs and four allpasses a side | a diffuser (4096 echoes inside 70 ms) into eight delay lines fed back through each other |
-| first sound after the note | 75 ms, loudest at 110-160 ms: a slap after the hit | 1 ms, level from 5 ms on: a tail on the hit |
-| the tail | rings on a few fixed notes (one stands 24 dB over its neighbours) | no notes of its own (12-14 dB, where noise shows 10-13), and it moves |
-| left and right | unrelated, but out of phase in the lows (-0.2 to -0.5 at 125 Hz) | unrelated at every frequency (within 0.25) |
-| `size` | decay time: 0.6 s at 0, 0.9 at 0.3, 1.3 at 0.5, 2.1 at 0.7, 4.4 at 0.88, 14.5 at 1 | the same times |
-| `damp` | a fixed loss a pass: long tails are always dark | the highs last a share of the middle's time: 0.9 at 0, a quarter at 0.6, a tenth at 1 |
-| `low` | no | how much sooner the lows (under 200 Hz) die than the middle: 0 as long, 100% a quarter of the time. Default 0 |
-| `mod` | fixed | how far the tank breathes: 0 stands still, 30% is the default; a pass through a breathing line bends pitch by up to 2 cents at 30% and 8 at 100%, so high settings waver like a chorus |
+| option | span | default | what it does |
+|---|---|---|---|
+| `size` | 0..1 or 0..100% | 0.3 | decay time: 0.6 s at 0, 0.9 at 0.3, 1.3 at 0.5, 2.1 at 0.7, 4.4 at 0.88, 14.5 at 1. The room itself does not change: a small `size` is a short tail in the same room |
+| `damp` | 0..1 or 0..100% | 0.6 | how much sooner the highs (over 3 kHz) die: they last a share of the middle's time, 0.9 at 0, a quarter at 0.6, a tenth at 1 |
+| `predelay` | 0..100 ms | 0 | silence before the reverb starts. At 0 the tail is on the hit; 20-40 ms lets a drum or a voice stand clear of it |
+| `low` | 0..100% | 0 | how much sooner the lows (under 200 Hz) die than the middle: 0 as long, 100% a quarter of the time. Keeps a long tail out of the bass |
+| `mod` | 0..100% | 30% | how far the tank breathes: 0 stands still; a pass through a breathing line bends pitch by up to 2 cents at 30% and 8 at 100%, so high settings waver like a chorus |
+| `sidechain` | 0..1 | 0 | how far the return ducks against the kick |
 
-Both return at the same level for the same `size` (within 1 dB), so `type=hall` on a
-finished song changes the reverb and not the mix; `reverb_freeze`, `reverb_mix`, the
-`reverb_return` chain and `sidechain=` work on either. What does change with it is where
-the reverb sits: `classic` leaves 75 ms of air after each hit that `hall` does not, and
-`hall` with `predelay=75` puts it back. `low` and `mod` on a line that is not a hall's
-are an error, as is a `type` that is neither word. On a `type=hall` line `size` and
-`damp` outside 0..1 are an error too (`damp=40` is not 40%; write `damp=0.4`); the
-classic line clamps them as it always did.
+`size` and `damp` are shares like `low` and `mod`, and take a percentage too: `size=65%`
+is `size=0.65`. Outside 0..1 they are an error at their number (`damp=40` is not 40%;
+write `damp=0.4` or `damp=40%`), judged on what the song ends up with when several
+`reverb` lines write them.
+
+**Songs written for the reverb before this one.** The send used to have a second reverb,
+`type=classic` (combs and allpasses), and it was the default. It is gone. `type=hall` is
+still read and changes nothing; `type=classic` is an error that says so. A song written
+for it keeps its `size` (the hall follows the same decay law, within 4%) and its level
+(within 1 dB), and differs in two things nothing in the file can hide. The classic reverb
+was silent for 75 ms after a sound and loudest 110-160 ms after it, a slap behind the
+hit; the hall starts at once, and no predelay is added behind your back: `predelay` is
+what the line says. To have that air back, add 75 to the song's `predelay` (it stops at
+100 ms). And its `damp` was a fixed loss a pass, so long tails were always dark (at
+`size=0.88` 8 kHz lasted 0.75 s against the middle's 4.3); the hall keeps the highs for
+the share of the middle's time the table says, so a long tail is brighter at the same
+`damp`: raise `damp` to darken it. That reverb also clamped `size` and `damp` without a
+word, so `damp=40` played as 1; here it is an error.
 
 `wow` and `flutter` give the delay an analog bucket-brigade character, as on a
 Memory Man: the delay time moves, so every repeat comes back slightly out of
@@ -208,11 +218,11 @@ pattern riff { 1.2:0.9  -  ~5.2:0.8  ..  [1.3 3.3 5.3]:0.6  ..  ..  .. }
 | `[a b c]` | chord, any notes or degrees |
 | `<a b c>` | **subdivision**: those notes in sequence inside this ONE step, evenly spaced. Up to 8. Each one takes its own `:velocity` and its own `~`, and each releases the one before it, so a group is a run and not a chord. This is how a pattern gets finer than a sixteenth — steps are fixed at sixteen a bar, and the notes are spread across the step's *real* duration, so a subdivided step still swings. |
 | `a*3` | **ratchet**: the same note three times inside the step, the melodic spelling of the drum roll. Sugar for `<a a a>`. |
-| `Fm9` `Dbmaj7/2` `C7:0.6` | chord symbol: root, optional `#`/`b`, quality, optional `/octave` (default 3), then `:velocity` and `(locks)` as usual. Qualities: maj, m, 7, maj7, m7, 9, maj9, m9, add9, madd9, 6, m6, sus2, sus4, 7sus4, dim, dim7, m7b5, aug, 11, m11, 13, maj13, m13, 5, mmaj7. A note token with octave 7 or above (`C7`, `Ab9`) is read as a chord; for a power chord write `E5/3` (bare `E5` is the note). |
+| `Fm9` `Dbmaj7/2` `C7:0.6` | chord symbol: root, optional `#`/`b`, quality, optional `/octave` (default 3), then `:velocity` and `(locks)` as usual. Qualities: maj, m, 7, maj7, m7, 9, maj9, m9, add9, madd9, 6, m6, sus2, sus4, 7sus4, dim, dim7, m7b5, aug, 11, m11, 13, maj13, m13, 5, mmaj7. A note token with octave 7 or above (`C7`, `Ab9`) is read as a chord, from octave 3; for a power chord write `E5/3` (bare `E5` is the note). To be sure which you mean: the chord with an octave, `E7/3` (never a note), and the note of octave 7 in brackets, `[E7]` (a chord of one note, which is the note). `tatum check` warns `chord_or_note` when a pattern writes such a token bare and has no other chord symbol in it (`Fm9`, `C7/3`) but does have plain notes; a pattern of nothing but such chords (`C7 .. F7 .. G7 ..`) is plainly a progression and is not warned. |
 | `A2?0.5` `1.3:0.8?0.25` `[A3 C4]?0.5` | the chance a note, degree or chord sounds this time, drawn from the track's own seeded stream, so a render is the same every time. Drum hits take it the same way (`x?0.4`) |
 | `x(3,8)` `C3(3,8)` `x(5,8,2)` | a Euclidean rhythm: 3 hits spread as evenly as 8 steps allow (`x - - x - - x -`), optionally rotated. Expands to that many steps |
 | `<x o - X>` on a drum lane | hits inside ONE step, each at its own velocity, `-` a gap: a flam, a 32nd ghost, a roll that swells instead of a machine gun |
-| `1.2:0.8(cutoff=0.4, edepth=0.3, res=0.6, gate=0.5)` | per-step parameter lock: `gate` on every module; the filter on `bass` (it stays until the next lock) and on `keys` and instrument graphs (that note only; `keys` has no filter envelope for `edepth`) |
+| `1.2:0.8(cutoff=0.4, edepth=0.3, res=0.6, gate=0.5)` | per-step parameter lock: `gate` on every module; the filter on `bass` (it stays until the next lock) and on `keys` and instrument graphs (that note only; `keys` has no filter envelope for `edepth`). `res=` is 0..1 like every filter's resonance, and a value outside it is an error with its line; `cutoff=`, `edepth=` and `gate=` have no one range (it depends on the module), so they are not checked |
 
 Drum patterns use labeled lanes:
 
@@ -245,7 +255,7 @@ past anything playable and is the cap. A group on a drum lane is a rest —
 
 `X` accent (velocity 1.0), `x` normal (0.8), `o` ghost (0.35), `x:0.6` explicit velocity, `x?0.5` probability, `x*2` roll.
 A lane line can be longer than one bar (32 steps = two bars); keep every lane the same length.
-Lane names: `kick`, `snare`, `clap`, `hat`, `openhat`, `tom`, `tom2`, `tom3`, `crash` (aliases `bd`, `sd`, `cp`, `hh`, `oh`, `lt`, `mt`, `ht`, `cr`). An unknown lane is a compile error.
+Lane names: `kick`, `snare`, `clap`, `hat`, `openhat`, `tom`, `tom2`, `tom3`, `crash` (aliases `bd`, `sd`, `cp`, `hh`, `oh`, `lt`, `mt`, `ht`, `cr`). An unknown lane is a compile error. In a `beats` kit `hat` and `openhat` are one voice, so each cuts the other.
 
 ## Transforming a pattern
 
@@ -316,9 +326,10 @@ Track options:
 | `delay_send` / `reverb_send` | 0..1 | 0 | amount into the global sends |
 | `sidechain` | 0..1 | global `sidechain` | how much the kick ducks this track; `sidechain 0` turns it off for this track |
 | `arp ...` | see below | none | arpeggiator |
+| `choke <track>` | a track's name | none | every note of this track cuts what that track is sounding; see below |
 | `out > ... > master` or `> <bus>` | | `> master` | insert chain and destination |
 
-A scene track can set any of these, including adding an `arp` to a track that has none.
+A scene track can set any of these but `choke`, including adding an `arp` to a track that has none.
 
 A routing chain may wrap across lines as long as each continuation line starts with `>`:
 
@@ -328,6 +339,36 @@ track pad { play chords using cloud level 0.3 reverb_send 0.5
                 > lowpass(3000, 0.05, lfo_bars=16, lfo_depth=1200)
                 > autopan(0.4, bars=8) > master }
 ```
+
+### Choke
+
+An open hat that the closed hat cuts, as on a drum machine: the closed hat's track names
+the open hat's.
+
+```
+track hat  { play sixteenths using tick choke open }
+track open { play offbeats using ring }
+```
+
+Every note `hat` strikes fades out whatever `open` is sounding, over 4 ms, starting on
+the sample the note is struck: no click, and the same at every engine rate. A note
+`open` strikes on that same step has not sounded yet and plays whole, so closed
+sixteenths under an open hat on the offbeat cut each open hat on the sixteenth after it;
+any later note plays as if nothing had happened. Its default is none, and a song that
+does not write it plays as it always did. `sounds/hat_choke.synth` is this, with a kick.
+
+- Both tracks play an `instrument` (a graph: `hat()`, or anything else with a tail, a
+  ride, a pad, a bass note); naming a track that plays a module is an error. A `beats`
+  kit needs none: its `hat` and `openhat` lanes are one voice, and each cuts the other.
+- One track per `choke`, written on the top-level track: it holds in every scene, and a
+  scene that says another is an error. Several tracks may choke the same one, and a
+  track may name itself, which makes it play one note at a time.
+- The notes of an `arp`, and of a key or a pad played into the track, choke as the
+  pattern's own do.
+- A choking track goes on striking at `level 0`, unheard, the way a sidechain source
+  does: `--solo open` and a fader pulled down leave the open hat cut as it is in the
+  mix. Take the track out of the scene, or the word out of the line, to let it ring.
+- Live, adding or removing the word takes over on the next bar, like a send.
 
 ### Levels
 
@@ -393,13 +434,13 @@ master { in > eq(low=1.5, mid=1.0, high=1.2) > compressor(-10, ratio=4, attack=2
 | `gain(amount)` | linear multiplier | |
 | `lowpass(cutoff_hz, resonance)` / `highpass` / `bandpass` | Hz, 0..1 (Q 0.5..20: 0.05 is gentle, 0.3 is already a +15 dB peak) | options: envelope `ea= ed= es= er= edepth=` (seconds, level, Hz); LFO `lfo_bars=` or `lfo_hz=` with `lfo_depth=` in Hz, e.g. `lowpass(800, 0.6, lfo_bars=2, lfo_depth=600)` |
 | `ladder(cutoff_hz, resonance)` | Hz, 0..1 | Moog-style 4-pole, same envelope and LFO options. The cutoff is where it resonates (and 12 dB down with no resonance); at resonance 1 it sings there by itself |
-| `svf(cutoff_hz, resonance, morph=)` | Hz, 0..1.2, 0..1 | Oberheim SEM-style 12 dB state-variable: `morph` 0 lowpass, 0.5 notch, 1 highpass; the word `bandpass` makes it the bandpass. Resonance reads as the biquads' up to 1 (a Q of 20) and goes on from there: a much longer ring at 1.05 and 1.1 (Q 37, 133), and from 1.12 to 1.2 it sings at the cutoff by itself. Same envelope and LFO options |
+| `svf(cutoff_hz, resonance, morph=)` | Hz, 0..1, 0..1 | Oberheim SEM-style 12 dB state-variable: `morph` 0 lowpass, 0.5 notch, 1 highpass; the word `bandpass` makes it the bandpass. Resonance reads as the biquads': 1 is the top, a Q of 20, a ring that dies with the sound (44 ms at 1 kHz); it does not sing by itself, and more than 1 is an error like any value out of its range. Same envelope and LFO options |
 | `autopan(depth, bars=)` | 0..1, bars | slow stereo movement, `autopan(0.6, bars=4)`; `hz=` for a free rate |
 | `phaser(mix, bars=, stages=, feedback=, depth=)` | 0..1, bars, 2..12, 0..0.9, 0..1 | swept allpass phaser, the liquid pad effect: `phaser(0.5, bars=4)` |
 | `autowah(sens, base=, range=, peak=, attack=, release=, down=, wobble=, wobble_hz=)` | 0..1, Hz, Hz, 0..1, ms, ms, 0/1, Hz, Hz | envelope filter: the signal sweeps a resonant filter with its own loudness, no LFO. Add `lowpass`, `bandpass` or `highpass` as a word for the mode: `autowah(0.8, base=250, range=2500, peak=0.8, bandpass)`. `wobble` makes each hit ring the cutoff back and forth |
 | `panenv(depth, attack=, release=)` | 0..1, ms, ms | pans by the signal's own envelope: the hit lands to one side and the decay walks back |
 | `vowel(a, o, bars=, mix=)` | vowels a e i o u, bars, 0..1 | formant filter; one vowel holds, two morph: `vowel(a, o, bars=2)` |
-| `chorus(mix)` | 0..1 | |
+| `chorus(mix, rate=, depth=, delay=, bbd=)` | 0..1, Hz, ms, ms, 0..1 (or %) | `chorus(0.5)` is the clean one; the arguments make it slow or fast, short or long, and `bbd` gives the copy a bucket-brigade line's dark, soft sound. See "The chorus" below |
 | `bitcrush(bits, rate)` | bits, sample-rate reduction 0..1 | |
 | `compressor(threshold_db, ratio=, attack=, release=, makeup=)` | dB, ratio, ms, ms, dB | `makeup` must carry `db`, up to `12db` |
 | `glue(amount, ratio=, attack=, release=, hp=)` | 0..1 (or %), n:1, ms, ms, Hz | bus compressor for the master with no threshold to set; see "Finishing the master" below |
@@ -411,12 +452,122 @@ master { in > eq(low=1.5, mid=1.0, high=1.2) > compressor(-10, ratio=4, attack=2
 | `clip(drive, ceiling=, exact=)` | 0.1..20, dB -24..0, 0 or 1 | hard clipper, antialiased: under the ceiling nothing changes level, over it is cut flat. The density of a club kick. The ceiling is where it cuts, not a bound on the samples: a kick or a bass stays within 0.3 dB of it, a bright square tops it by 2 to 3 dB, noise and hats by 6 to 9. `exact=1` holds every sample under it and folds back like a plain clip on bright sound |
 | `transient(attack, sustain)` | dB -24..24 each | the hit and the tail turned up or down whatever the level; a steady tone passes |
 | `tilt(amount)` | -1..1, positive = darker | one-knob tilt EQ around 800 Hz: at 1 the lows are 6 dB up and the highs 6 dB down, at -1 the other way (`tilt(0.2)`: +1.2 dB at 100 Hz, -1.2 dB at 10 kHz). This table said the opposite until the master was measured; the engine has always done this |
-| `delay(1/8, feedback, wow=, flutter=)` | note division, 0..1, 0..1, 0..1 | tempo-synced delay inside a chain; `wow` and `flutter` as below |
+| `delay(1/8, feedback, wow=, flutter=, damp=, low=, drive=)` | note division, 0..0.95, shares 0..1, drive 0..10 | tempo-synced delay, wet only: it repeats every `1/8` of the song's tempo and follows a tempo change (`3/16` a dotted eighth, `1/12` a triplet; no division is `1/4`). `wow` and `flutter` as below; `damp`, `low` and `drive` wear the repeats down: see "The chain delay" under this table |
 | `reverb(size)` | 0..1 | plate reverb inside a chain |
-| `hall(size, damp=, low=, mod=, predelay=)` | 0..1, shares, ms | the send's `type=hall` reverb as a node, wet only: `hall(0.6, damp=40%, predelay=20ms)`. Starts on the sound, dense from 30 ms, wide; `size` is the decay time (1.3 s at 0.5, 4.4 at 0.88) |
+| `hall(size, damp=, low=, mod=, predelay=)` | 0..1, shares, ms | the send's reverb as a node, wet only: `hall(0.6, damp=40%, predelay=20ms)`. Starts on the sound, dense from 30 ms, wide; `size` is the decay time (1.3 s at 0.5, 4.4 at 0.88) |
 
 Exact ranges and defaults for every node are in [PARAMS.md](PARAMS.md) under "effects and
 nodes" (`tatum params fx`). Filter cutoffs are in Hz, not 0..1.
+
+### The chain delay
+
+`delay(1/8, 0.4)` in a chain (a track's, a bus's, the master's) or inside an
+`instrument` is a delay of its own, apart from the send's (the top-level `delay` line): wet only, left feeding
+right and right feeding left. Its time is the note division at the song's
+tempo, a whole note being four beats: `1/8` at 120 BPM is 250 ms, `3/16` (a
+dotted eighth) 375 ms, `1/12` (an eighth triplet) 167 ms; written with no
+division it is `1/4`. A scene's `tempo`, a tempo knob and a tempo edited live
+move it. The number is the feedback, 0 to 0.95, wherever the division is
+written. (Until this was fixed every chain delay played 300 ms at any tempo and
+any division, and a feedback written after a division was dropped for 0.3.)
+
+On a track's own chain give it a `wet=` under 1, or only the echoes are heard:
+`out > delay(1/8, 0.4, wet=0.3) > master`. On a bus that tracks are sent to it
+stays at 1. Inside an instrument a voice has its own line and its echoes end
+when the note's envelope does.
+
+Three arguments work on what is fed back, so they add up pass after pass, the
+way a tape echo or a dub delay wears a sound down. The first repeat is the
+sound as it went in. All are 0 by default, where the delay plays exactly as it
+does without them.
+
+- `damp` (0..1, or `damp=50%`): each repeat darker than the one before. A
+  lowpass, 6 dB an octave, whose corner runs from 20 kHz just over 0 to 2.8 kHz
+  at 0.5 and 400 Hz at 1.
+- `low` (0..1): each repeat thinner than the one before, so that long feedback
+  does not pile up mud. A highpass, 6 dB an octave, from 20 Hz just over 0 to
+  140 Hz at 0.5 and 1 kHz at 1.
+- `drive` (0..10): `tanh(x * drive) / drive` on what is fed back. Loud repeats
+  are rounded and held under `1 / drive`; quiet ones pass as they are. Nothing
+  is ever lifted, so the feedback is still the most the loop gives back and
+  the repeats die at any drive, at 0.95 too. It is not oversampled (the
+  `saturate` node is): what it makes past the top of the band folds back, and
+  `damp` after it takes most of that off again.
+
+`delay(3/16, 0.6, damp=50%, low=30%, drive=2, wow=20%)` is a dub echo.
+
+A line holds 4 seconds in a chain (a whole note at 60 BPM) and 2 inside an
+instrument, the same for every delay whatever its division and whatever tempo
+the song is written at. A division longer than its line at the tempo playing
+is halved until it fits, so it stays on the grid: in a chain `1/1` at 50 BPM
+plays as `1/2`; inside an instrument `1/1` under 120 BPM does. That is the
+only time it is halved, and it is the same in a render and live: after an
+edit of the `tempo` line, through the tempo ramp or the blend between two
+steps of a set, under a tempo knob. `tatum check` says so (`delay_too_long`)
+when the slowest tempo the song declares (its `tempo`, a scene's, the bottom
+of a tempo knob) asks for it. When the tempo moves the time moves at once,
+with what is in the line: a change of tempo under a ringing echo is heard as
+a jump in it, and a tempo ramp as a run of small ones.
+
+What it costs in memory, at 44.1 kHz (two channels of 4-byte samples; at
+32 kHz and 22.05 kHz the same seconds are 0.73 and 0.5 of it):
+
+| where | line | memory |
+|-------|------|--------|
+| in a chain (track, bus, master, a return) | 4 s | 1.4 MB for each `delay(...)` (1.0 MB at 32 kHz, 0.7 MB at 22.05 kHz) |
+| inside an `instrument` | 2 s for each voice | 0.7 MB a voice, and 16 voices for each track that plays the instrument: 11.3 MB a track (8.2 MB at 32 kHz, 5.6 MB at 22.05 kHz) |
+
+Inside an instrument a note that starts also clears its voice's line (0.7 MB
+written on every note). Use it there when each note needs its own echo that
+dies with it; for an echo over a part, one delay on the track's chain or on a
+bus is an eighth of the memory and nothing per note. A song meant for a
+microcontroller (the 512 KB of "a simple song") has room for neither: the
+send's delay (the top-level `delay` line) is the small one, its line cut to
+a quarter note at the song's slowest tempo.
+
+### The chorus
+
+`chorus(mix)` mixes the sound with a copy of itself whose delay sweeps, which bends the
+copy's pitch up and down against the original. In a chain it is stereo: left and right
+sweep in opposite directions, as the two lines of a Juno do. Four named arguments, all
+optional; with none written it plays exactly as it always has.
+
+- `rate=` — how fast it sweeps, in Hz. 1.2 as it comes, 0.01 to 20.
+- `depth=` — how far the copy's delay sweeps each way, in ms. 5 as it comes, 0 to 20. It
+  is a time and not a share because that is what sets the pitch: the copy is detuned by
+  up to about `11 cents × rate × depth` (64 cents at 1.2 Hz and 5 ms, 10 at 0.5 Hz and
+  1.85 ms), so a slow chorus can be deep and a fast one has to be shallow. A depth
+  written longer than `delay` is held 2 samples short of it.
+- `delay=` — where the copy rests, in ms. 25 as it comes (a doubling, almost a slap), 1
+  to 40. The analog ones are short, 3 to 8 ms: tighter, and less of a second voice.
+- `bbd=` — a share, 0..1 or a percentage, of what a bucket-brigade delay chip does to the
+  copy it carries, and only to the copy: a soft ceiling (`tanh`: quiet sound passes, a
+  full-scale sine comes out 1.8 dB down at 100%), a 12 dB lowpass that falls from 18 kHz
+  to 10 kHz at 50% and 6 kHz at 100% (3 dB down at those; never past 0.45 of the engine's
+  rate), and a 6 dB low cut at `100 Hz × bbd` that keeps the copy out of the bass. 0 is
+  the clean chorus. There is no hiss: a real unit's noise floor is there when nothing
+  plays, and here silence in is silence out.
+
+Recipes, from the figures usually measured on a Juno-60 (its lines rest at about 3.5 ms):
+
+```
+chorus(0.5, rate=0.5hz, depth=1.85ms, delay=3.5ms, bbd=50%)    # I: slow and wide, 10 cents
+chorus(0.5, rate=0.85hz, depth=1.85ms, delay=3.5ms, bbd=50%)   # II: the same, faster, 17 cents
+chorus(0.5, rate=9.75hz, depth=0.2ms, delay=3.5ms, bbd=50%)    # I+II: a fast shimmer, 21 cents
+chorus(0.5, rate=0.3hz, depth=8ms, bbd=70%)                    # long, slow and dark: an ambient pad
+```
+
+The sweep is a sine (the Juno's is a triangle, which holds the detune steady instead of
+passing through it). In mono the two sides add up to nearly what each has: summed over a
+sweep, `chorus(0.5)` loses 1.1 dB against the mean of the sides and no third of an octave
+more than 1.4 dB, `chorus(0.3)` 0.3 dB, and with `bbd=50%` 0.7 dB; at any one moment each
+side and the sum are combed, as with any chorus (at a mix of 0.5 a notch can be complete,
+at 0.3 it is 8 dB deep), and `bbd` makes those notches shallower towards the top. A short
+`delay` spaces the notches wider (286 Hz apart at 3.5 ms, 40 Hz at 25 ms), so in the bass
+it is felt more: 2.7 dB in the worst third of an octave. The chorus moves the whole band,
+bass included: put `mono(120hz)` after it, or keep it off the bass. The `chorus_mix` of
+`keys` and `fm` is the default chorus and takes none of these; turn it to 0 and put a
+`chorus(...)` on the track's chain to choose.
 
 ### Finishing the master
 
@@ -447,17 +598,34 @@ master { in > highpass(25hz) > mono(120hz) > glue(50%) > highshelf(10khz, 1.5db)
   never more than `8 dB * amount`. It adds no makeup: the engine levels the song after it.
   `glue(50%, wet=0.5)` is parallel compression. What it does not do: it does not make the
   song louder or lower its peaks (with a 30 ms attack the peak over the loudness goes *up*
-  a few tenths of a dB), and the first hit of a drop after a quiet opening is held about a
-  dB more than the ones after it while the reference catches up (never over the range).
+  a few tenths of a dB), and the first hit of a drop after an opening with no hit in it
+  (quiet, steady, or a riser) is held more than the ones after it while the reference
+  catches up: 0.5 dB more at `50%`, 1.2 at `100%`, never over the range.
   From a cold start -- the song's first sound, a `glue` whose `wet` comes up from 0, a
   chain made new -- the reference is the mean of the first fifth of a second of sound, up
   or down, and only from there the loudest-lately rule: a song that opens on a kick is
   taken in its third bar as it is a minute in (2.77 against 2.78 dB at the most at 50%,
   1.09 against 1.11 on average; the first bar 2.70 and 0.75), and the first hit itself
-  loses about a dB. The other side of that: a sound that rises from nothing at the start
-  -- a fade-in, a pad's slow attack -- stands over the level so far all the way up, and is
-  taken close to the range while it rises (a two-second fade of a steady bed at `50%`: up
-  to 3.7 dB of the 4, where the bed once there takes 1.6).
+  loses about a dB. A sound that rises from nothing at the start -- a fade-in, a pad's
+  slow attack -- is its own reference all the way up, as the first hit is: while its level
+  goes on up without a pause, the level it has reached is what the glue works against, so
+  the rise is taken as the same sound steady is and no more (a pad chord brought up over
+  two bars at `50%`: within 0.5 dB of what it takes once there, on average the same; read
+  against the fifth of a second behind it, it was held up to 1.8 dB more, 0.9 on average,
+  and a plain two-second fade at 3.7 dB of the 4 where steady is 1.6). A rise is known by
+  the mean of a fifth of a second going up 3% every 50 ms for 100 ms, and 1 dB in all:
+  3 dB a second or more is a rise in any sound and at any sample rate, under 2.6 it is not
+  one (and is held 0.3 dB more than steady at the most), and between the two it depends on
+  the sound. A hit that lands on a rise ends it: the kick of the drop a riser leads to is
+  read against what the riser had reached, as the first kick after a steady opening is
+  (3.25 dB at `50%` where a settled kick loses 2.78, 6.75 against 5.58 at `100%`), and
+  the second kick as any other; so is an attack faster than 60 dB a second once the rise
+  is known. What is left of it:
+  the first 150 ms of sound, which is what it takes to tell a rise from a hit, are read as
+  before and let go over the release (up to 3.6 dB for 0.4 s, on a sound still 14 dB or
+  more under where it is going); and a fade of *hits* is not a rise: each kick of a
+  loop that fades in stands over the quieter one before it (a loop that comes up 60 dB in
+  two seconds: 3.8 dB off its kicks against 2.8 settled; over eight seconds, 3.0).
 - **`mono(freq)`**: everything under `freq` to the middle. A chorus on a pad or the send
   reverb can leave the two speakers apart in the lows (the liquid kit: side 15 dB under mid
   below 120 Hz, 8 dB at 125 Hz), which a club's subs and a mono phone do not play back. The
@@ -475,12 +643,48 @@ A live edit of the master chain or of a bus's chain makes a new chain; its `glue
 on from what the old one held (the first `glue` from the first, the second from the
 second, wherever they now stand), so turning `glue(40%)` into `glue(60%)` moves the level
 over the attack and does not step it, and neither does writing a `highpass(25hz)` in front
-of it. An edit of its own `hp=` changes what it hears: it keeps what it is taking and
-measures the song again from a cold start (`hp=0` to `hp=120` on a kick loop at `50%`: the
-bar after the edit takes 2.70 dB at the most against 2.79 settled; carried over, the old
-reference left it at 2.13 for bars). A node written in front of it that moves the level
-(a `gain`, an eq cut) it cannot tell from the song getting louder or quieter: a cut is read
-as a quieter song, and the glue takes less until its reference comes down. A `mono`
+of it. What happens to its reading of the song depends on what the edit did to the steps
+in front of it in its chain, as they are written:
+- **They are as they were** (the edit was of a node *after* the glue, of the glue's own
+  amount, ratio, attack or release, or of nothing in this chain): the glue carries over
+  whole. Nothing is measured and nothing moves, whatever stands in front, an eq, an echo
+  or another glue: edit in a break, and the break is still under the drop's reference.
+- **A `gain` was written in, taken out or turned** (alone, or with eqs, filters and `mono`
+  between it and the glue): the glue carries over whole and is put on the new scale by
+  the ratio as written. `gain(0.5)` written in is the same glue 6 dB down from the first
+  sample (0.002 dB), on a kick, between two or in a break. (With the old reference carried
+  as it was, a kick loop had 1.33 dB at the most against 2.78 and was short for twenty
+  bars.) A `gain` with a `saturate`, a `clip`, a compressor, an echo or a first `glue`
+  between it and the glue is not this case but the next: 6 dB more into those is not 6 dB
+  more out of them.
+- **Anything else in front was written in, taken out or turned** (an eq, a filter, a
+  saturator, an echo, the first of two glues): the sound arrives on another scale and the
+  glue reads its scale again. It knows what the old nodes did to the level of what
+  entered the chain, listens for the next second of sound to learn what the new ones do,
+  reads the song by the ratio of the two meanwhile, and then holds its reference on the
+  new scale. How good that is depends on what plays in that second. Where the node does
+  the same to everything in the glue's band it is exact (a subsonic highpass turned from
+  25 to 30 Hz: within 0.05 dB of the glue with no edit). Behind an eq, a filter in the
+  band, a saturator, an echo or another glue, the ratio is that of the second it was
+  read on, and the music of another second is not the same: a highpass at 300 Hz written
+  in during a break leaves the drop 0.7 dB short at `50%` and 1.4 at `100%` (1.2 and 2.1
+  with the reference carried as it was), 0.2 and 0.4 six bars on; a highpass at 1 kHz
+  that was already there, when another node in front of the glue is turned in the break,
+  1.0 and 1.45; behind a feedback echo with silence between the hits, 0.2 to 0.55 and
+  0.3 to 0.7 for ten seconds. So: up to about 1 dB short at `50%` and 1.5 at `100%` for
+  some bars (the reference comes back at 4.3 dB every 20 s), never a step, and in the
+  groove at most 0.9 dB more on the hit after the edit. To avoid it, edit such a chain
+  where the song is at its usual level, not in a break.
+
+Only an edit of the glue's own `hp=` makes it measure the song again from a cold start,
+keeping what it is taking (`hp=0` to `hp=120` on a kick loop at `50%`: the bar after the
+edit takes 2.70 dB at the most against 2.79 settled). The price of that one is the break:
+turn `hp=` while the song is quiet and the quiet part is the reference until the drop. It
+is turned down by what a steady sound takes (1.6 dB at `50%`, 4.6 at `100%`) and the
+first hit of the drop is held as the first hit after a quiet opening is. What a glue
+cannot tell is an edit further up, of a track or a bus that feeds the chain: that is the
+song getting louder or quieter, and a quieter song takes less until the reference comes
+down. A `mono`
 starts from nothing: the old chain plays on for the crossfade and rings out what its own
 `mono` holds, and the two add up to the filter that never stopped. A `glue` in a track's
 own chain does not carry over: an edited track is a new track, and its glue starts from a
@@ -502,10 +706,11 @@ Two ways to get ambience, usable together:
 - **Buses**: a `bus` with its own chain (`reverb { in > reverb(0.55) > out }`, or
   `room { in > hall(0.5) > out }` for the hall) that tracks route into with `out > reverb`. Use a bus when different tracks need different
   ambience, or to compress a group (`drums` above).
-- **Not inside an instrument**: a `hall()` (or a `reverb()`) in an `instrument` graph is one
+- **Not inside an instrument**: a `hall()` in an `instrument` graph is one
   reverb per voice -- sixteen halls made with the instrument, 3.4 MB of it whatever it
   plays, each sounding voice running its own -- and its tail is cut when the note's
-  envelope ends, since the voice ends there. Put it after the track's `out`, on a bus or
+  envelope ends, since the voice ends there. A `reverb()` there is the same shape on a
+  smaller scale (about 0.1 MB a voice, so no warning), with the same cut tail. Put it after the track's `out`, on a bus or
   on the send, where one reverb serves the whole part and the tail rings out.
 
 ## Scenes and arrangement
@@ -579,13 +784,33 @@ When the source is re-evaluated while playing (`tatum watch`, or the browser):
   drops it onto the grid rather than where it left off. This is what makes it affordable
   to keep a rig of voices loaded and bring them in one at a time, since `level` is an
   at-once edit while adding a track to a scene is a hot-swap. A track that feeds the
-  sidechain is exempt: a ghost kick at `level 0` still ducks the mix.
+  sidechain is exempt: a ghost kick at `level 0` still ducks the mix. So is a track
+  with `choke`: it still cuts the track it names.
 - Anything else (pattern notes, which pattern a track plays, routing, sends, arp, module
   definitions, scenes) takes over on the next bar line. What did not change in the text
   keeps its state: instruments keep their voices, the global reverb and delay keep their
   tails, buses and master keep their chains, unchanged tracks keep their place in the
   pattern and their held notes. Only what disappeared from the text fades out, over
   12 ms. A swap to a song that sounds the same is sample-identical to not swapping.
+- The sends are four texts, and each keeps what it holds when its own text is the same:
+  the `reverb` line, the `delay` line, the `reverb_return` chain and the `delay_return`
+  chain. An edit to one leaves the other three alone: a new `reverb size=` does not stop
+  the delay's echoes.
+  - An edit to the `reverb` line keeps the tail too: the reverb that is sounding takes
+    the new `size`, `damp`, `low` and `mod`, gliding there in a tenth of a second. A new
+    `predelay` crosses over 30 ms with every sound given once: a longer one opens its gap,
+    a shorter one lets the old place finish what the new one is already past.
+  - An edit to the `delay` line starts the delay empty: its echoes stop at the bar.
+  - An edited return chain is a new chain with its filters at rest, and what feeds it
+    starts with it: an edit to `reverb_return` starts the reverb empty, an edit to
+    `delay_return` the delay. (A tail arriving at full level in a filter at rest is a
+    step.)
+  - A scene that starts frozen (`reverb_freeze = 1`) on the bar of the swap holds the
+    tail it is given only when the `reverb` line is the same. Under a different
+    `reverb` line it starts from its own reverb, which has heard next to nothing yet: the
+    freeze holds what its own settings make, not the tail of the ones before. In a
+    set, that is a step whose rig has another `reverb` line and whose first scene is
+    frozen.
 - Two saves inside one bar are fine: a value edit made while a swap is queued lands on
   the engine that takes over.
 
@@ -1205,6 +1430,8 @@ instrument pluck {
 }
 ```
 
+A node's name (`as name`) cannot be a word the language keeps: a keyword (`level`, `pan`, `velocity`, `track`, `as`...), a drum letter (`x`, `X`, `o`, `g`: one can be written after `as`, but nothing can be wired to it), anything that reads as a note (`c3`) or a repeat (`x4`). It is an error that says so and suggests another name.
+
 Several connections into one node add up there: `a > out` and `b > out` on two lines
 play both, the same as `a > mix`, `b > mix`, `mix > out`, and two oscillators wired into
 one filter or one envelope both go through it. `mix` is still the way to say it when the
@@ -1219,8 +1446,8 @@ phaser(0.5, bars=4) as ph`, `vowel(a, o, bars=2)`, `capture`, beside the filters
 `saturate`, `chorus` and the rest. Inside an instrument it is one per voice, it starts
 again with each note, and it has one channel, as a voice has: the stereo ones play their
 left side. A sweep written in bars (`phaser(0.5, bars=4)`) follows the song's tempo there
-as in a chain, starting from the top with each note; a filter's `lfo_bars=` does not yet
-inside an instrument, where it sweeps at 0.25 Hz at any tempo (write `lfo_hz=`). So `autopan` and `panenv`, which only move a sound between left and right,
+as in a chain, starting from the top with each note, and so does a filter's `lfo_bars=`.
+So `autopan` and `panenv`, which only move a sound between left and right,
 pass it through untouched there, and `autowah` holds its filter where it starts instead
 of following the level; those three belong after the track's `out`, where an effect is
 one for the whole track, in stereo.
@@ -1359,6 +1586,17 @@ them with their parentheses (`rand()`), so a node or a track called `dust` stays
   The stream lasts as long as the note, and the note as long as its envelope: a dust
   with no `adsr` or `perc` after it plays nothing, and `tatum check` says so.
 
+What each of the three draws comes from its own name (`as tide`) and the instrument's,
+not from where it stands among the nodes: add a node, take one out or move one, and
+every `rand`, `wander` and `dust` that has a name plays what it played. Rename it, or
+the instrument, and it draws other values of the same kind. One written without a name
+(`wander(3hz, 1) > filt.cutoff`) is told from the others by its kind and which of the
+unnamed ones of that kind it is, so only another unnamed node of the same kind before
+it moves it. A `noise` is told apart by which of the instrument's noises it is, and the
+slow drift of an oscillator's pitch by which of its oscillators: one more `noise` or
+`osc` declared before gives the later ones another stream of the same noise or drift,
+and no other node does.
+
 Three ports go with them. `rate` on an `lfo` or a `dust` is octaves on top of its own
 rate, so `wander(0.3hz, 1) > d.rate` makes a dust come in swells, between half and twice
 its density; a dust stays between 0.01 and 2000 impulses a second whatever comes in. `draw` on a `rand` draws a new value each time what comes in rises through
@@ -1487,7 +1725,10 @@ card `n mod 8`, so a line of single notes is not always the same voice and a fou
 chord is four different ones; a `keys` or `fm` voice is its own card. The eight are
 spread over the whole span rather than left to chance, so eight voices never land on
 one tuning. What a card is comes from the instrument's name: two instruments written
-alike are not out of tune the same way, and a song renders the same every time.
+alike are not out of tune the same way, and a song renders the same every time. What
+is one oscillator's, envelope's or filter's own on a card comes from that node's name
+as well, as the random sources' values do: a node added to the graph leaves the tuning
+of the others where it was.
 
 *Over time.* The walks are slow -- smooth stretches of 0.6 to 2.4 s, nothing in them
 faster than about once a second -- and each voice takes its own, starting somewhere
@@ -1796,8 +2037,9 @@ only more than eight steals inside one 4 ms fade cut one, the quietest. A tail l
 notes apart still ends early: `hat(decay=...)` over 960 ms on sixteenths at 125 BPM,
 `tom(release=5000ms)` or `snare(wires=3000ms)` on quarter notes, a pad with a 2 s release
 under a run of sixteenths; it ends in a fade instead of a step. (A drum node is never
-"releasing", so there the oldest hit goes.) There is no choke: an open hat is not cut by
-the closed one after it.
+"releasing", so there the oldest hit goes.) An open hat is cut by the closed one after
+it only when the closed hat's track says so: `choke <track>`, under Tracks, which uses
+this same fade.
 
 A note struck again while its last strike is still releasing takes a new voice, and the
 old one keeps releasing under it, as a key struck again does: `C3 C3 C3 C3 - - - -` on a
@@ -1828,6 +2070,11 @@ module keys cloud { voice_mode poly detune 0.45 chorus_mix 0.6 attack 1.0 releas
 track pad { play voicings using cloud level 0.15 reverb_send 0.4 sidechain 0.5
             out > highpass(300, 0.05) > lowpass(3200, 0.05, lfo_bars=16, lfo_depth=1200) > autopan(0.3, bars=8) > master }
 ```
+
+On a tail this long the two ends are the reverb's to set: `damp` is how dark it is (at
+`damp=0.25` the highs last half as long as the middle; `damp=0.7` leaves a fifth), and
+`low=40%` lets the lows go first, so fifteen seconds of tail do not pile up under the
+bass.
 
 **The resampled cloud, without resampling.** Play the voicings into a big reverb for a
 scene, then freeze it: the next scene keeps the tail as a texture with nothing feeding it.
@@ -1970,6 +2217,12 @@ never moves" instead of only "this parses". Each one came from a real session.
 | `bare_number` | a module parameter with a unit (Hz, ms, semitones, ratio) is written as a plain number | the number is where the knob sits, not what it does: `cutoff 0.1` says nothing a reader can hear. `tatum fmt --units` rewrites them all |
 | `master_limiter` | the master chain has a `limiter` | it is left out: the engine limits every song on its true peak, after the gain that levels it, so a limiter before that gain would limit a level that is about to change |
 | `chorus_beats` | a voice whose notes are **all** above ~530 Hz goes through `chorus_mix`, counting the octaves an `arp` lifts them by | a chorus reads a delay line whose length is moving, which resamples: the copy comes out detuned by about ±3.8%, and it then beats against the dry signal at `f × 0.038`. That is 3 Hz on a low E and 42 Hz on a C#6, and past about 20 Hz the ear stops hearing two tones and starts hearing roughness — which on a clean tone is indistinguishable from distortion. Chord tops are exempt, because the beat is buried under the notes below them — but **not** when an `arp` is playing them, since an arp sounds them one at a time and there is nothing underneath. A non-poly `keys` voice is exempt too: its chorus never runs |
+| `delay_too_long` | a `delay(...)` whose division, at the slowest tempo the song can play (its `tempo`, a scene's, the bottom of a tempo knob), is longer than its line: 4 s in a chain, 2 s inside an instrument | the division is halved until it fits, so `delay(1/1)` at 40 BPM plays as a half note: on the grid, but not what was written. A warning and not an error because the slowest tempo is often the bottom of a knob nobody turns that far |
+
+| `chorus_beats` | a voice whose notes are **all** above ~530 Hz goes through `chorus_mix`, counting the octaves an `arp` lifts them by | a chorus reads a delay line whose length is moving, which resamples: the copy comes out detuned by about ±3.8%, and it then beats against the dry signal at `f × 0.038`. That is 3 Hz on a low E and 42 Hz on a C#6, and past about 20 Hz the ear stops hearing two tones and starts hearing roughness — which on a clean tone is indistinguishable from distortion. Chord tops are exempt, because the beat is buried under the notes below them — but **not** when an `arp` is playing them, since an arp sounds them one at a time and there is nothing underneath. A non-poly `keys` voice is exempt too: its chorus never runs. A `chorus(...)` in the track's chain is judged by its own `rate=` and `depth=`: at 0.5 Hz and 1.85 ms the copy is 0.6% off and nothing up to 3.4 kHz is flagged |
+| `chord_or_note` | a pattern writes a bare token that is a chord symbol and also a note of the top octaves (`E7`, `G7`, `Eb9`: octave 7, or 9 up to G9), has no other chord symbol, and has plain notes beside it | the language reads it as the chord, from octave 3, so `E7` meant as the note plays a four-note chord from octave 3 instead. Write `[E7]` for the note, `E7/3` for the chord |
+| `hall_in_instrument` | an `instrument` graph has a `hall` | the graph is built once per voice: one reverb each (about 3.4 MB each at 44.1 kHz), and its tail is cut when the note's envelope ends. Use `reverb_send` or a track chain after `out` |
+| `capture_in_instrument` | an `instrument` graph has a `capture` | one recording window per voice: `capture(2)` at 120 BPM is 22.6 MB for the instrument, and every note clears its own. Put it on the track's chain or a bus |
 | `unused_module` / `unused_pattern` | defined but never played | usually a typo in a `using` or `play` name. A file with no `arrange` is a rig rather than a song, so three or more unplayed patterns come as one line: there they are the palette, not a mistake |
 | `bass_into_compressor` | the master chain boosts `eq(low=)` by 3 dB or more **before** a `compressor` | below 200 Hz a mix is mostly kick, so the shelf feeds the compressor's detector the kick and the compressor ducks the whole song once a beat. It sounds like a compressor working, which is why nobody goes looking. Move the `eq` after the `compressor` |
 | `makeup_at_the_ceiling` | a `compressor` asks for `makeup` within 5% of its 4.0 maximum (+12 dB) | the knob stops there, so turning it further does nothing — and the reflex when the mix is still quiet is to turn it further. Raise the levels feeding it instead; `level` reaches 4.0 too |

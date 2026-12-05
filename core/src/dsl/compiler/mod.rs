@@ -198,6 +198,35 @@ pub fn compile(song: &Song) -> CompileResult<CompiledSong> {
         }
     }
 
+    // 4c. `choke <track>` names a track of the song, and both ends play an
+    // `instrument`: a kit's open hat is already cut by its closed one, and
+    // the other modules have nothing that fades a voice where it is.
+    for t in &song.tracks {
+        let Some(target) = &t.choke else { continue };
+        let Some(other) = song.tracks.iter().find(|o| &o.name == target) else {
+            errors.push(CompileError::new(format!(
+                "track '{}': choke '{}' names no track (tracks: {})",
+                t.name,
+                target,
+                song.tracks.iter().map(|o| o.name.as_str()).collect::<Vec<_>>().join(", ")
+            )));
+            continue;
+        };
+        for end in [t, other] {
+            let graph = instrument_names
+                .iter()
+                .position(|n| n == &end.using_instrument)
+                .is_none_or(|i| instruments[i].as_graph().is_some());
+            if !graph {
+                errors.push(CompileError::new(format!(
+                    "track '{}': choke '{}' needs both tracks to play an `instrument`, and '{}' plays the module '{}'. A `beats` kit needs none: its `hat` already cuts its `openhat`",
+                    t.name, target, end.name, end.using_instrument
+                )));
+                break;
+            }
+        }
+    }
+
     // 5. Compile master. A `limiter` in it is left out: the engine's output
     // stage limits every song on its true peak, after it and after the gain
     // that levels the song, so one here could only limit a level that is
@@ -304,15 +333,22 @@ pub fn compile(song: &Song) -> CompileResult<CompiledSong> {
             .iter()
             .map(|a| CompiledAutomation { target: a.target.clone(), keyframes: a.keyframes.clone(), over: a.over })
             .collect(),
-        slowest_tempo: song
-            .midi
-            .iter()
-            .filter(|m| m.target.trim() == "tempo")
-            .map(|m| match &m.range {
-                Some(ends) => ends.iter().map(|e| e.value).fold(f32::MAX, f32::min),
-                None => 60.0,
-            })
-            .fold(slowest_tempo, f32::min)
-            .max(20.0),
+        slowest_tempo: self::slowest_tempo(song),
     })
+}
+
+/// The slowest tempo a song can be played at: its own, its scenes', and the
+/// bottom of any knob on `tempo` (60 BPM for a knob with no range). Never
+/// under 20 BPM, the slowest the engine plays.
+pub fn slowest_tempo(song: &Song) -> f32 {
+    let written = song.scenes.iter().filter_map(|s| s.tempo).fold(song.globals.tempo, f32::min);
+    song.midi
+        .iter()
+        .filter(|m| m.target.trim() == "tempo")
+        .map(|m| match &m.range {
+            Some(ends) => ends.iter().map(|e| e.value).fold(f32::MAX, f32::min),
+            None => 60.0,
+        })
+        .fold(written, f32::min)
+        .max(20.0)
 }
