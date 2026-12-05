@@ -128,4 +128,6 @@ fn what_does_not_fit_is_the_division_with_its_offset() {
     assert_eq!(warned("1/1, 0.5"), None);
     let message = warned("1/1, 0.5, offset=1%").expect("a warning");
     assert!(message.contains("offset=1%") && message.contains("4.04 s") && message.contains("2.02 s"), "{message}");
+    let message = warned("1/1, 0.5, offset=1.1%").expect("a warning");
+    assert!(message.contains("delay(1/1, offset=1.1%)"), "{message}");
 }

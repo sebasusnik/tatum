@@ -69,8 +69,9 @@ pub struct GraphTemplate {
     /// Per node, one bit per [`port`] something is wired into; 0 for a node
     /// that only takes audio, which is then processed exactly as before ports.
     pub mod_masks: [u16; MAX_GRAPH_NODES],
-    /// One bit per node that has to be told each note's number and moment:
-    /// `rand`, `wander`, `dust`. 0 for a graph without them.
+    /// One bit per node that has to be told each note's number, moment and
+    /// velocity: `rand`, `wander`, `dust`, `tape`, `vel`, an `lfo` with
+    /// `bars=`. 0 for a graph without them.
     pub random_mask: u32,
     /// One bit per node whose sweep is written in bars and has to be told
     /// the tempo: a `phaser`, `vowel` or `autopan` with `bars=`. 0 for a

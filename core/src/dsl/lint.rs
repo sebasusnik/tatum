@@ -755,7 +755,9 @@ pub fn lint_song(song: &Song) -> Vec<Lint> {
             continue;
         }
         let plays = crate::effects::delay::fitted_seconds(division, slowest, longest);
-        let off = if offset != 0.0 { format!(", offset={}%", offset * 100.0) } else { String::new() };
+        // To a tenth of a percent, as it is written.
+        let percent = crate::math::floor(offset * 1000.0 + 0.5) / 10.0;
+        let off = if offset != 0.0 { format!(", offset={percent}%") } else { String::new() };
         let message = format!(
             "{owner}: delay({num}/{den}{off}) is {asked:.2} s at {slowest:.0} BPM, the slowest this song can play, and its line holds {longest:.0} s: it plays {plays:.2} s there, the division halved until it fits"
         );
