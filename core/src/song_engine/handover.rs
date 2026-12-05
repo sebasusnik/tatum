@@ -149,6 +149,12 @@ impl SongEngine {
     /// their place in the pattern and their held notes. Everything moves with
     /// `mem::swap`, so this allocates nothing. Call after `start_before_bar`.
     pub fn inherit_from(&mut self, old: &mut SongEngine, map: &crate::live::Inherit, until: usize) {
+        // What `old` left for the top of its next period -- glides to
+        // settle, a lane's value to give its instruments -- is done now:
+        // this engine takes the state over as a finished block leaves it.
+        if old.running {
+            old.start_period();
+        }
         // Old tracks nobody continues release their notes now, on the old
         // instruments, before an instrument moves over with a note that no
         // track in the new engine would ever release.

@@ -223,7 +223,7 @@ impl SongEngine {
     /// one starts: the glides that got where they were going stop there, the
     /// tracks that put out nothing are counted, a fade that ran out is over,
     /// and the lanes that reach an instrument or a chain move them.
-    fn start_period(&mut self) {
+    pub(super) fn start_period(&mut self) {
         for ti in 0..self.tracks.len() {
             // Count the periods each idle track has put out nothing, for
             // `at_rest`.
