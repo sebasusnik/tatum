@@ -739,6 +739,7 @@ pub(super) fn node_def_to_spec(
                 resonance: res,
                 morph: morph.unwrap_or(0.0),
                 bandpass,
+                ring: named_param(&node.params, "ring").unwrap_or(0.0),
                 env_attack: ea,
                 env_decay: ed,
                 env_sustain: es,

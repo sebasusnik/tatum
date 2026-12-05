@@ -163,6 +163,7 @@ const FILTER_ENV: &[Arg] = &[
 ];
 const SVF_NAMED: &[Arg] = &[
     arg!("morph", 0.0, 1.0, 0.0, "mode: 0 lowpass, 0.5 notch, 1 highpass, crossfaded in between"),
+    arg!("ring", 0.0, 500.0, 0.0, "ms the filter's own ringing takes to fall 60 dB once it is struck, in place of `resonance` (which is then not read): `ring=145ms`. The same time wherever the cutoff is and goes, and at any sample rate; resonance 1 is 44 ms at 1 kHz and 22 ms at 2 kHz. Never shorter than the filter rings at resonance 0. 0 leaves the resonance in charge"),
     arg!("ea", 0.0, 10.0, 0.005, "envelope attack, seconds"),
     arg!("ed", 0.0, 10.0, 0.2, "envelope decay, seconds"),
     arg!("es", 0.0, 1.0, 0.0, "envelope sustain level"),

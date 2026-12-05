@@ -305,6 +305,8 @@ pub enum NodeSpec {
         resonance: f32,
         morph: f32,
         bandpass: bool,
+        /// `ring=`, ms: the ring asked for in place of the resonance; 0, none.
+        ring: f32,
         env_attack: f32,
         env_decay: f32,
         env_sustain: f32,
@@ -699,6 +701,7 @@ impl NodeSpec {
                 resonance,
                 morph,
                 bandpass,
+                ring,
                 env_attack,
                 env_decay,
                 env_sustain,
@@ -708,8 +711,10 @@ impl NodeSpec {
             } => {
                 let mut f = SvfFilter::new(SAMPLE_RATE);
                 f.set_params(cutoff, resonance);
+                f.set_ring(ring * 0.001);
                 let mut fr = SvfFilter::new(SAMPLE_RATE);
                 fr.set_params(cutoff, resonance);
+                fr.set_ring(ring * 0.001);
                 let mut env = Envelope::new(SAMPLE_RATE);
                 env.set_adsr(env_attack, env_decay, env_sustain, env_release);
                 NodeKind::Svf(ModSvf {

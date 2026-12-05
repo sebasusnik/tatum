@@ -430,6 +430,9 @@ impl LadderFilter {
 
 // ─── State-variable filter (SEM-style multimode, 12 dB) ───
 
+/// 60 dB, in nepers.
+const LN_1000: f32 = 6.907_755;
+
 /// A two-pole state-variable filter in the trapezoidal (zero-delay feedback)
 /// form, with its lowpass, bandpass and highpass taken from one pair of
 /// integrators. The Oberheim SEM is this circuit: one knob crossfades the
@@ -449,8 +452,14 @@ pub struct SvfFilter {
     k: f32,
     cutoff: f32,
     resonance: f32,
+    /// `ring=`: what the pole radius has to be for the ring asked for, as
+    /// `tanh(ln(1000) / samples)`; 0 when the resonance is in charge.
+    ring: f32,
     sample_rate: f32,
 }
+
+/// The longest `ring=`, in seconds.
+pub const SVF_RING_MAX: f32 = 0.5;
 
 /// The top of the svf's resonance: Q = 0.5 + 19.5 r, 20 at the most, a ring
 /// of 44 ms at 1 kHz. It stops there and does not sing by itself: for a
@@ -477,6 +486,7 @@ impl SvfFilter {
             k: 2.0,
             cutoff: 10000.0,
             resonance: 0.0,
+            ring: 0.0,
             sample_rate,
         };
         f.recalc();
@@ -497,13 +507,39 @@ impl SvfFilter {
         self.recalc();
     }
 
+    /// Ask for the ring itself: the seconds the filter's own ringing takes
+    /// to fall 60 dB once it is struck, wherever the cutoff is and goes, in
+    /// place of the resonance. Up to [`SVF_RING_MAX`]; 0 gives the
+    /// resonance back its say.
+    ///
+    /// The poles of this filter sit at a radius `r` with
+    /// `atanh(k sin(2w) / 2) = -ln r` (`w = pi fc / fs`), exactly, the
+    /// bilinear warp included, so the damping for a ring of `n` samples is
+    /// `k = 2 tanh(ln(1000) / n) / sin(2w)`, worked out again with every
+    /// cutoff. It is never over 2, the damping of resonance 0: a ring
+    /// shorter than the filter's flattest (2.2 cycles of the cutoff at Q
+    /// 0.5) plays as that. The radius is under 1 for any ring, so it dies.
+    pub fn set_ring(&mut self, seconds: f32) {
+        self.ring = if seconds > 0.0 {
+            math::tanh(LN_1000 / (seconds.min(SVF_RING_MAX) * self.sample_rate))
+        } else {
+            0.0
+        };
+        self.recalc();
+    }
+
     fn recalc(&mut self) {
         // g = tan(pi * fc / fs), with the cosine written as the biquad writes
         // it, 1 - 2 sin²(w/2), so a low cutoff reads true off the sine table.
         let w = math::PI * self.cutoff / self.sample_rate;
         let half = math::sin(w * 0.5);
-        let g = math::sin(w) / (1.0 - 2.0 * half * half);
-        self.k = 1.0 / (0.5 + self.resonance * 19.5);
+        let (sin, cos) = (math::sin(w), 1.0 - 2.0 * half * half);
+        let g = sin / cos;
+        self.k = if self.ring > 0.0 {
+            (self.ring / (sin * cos).max(1e-6)).min(2.0)
+        } else {
+            1.0 / (0.5 + self.resonance * 19.5)
+        };
         self.a1 = 1.0 / (1.0 + g * (g + self.k));
         self.a2 = g * self.a1;
         self.a3 = g * self.a2;
