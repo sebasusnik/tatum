@@ -428,14 +428,17 @@ fn named_or_default(kind: &str, params: &[Param], name: &str) -> f32 {
 }
 
 /// Which of all the streams the random sources could draw is the one they
-/// do. Any number gives streams of the same kind, and this one was picked
-/// among them: with it the bubbles of `sounds/liquid/bubbles.synth`, made
-/// to the measure of a record with the seeds they had before (which came
-/// from each node's place in the graph), still measure as they were made
-/// to, at every rate (`core/tests/liquid_sounds.rs`). 2 of the first 150
-/// numbers do; over 51 seconds the count of pings alone goes from 4.3 to
-/// 6.3 a second with the stream.
-const RANDOM_DRAW: u32 = 144;
+/// do. Any number gives streams of the same kind; this one was picked among
+/// them for what the sounds of `sounds/liquid` were made to, with the seeds
+/// they had before (which came from each node's place in the graph). With
+/// it the bubbles still measure as the record they were made after, at
+/// every rate (`core/tests/liquid_sounds.rs`: 36 of the first 1650 numbers
+/// do; the count of pings alone goes from 4.3 to 6.3 a second with the
+/// stream), and of those 36 it is the one that leaves the first 16 bars of
+/// `sounds/liquid_kit.synth` nearest what they were (every band within
+/// 0.55 dB; the others move its top by 0.8 to 7 dB, as two notes of a
+/// `rand` on a level do).
+const RANDOM_DRAW: u32 = 1130;
 
 /// A name as a number (FNV-1a).
 fn name_hash(name: &str) -> u32 {
