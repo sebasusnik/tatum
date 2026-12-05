@@ -205,18 +205,37 @@ fn a_division_too_long_for_its_line_plays_halved_and_never_off_the_grid() {
     node.set_bpm(60.0);
     assert_eq!(repeats(&mut node, 2.1)[0].0, samples(VOICE_MAX_SECONDS));
 
-    // A tempo under the slowest the song declared (set by hand): the line
-    // was made for 120 BPM with a fifth to spare, and the echo stays in it.
+    // A tempo under the slowest the song declared (an edit of the tempo
+    // line, a set's ramp, a tempo set by hand): the line is the same four
+    // seconds whatever the song was built at, so the division plays whole
+    // wherever a song written at that tempo would play it whole.
     let mut node = in_chain(spec_of("1/4, 0.5"), 120.0, 120.0);
-    node.set_bpm(110.0);
-    assert_eq!(repeats(&mut node, 0.6)[0].0, samples(240.0 / 110.0 / 4.0));
-    node.reset();
-    node.set_bpm(60.0);
-    // A quarter at 60 is a second, the line holds 0.6: an eighth, half a second.
-    assert_eq!(repeats(&mut node, 0.6)[0].0, samples(0.5));
-    node.reset();
-    node.set_bpm(20.0);
-    assert_eq!(repeats(&mut node, 0.6)[0].0, samples(0.375));
+    for bpm in [110.0, 90.0, 60.0, 20.0] {
+        node.reset();
+        node.set_bpm(bpm);
+        let quarter = 240.0 / bpm / 4.0;
+        assert_eq!(repeats(&mut node, quarter + 0.1)[0].0, samples(quarter), "a quarter at {bpm} BPM");
+    }
+    // And is halved only over the four seconds: a whole note at 59 BPM.
+    let mut node = in_chain(spec_of("1/1, 0.5"), 120.0, 59.0);
+    assert_eq!(repeats(&mut node, 2.1)[0].0, samples(240.0 / 59.0 / 2.0));
+}
+
+/// The tempo a chain delay is made at does not size its line: built for a
+/// fast song or a slow one, it plays the same at the tempo it is then told.
+#[test]
+fn a_chain_delay_plays_the_same_whatever_tempo_it_was_built_at() {
+    for div in ["1/8", "1/4", "3/16", "1/1"] {
+        let NodeSpec::Delay { sync_div, .. } = spec_of(div) else { panic!("not a delay") };
+        for bpm in [20.0, 59.0, 90.0, 120.0, 174.0] {
+            let want = fitted_seconds(sync_div, bpm, CHAIN_MAX_SECONDS);
+            for built_at in [20.0, 100.0, 150.0, 999.0] {
+                let mut node = in_chain(spec_of(div), built_at, bpm);
+                let got = repeats(&mut node, want + 0.05);
+                assert_eq!(got[0].0, samples(want), "delay({div}) built at {built_at}, played at {bpm} BPM");
+            }
+        }
+    }
 }
 
 #[test]

@@ -466,14 +466,33 @@ does without them.
 `delay(3/16, 0.6, damp=50%, low=30%, drive=2, wow=20%)` is a dub echo.
 
 A line holds 4 seconds in a chain (a whole note at 60 BPM) and 2 inside an
-instrument, and only as much as its division needs at the song's slowest
-tempo, with a fifth to spare. A division longer than its line at the tempo it
-is played at is halved until it fits, so it stays on the grid: `1/1` at 50 BPM
-plays as `1/2`. `tatum check` says so (`delay_too_long`) when the song's
-slowest tempo asks for it. A tempo set by hand more than a sixth under the
-slowest the text declares halves the time the same way. When the tempo moves
-the time moves at once, with what is in the line: a change of tempo under a
-ringing echo is heard as a jump in it.
+instrument, the same for every delay whatever its division and whatever tempo
+the song is written at. A division longer than its line at the tempo playing
+is halved until it fits, so it stays on the grid: in a chain `1/1` at 50 BPM
+plays as `1/2`; inside an instrument `1/1` under 120 BPM does. That is the
+only time it is halved, and it is the same in a render and live: after an
+edit of the `tempo` line, through the tempo ramp or the blend between two
+steps of a set, under a tempo knob. `tatum check` says so (`delay_too_long`)
+when the slowest tempo the song declares (its `tempo`, a scene's, the bottom
+of a tempo knob) asks for it. When the tempo moves the time moves at once,
+with what is in the line: a change of tempo under a ringing echo is heard as
+a jump in it, and a tempo ramp as a run of small ones.
+
+What it costs in memory, at 44.1 kHz (two channels of 4-byte samples; at
+32 kHz and 22.05 kHz the same seconds are 0.73 and 0.5 of it):
+
+| where | line | memory |
+|-------|------|--------|
+| in a chain (track, bus, master, a return) | 4 s | 1.4 MB for each `delay(...)` (1.0 MB at 32 kHz, 0.7 MB at 22.05 kHz) |
+| inside an `instrument` | 2 s for each voice | 0.7 MB a voice, and 16 voices for each track that plays the instrument: 11.3 MB a track (8.2 MB at 32 kHz, 5.6 MB at 22.05 kHz) |
+
+Inside an instrument a note that starts also clears its voice's line (0.7 MB
+written on every note). Use it there when each note needs its own echo that
+dies with it; for an echo over a part, one delay on the track's chain or on a
+bus is an eighth of the memory and nothing per note. A song meant for a
+microcontroller (the 512 KB of "a simple song") has room for neither: the
+send's delay (the top-level `delay` line) is the small one, its line cut to
+a quarter note at the song's slowest tempo.
 
 ### Finishing the master
 

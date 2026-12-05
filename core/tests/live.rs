@@ -828,3 +828,74 @@ fn writing_type_hall_on_a_playing_song_changes_nothing() {
     let (l, r, _) = render_live(WASH, &[(2 * BAR + 100, &edited)], 6);
     assert_identical(&reference, &(l, r), "type=hall added");
 }
+
+/// One hat a bar, heard as it is and through a bus that is only a
+/// `delay(1/8)` with no feedback: each bar is the hat and one echo of it.
+fn echoed(tempo: u32) -> String {
+    format!(
+        "tempo {tempo}\nmodule beats kit {{ hihat_level 1.0 hihat_decay 0.02 }}\n\
+         pattern b {{ hat: X - - - - - - - - - - - - - - - }}\n\
+         bus echo\necho {{ in > delay(1/8, 0) > master }}\n\
+         track dry {{ play b using kit out > master }}\n\
+         track wet {{ play b using kit out > echo }}\n"
+    )
+}
+
+/// How long after each hat its echo comes, in seconds, for every hat from
+/// `from` on: the gaps between bursts that are under half a second (the
+/// next hat is a bar away).
+fn echo_gaps(l: &[f32], from: usize) -> Vec<f32> {
+    let peak = l.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+    assert!(peak > 0.0, "rendered silence");
+    let quiet = (SAMPLE_RATE * 0.03) as usize;
+    let mut starts = Vec::new();
+    let mut last_loud: Option<usize> = None;
+    for (i, s) in l.iter().enumerate() {
+        if s.abs() > peak * 0.1 {
+            if last_loud.is_none_or(|p| i - p > quiet) {
+                starts.push(i);
+            }
+            last_loud = Some(i);
+        }
+    }
+    starts
+        .windows(2)
+        .filter(|w| w[0] >= from)
+        .map(|w| (w[1] - w[0]) as f32 / SAMPLE_RATE)
+        .filter(|gap| *gap < 0.5)
+        .collect()
+}
+
+/// The `tempo` line edited down while the song plays: a chain delay plays
+/// the division it is written with at the new tempo, as a render of the
+/// edited text does. Its line was cut to the tempo the engine was built at
+/// (an eighth at 120 BPM and a fifth to spare, 0.3 s), an eighth at 90 is a
+/// third of a second, and so it played a sixteenth for the rest of the
+/// session. Both ways the edit can arrive: as a value on the engine that
+/// plays, and with something else changed, on a new engine that takes the
+/// bus over from the old one because the bus's own text is the same.
+#[test]
+fn a_tempo_edited_down_live_keeps_the_delay_its_division() {
+    let offline = SongEngine::from_source(&echoed(90)).unwrap().render(3).0;
+    let rendered = echo_gaps(&offline, 0);
+    assert!(rendered.len() >= 2, "{rendered:?}");
+    let eighth = 240.0 / 90.0 / 8.0;
+    assert!(rendered.iter().all(|g| (g - eighth).abs() < 0.002), "a render at 90 BPM: {rendered:?}");
+
+    let slower = echoed(90);
+    let slower_and_more = with_unused_pattern(&slower);
+    for (what, edit) in [("the tempo line alone", &slower), ("the tempo and a pattern", &slower_and_more)] {
+        let (l, _, _) = render_live(&echoed(120), &[(BAR + BAR / 2, edit)], 10);
+        // From two bars after the edit: the echo of the bar it fell in is
+        // not what is asked about.
+        let live = echo_gaps(&l, 4 * BAR);
+        assert!(live.len() >= 2, "{what}: {live:?}");
+        for gap in &live {
+            assert!(
+                (gap - rendered[0]).abs() < 0.002,
+                "{what}: live the echo is {gap} s after the hat, and a render of the same text has it at {} s ({live:?})",
+                rendered[0]
+            );
+        }
+    }
+}

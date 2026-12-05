@@ -696,6 +696,169 @@ track bass  { play line using acid out > master }
         assert!((tempos[8] - 128.0).abs() < 0.01, "{tempos:?}");
     }
 
+    /// A two-step set for the ear of a test: a hat every half bar, and in
+    /// the step that has `echo` a bus that is only `delay(1/8)` with no
+    /// feedback, so each hat is followed by one echo of it. The step
+    /// without it plays the hat alone, or nothing at all (`silent`).
+    fn echo_step(tempo: u32, echo: bool, silent: bool) -> String {
+        let level = if silent { "level 0" } else { "" };
+        let mut src = format!(
+            "tempo {tempo}\nmodule beats kit {{ hihat_level 1.0 hihat_decay 0.02 }}\n\
+             pattern b {{ hat: X - - - - - - - X - - - - - - - }}\n\
+             track dry {{ play b using kit {level} out > master }}\n"
+        );
+        if echo {
+            src += "bus echo\necho { in > delay(1/8, 0) > master }\ntrack wet { play b using kit out > echo }\n";
+        }
+        src
+    }
+
+    /// Plays the two steps, asking for the second in bar 2, so that it lands
+    /// on bar 5. Returns the left channel from the landing on, and the tempo
+    /// at every sample of it.
+    fn hear_the_move(first: &str, second: &str, ramp_bars: f32, blend_bars: f32, bars: usize) -> (Vec<f32>, Vec<f32>) {
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("tatum-setnav-echo-{}-{}", std::process::id(), n));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("01.synth"), first).unwrap();
+        std::fs::write(dir.join("02.synth"), second).unwrap();
+        let mut nav = SetNav::new(crate::set::load(&dir, 32).unwrap(), 4, ramp_bars);
+        nav.blend_bars = blend_bars;
+
+        let mut planner = LivePlanner::new();
+        let mut player = LivePlayer::new();
+        let text = Source::load(&nav.path()).unwrap();
+        player.apply(planner.plan(&text.text, player.generation()).unwrap());
+        player.start();
+        let (mut l, mut r) = ([0.0f32; BLOCK_SIZE], [0.0f32; BLOCK_SIZE]);
+        let (mut heard, mut tempos) = (Vec::new(), Vec::new());
+        let (mut rendered, mut asked, mut landed) = (0usize, false, false);
+        while player.engine().unwrap().current_bar() < bars {
+            let now = rendered as f32 / SAMPLE_RATE;
+            let e = player.engine().unwrap();
+            let (bar, tempo) = (e.current_bar(), e.tempo());
+            if bar == 1 && !asked {
+                asked = true;
+                nav.ask(Move::Next, bar);
+            }
+            let (plans, _) = nav.tick(bar, tempo, player.generation(), now, &mut planner);
+            for p in plans {
+                player.apply(p);
+            }
+            let tempo = player.engine().unwrap().tempo();
+            if player.process(&mut l, &mut r).is_some() {
+                nav.landed(player.generation(), now);
+                landed = true;
+                // The swap is somewhere inside this block; what is asked
+                // about starts well after it.
+            }
+            while player.take_retired().is_some() {}
+            if landed {
+                heard.extend_from_slice(&l);
+                tempos.extend(std::iter::repeat_n(tempo, BLOCK_SIZE));
+            }
+            rendered += BLOCK_SIZE;
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(landed, "the second step never came in");
+        (heard, tempos)
+    }
+
+    /// Each hat and how long after it its echo came: (where the hat is, in
+    /// samples, and the seconds to the next burst), for the bursts that have
+    /// another within 0.4 s (the next hat is half a bar away). Bursts are
+    /// found against the loudest of the second around them, so that a step
+    /// fading out under a blend is still read.
+    fn hats_and_echoes(l: &[f32]) -> Vec<(usize, f32)> {
+        let window = SAMPLE_RATE as usize;
+        let quiet = (SAMPLE_RATE * 0.03) as usize;
+        let mut starts = Vec::new();
+        let mut last_loud: Option<usize> = None;
+        for (chunk, part) in l.chunks(window).enumerate() {
+            let around =
+                &l[(chunk * window).saturating_sub(window / 2)..((chunk + 1) * window + window / 2).min(l.len())];
+            let peak = around.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+            if peak < 1e-3 {
+                continue;
+            }
+            for (k, s) in part.iter().enumerate() {
+                let i = chunk * window + k;
+                if s.abs() > peak * 0.2 {
+                    if last_loud.is_none_or(|p| i - p > quiet) {
+                        starts.push(i);
+                    }
+                    last_loud = Some(i);
+                }
+            }
+        }
+        starts.windows(2).map(|w| (w[0], (w[1] - w[0]) as f32 / SAMPLE_RATE)).filter(|(_, gap)| *gap < 0.4).collect()
+    }
+
+    /// Every echo is an eighth of the tempo that was playing while it was in
+    /// the line: no shorter than an eighth at the fastest tempo between the
+    /// hat and the echo, no longer than one at the slowest. A halved echo (a
+    /// sixteenth) is far outside that.
+    fn assert_eighths(what: &str, heard: &[f32], tempos: &[f32], at_least: usize) -> Vec<f32> {
+        let pairs = hats_and_echoes(heard);
+        assert!(pairs.len() >= at_least, "{what}: only {} hats with an echo: {pairs:?}", pairs.len());
+        for &(at, gap) in &pairs {
+            let until = (at + (gap * SAMPLE_RATE) as usize).min(tempos.len() - 1);
+            let during = &tempos[at..=until];
+            let fastest = during.iter().fold(f32::MIN, |m, t| m.max(*t));
+            let slowest = during.iter().fold(f32::MAX, |m, t| m.min(*t));
+            assert!(
+                gap > 30.0 / fastest - 0.004 && gap < 30.0 / slowest + 0.004,
+                "{what}: {:.2} s in, at {slowest:.1} to {fastest:.1} BPM, the echo is {gap:.4} s after its hat; an eighth is {:.4} to {:.4} s. All: {pairs:?}",
+                at as f32 / SAMPLE_RATE,
+                30.0 / fastest,
+                30.0 / slowest
+            );
+        }
+        pairs.iter().map(|p| p.1).collect()
+    }
+
+    /// A step comes in at the tempo of the one before it and walks to its
+    /// own. Its chain delay plays the written eighth all the way: the line
+    /// used to be cut to the step's own tempo (an eighth at 150 BPM and a
+    /// fifth more, 0.24 s), so at the 120 it came in at (0.25 s) it played a
+    /// sixteenth, and jumped to the eighth where the ramp passed 125 BPM.
+    #[test]
+    fn a_step_that_ramps_up_to_its_tempo_keeps_its_echo_whole() {
+        let (heard, tempos) = hear_the_move(&echo_step(120, false, false), &echo_step(150, true, false), 4.0, 0.0, 12);
+        assert!((tempos[0] - 120.0).abs() < 1.0 && (tempos[tempos.len() - 1] - 150.0).abs() < 0.01);
+        let gaps = assert_eighths("120 up to 150", &heard, &tempos, 10);
+        assert!((gaps[0] - 0.25).abs() < 0.01, "the first echo of the step: {gaps:?}");
+        assert!((gaps[gaps.len() - 1] - 0.2).abs() < 0.002, "{gaps:?}");
+    }
+
+    /// The other way the step comes in faster than it is written, which a
+    /// line cut to its own tempo held as well: here for the whole of the
+    /// rule, not because it ever failed.
+    #[test]
+    fn a_step_that_ramps_down_to_its_tempo_keeps_its_echo_whole() {
+        let (heard, tempos) = hear_the_move(&echo_step(150, false, false), &echo_step(120, true, false), 4.0, 0.0, 12);
+        assert!((tempos[0] - 150.0).abs() < 1.0 && (tempos[tempos.len() - 1] - 120.0).abs() < 0.01);
+        let gaps = assert_eighths("150 down to 120", &heard, &tempos, 10);
+        assert!((gaps[0] - 0.2).abs() < 0.01, "the first echo of the step: {gaps:?}");
+        assert!((gaps[gaps.len() - 1] - 0.25).abs() < 0.002, "{gaps:?}");
+    }
+
+    /// Under a blend the step going out follows the tempo of the one coming
+    /// in. Here it goes out from 150 to 120 BPM with its echo ringing (the
+    /// step coming in is silent, so what is heard is the old one fading):
+    /// its line was cut for 150, and from 125 down it played a sixteenth.
+    #[test]
+    fn a_step_blended_out_towards_a_slower_one_keeps_its_echo_whole() {
+        let (heard, tempos) = hear_the_move(&echo_step(150, true, false), &echo_step(120, false, true), 2.0, 8.0, 11);
+        assert!((tempos[tempos.len() - 1] - 120.0).abs() < 0.01);
+        // Only while it is well up: the first five bars of the eight.
+        let well_up = (SAMPLE_RATE * 10.0) as usize;
+        let gaps = assert_eighths("blended out, 150 down to 120", &heard[..well_up], &tempos[..well_up], 6);
+        assert!((gaps[gaps.len() - 1] - 0.25).abs() < 0.002, "at 120 BPM, still an eighth: {gaps:?}");
+    }
+
     #[test]
     fn asking_for_the_step_that_plays_cancels_the_move() {
         let seen = play(9, |bar, nav| {

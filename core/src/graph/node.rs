@@ -771,6 +771,11 @@ impl NodeSpec {
             }
             NodeSpec::BassMono { freq } => NodeKind::BassMono(crate::stereo::BassMono::new(freq)),
             NodeSpec::Delay { .. } => {
+                // A line for each voice, so two seconds and not the four of
+                // a chain: 16 voices of it are 11.3 MB a track at 44.1 kHz.
+                // The same length whatever the song's tempo, so a division
+                // is halved only when it is over two seconds at the tempo
+                // playing, live as in a render.
                 // A voice is told the tempo when a note starts it; until
                 // then the division is taken at 120 BPM.
                 let mut d = Delay::new(SAMPLE_RATE, crate::effects::delay::VOICE_MAX_SECONDS);
@@ -796,20 +801,21 @@ impl NodeSpec {
         }
     }
 
-    /// As `instantiate`, for a chain in a song whose slowest tempo is
-    /// `slowest_bpm`: a delay line holds its division there, the longest
-    /// echo the song can ask of it, with a fifth to spare for a tempo a
-    /// little under it, rather than the four seconds a chain delay may have.
-    /// The engine tells it the tempo it starts at (`set_bpm`).
-    pub fn instantiate_in_chain(&self, slowest_bpm: f32) -> NodeKind {
+    /// As `instantiate`, for a chain (a track's, a bus's, the master's, a
+    /// return's): a delay gets the whole four seconds a chain delay may
+    /// have, whatever tempo the song declares. A line made to the measure of
+    /// the tempo it was built at would halve a division that a slower tempo
+    /// reached later (an edit of the `tempo` line, a set's step entered at
+    /// the tempo of the one before it, a blend) and that the same text built
+    /// at that tempo would play whole; with one length for every chain delay
+    /// a division is halved only when it is over four seconds at the tempo
+    /// playing, the same live and in a render. `bpm` is the tempo it starts
+    /// at, until the engine tells it its own (`set_bpm`).
+    pub fn instantiate_in_chain(&self, bpm: f32) -> NodeKind {
         match *self {
-            NodeSpec::Delay { sync_div, .. } => {
-                use crate::effects::delay::{division_seconds, CHAIN_MAX_SECONDS};
-                let slowest = slowest_bpm.max(20.0);
-                let longest = division_seconds(sync_div, slowest) * 1.2;
-                // No shorter than 10 ms, so a line always has samples to hold.
-                let mut d = Delay::new(SAMPLE_RATE, longest.clamp(0.01, CHAIN_MAX_SECONDS));
-                self.set_delay(&mut d, slowest);
+            NodeSpec::Delay { .. } => {
+                let mut d = Delay::new(SAMPLE_RATE, crate::effects::delay::CHAIN_MAX_SECONDS);
+                self.set_delay(&mut d, bpm.max(20.0));
                 NodeKind::Delay(d)
             }
             _ => self.instantiate(),

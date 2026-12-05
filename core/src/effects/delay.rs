@@ -38,13 +38,17 @@ const MOD_HEADROOM_SECONDS: f32 = WOW_SECONDS + FLUTTER_SECONDS * 3.0 + 0.0005;
 /// some 3.7 ms at full wow) is held here for the part of each cycle that
 /// would take it lower: the bend rests there, without a click.
 const MIN_MOD_DELAY: usize = 2;
-/// The longest line a `delay(...)` in a chain is given, in seconds: a whole
-/// note at 60 BPM. A line is as long as its division asks at the song's
-/// slowest tempo and no longer, so this is what a song can ask for, not what
-/// every delay holds.
+/// The line of a `delay(...)` in a chain, in seconds: a whole note at 60
+/// BPM. Every chain delay holds this much, whatever its division and the
+/// song's tempo (1.4 MB at 44.1 kHz, two channels of `f32`), so that a
+/// division is halved only when it is longer than this at the tempo playing:
+/// a line cut to the tempo it was built at halved live what a render of the
+/// same text played whole, once the tempo fell.
 pub const CHAIN_MAX_SECONDS: f32 = 4.0;
 /// The line of a `delay(...)` inside an instrument, where each voice has its
-/// own: two seconds, a whole note at 120 BPM.
+/// own: two seconds, a whole note at 120 BPM, whatever the division and the
+/// tempo (707 KB a voice at 44.1 kHz, 11.3 MB for the 16 voices of a track
+/// that plays the instrument). Four seconds a voice would be twice that.
 pub const VOICE_MAX_SECONDS: f32 = 2.0;
 /// Where `damp` puts the loop's lowpass, in Hz: from the first at just over
 /// 0 down to the second at 1, evenly in octaves (2.8 kHz at 0.5).
