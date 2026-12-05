@@ -14,9 +14,7 @@ use crate::graph::node::{port, NodeSpec};
 use crate::primitives::oscillator::Waveform;
 use crate::primitives::filter::FilterType;
 
-use super::params::{
-    filter_env_params, filter_lfo_params, first_float_param, float_param_at, named_param, rhythm_div_param,
-};
+use super::params::{filter_env_params, filter_lfo_params, first_float_param, float_param_at, named_param};
 
 // ── Instrument compilation ──
 
@@ -747,12 +745,34 @@ pub(super) fn node_def_to_spec(
             Ok(NodeSpec::BassMono { freq: float_param_at(&node.params, 0).unwrap_or(crate::stereo::SIDE_FLOOR_HZ) })
         }
         "delay" => {
-            let sync_div = rhythm_div_param(&node.params).unwrap_or(0.25);
-            // feedback is the first float param (rhythm div is parsed separately)
-            let feedback = float_param_at(&node.params, 0).unwrap_or(0.3);
-            let wow = named_param(&node.params, "wow").unwrap_or(0.0);
-            let flutter = named_param(&node.params, "flutter").unwrap_or(0.0);
-            Ok(NodeSpec::Delay { sync_div, feedback, wow, flutter })
+            // The division is its own kind of argument and takes no place
+            // among the positional ones: the feedback is the first number,
+            // with the division written before it or not. (Counted as the
+            // first positional, `delay(1/8, 0.4)` lost its 0.4.)
+            let sync_div = match node.params.iter().find_map(|p| match p {
+                Param::RhythmDiv(num, den) => Some((*num, *den)),
+                _ => None,
+            }) {
+                Some((num, den)) if num == 0 || den == 0 => {
+                    return Err(CompileError::new(format!(
+                        "delay: {}/{} is not a note division; write one like 1/8, 3/16 (a dotted eighth) or 1/12 (an eighth triplet)",
+                        num, den
+                    )));
+                }
+                Some((num, den)) => num as f32 / den as f32,
+                None => 0.25,
+            };
+            let feedback = first_float_param(&node.params).unwrap_or(0.3);
+            let named = |name: &str| named_param(&node.params, name).unwrap_or(0.0);
+            Ok(NodeSpec::Delay {
+                sync_div,
+                feedback,
+                wow: named("wow"),
+                flutter: named("flutter"),
+                damp: named("damp"),
+                low: named("low"),
+                drive: named("drive"),
+            })
         }
         "reverb" => {
             let room_size = float_param_at(&node.params, 0).unwrap_or(0.5);

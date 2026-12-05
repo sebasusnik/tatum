@@ -89,3 +89,36 @@ fn the_slowest_tempo_counts_the_tempo_knob() {
     // A knob with no range spans 60 to 180 BPM.
     assert_eq!(song("midi { cc 27 > tempo }"), 60.0);
 }
+
+/// A chain `delay(...)` holds its division at the song's slowest tempo with
+/// a fifth to spare, two channels of it, and no more: an eighth at 120 BPM
+/// is 0.3 s, 106 KB at 44.1 kHz (it was 0.36 s whatever the division, when
+/// every chain delay played 300 ms). A whole note at 60 BPM is the most a
+/// chain is given, four seconds, 1.4 MB.
+#[test]
+fn a_chain_delay_holds_its_division_and_no_more() {
+    let held = |div: &str, tempo: f32| {
+        let src = format!(
+            "tempo {tempo}\nmodule beats kit {{ kick_level 1.0 }}\npattern b {{ kick: X - - - }}\n\
+             track d {{ play b using kit out > delay({div}, 0.4, wet=0.3) > master }}\n"
+        );
+        let step =
+            tatum_core::dsl::compiler::compile(&tatum_core::dsl::parse(&src).unwrap()).unwrap().tracks[0].insert_fx[0];
+        held_while(|| step.spec.instantiate_in_chain(tempo)) as f32
+    };
+    let bytes = |seconds: f32| seconds * tatum_core::SAMPLE_RATE * 2.0 * 4.0;
+    for (div, tempo, seconds) in
+        [("1/8", 120.0, 0.3), ("1/4", 174.0, 0.4138), ("1/16", 140.0, 0.1286), ("1/1", 60.0, 4.0)]
+    {
+        let (got, most) = (held(div, tempo), bytes(seconds));
+        // The line, and the few milliseconds the wow and flutter swing into.
+        assert!(
+            got >= most && got <= most + bytes(0.006),
+            "delay({div}) at {tempo} BPM holds {:.0} KB, and its {seconds} s are {:.0} KB",
+            got / 1024.0,
+            most / 1024.0
+        );
+    }
+    // However slow and however long, never more than the four seconds.
+    assert!(held("1/1", 20.0) <= bytes(4.006));
+}

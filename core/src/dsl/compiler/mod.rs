@@ -304,15 +304,22 @@ pub fn compile(song: &Song) -> CompileResult<CompiledSong> {
             .iter()
             .map(|a| CompiledAutomation { target: a.target.clone(), keyframes: a.keyframes.clone(), over: a.over })
             .collect(),
-        slowest_tempo: song
-            .midi
-            .iter()
-            .filter(|m| m.target.trim() == "tempo")
-            .map(|m| match &m.range {
-                Some(ends) => ends.iter().map(|e| e.value).fold(f32::MAX, f32::min),
-                None => 60.0,
-            })
-            .fold(slowest_tempo, f32::min)
-            .max(20.0),
+        slowest_tempo: self::slowest_tempo(song),
     })
+}
+
+/// The slowest tempo a song can be played at: its own, its scenes', and the
+/// bottom of any knob on `tempo` (60 BPM for a knob with no range). Never
+/// under 20 BPM, the slowest the engine plays.
+pub fn slowest_tempo(song: &Song) -> f32 {
+    let written = song.scenes.iter().filter_map(|s| s.tempo).fold(song.globals.tempo, f32::min);
+    song.midi
+        .iter()
+        .filter(|m| m.target.trim() == "tempo")
+        .map(|m| match &m.range {
+            Some(ends) => ends.iter().map(|e| e.value).fold(f32::MAX, f32::min),
+            None => 60.0,
+        })
+        .fold(written, f32::min)
+        .max(20.0)
 }
