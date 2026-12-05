@@ -421,12 +421,59 @@ master { in > eq(low=1.5, mid=1.0, high=1.2) > compressor(-10, ratio=4, attack=2
 | `clip(drive, ceiling=, exact=)` | 0.1..20, dB -24..0, 0 or 1 | hard clipper, antialiased: under the ceiling nothing changes level, over it is cut flat. The density of a club kick. The ceiling is where it cuts, not a bound on the samples: a kick or a bass stays within 0.3 dB of it, a bright square tops it by 2 to 3 dB, noise and hats by 6 to 9. `exact=1` holds every sample under it and folds back like a plain clip on bright sound |
 | `transient(attack, sustain)` | dB -24..24 each | the hit and the tail turned up or down whatever the level; a steady tone passes |
 | `tilt(amount)` | -1..1, positive = darker | one-knob tilt EQ around 800 Hz: at 1 the lows are 6 dB up and the highs 6 dB down, at -1 the other way (`tilt(0.2)`: +1.2 dB at 100 Hz, -1.2 dB at 10 kHz). This table said the opposite until the master was measured; the engine has always done this |
-| `delay(1/8, feedback, wow=, flutter=)` | note division, 0..1, 0..1, 0..1 | tempo-synced delay inside a chain; `wow` and `flutter` as below |
+| `delay(1/8, feedback, wow=, flutter=, damp=, low=, drive=)` | note division, 0..0.95, shares 0..1, drive 0..10 | tempo-synced delay, wet only: it repeats every `1/8` of the song's tempo and follows a tempo change (`3/16` a dotted eighth, `1/12` a triplet; no division is `1/4`). `wow` and `flutter` as below; `damp`, `low` and `drive` wear the repeats down: see "The chain delay" under this table |
 | `reverb(size)` | 0..1 | plate reverb inside a chain |
 | `hall(size, damp=, low=, mod=, predelay=)` | 0..1, shares, ms | the send's reverb as a node, wet only: `hall(0.6, damp=40%, predelay=20ms)`. Starts on the sound, dense from 30 ms, wide; `size` is the decay time (1.3 s at 0.5, 4.4 at 0.88) |
 
 Exact ranges and defaults for every node are in [PARAMS.md](PARAMS.md) under "effects and
 nodes" (`tatum params fx`). Filter cutoffs are in Hz, not 0..1.
+
+### The chain delay
+
+`delay(1/8, 0.4)` in a chain (a track's, a bus's, the master's) or inside an
+`instrument` is a delay of its own, apart from the send's (the top-level `delay` line): wet only, left feeding
+right and right feeding left. Its time is the note division at the song's
+tempo, a whole note being four beats: `1/8` at 120 BPM is 250 ms, `3/16` (a
+dotted eighth) 375 ms, `1/12` (an eighth triplet) 167 ms; written with no
+division it is `1/4`. A scene's `tempo`, a tempo knob and a tempo edited live
+move it. The number is the feedback, 0 to 0.95, wherever the division is
+written. (Until this was fixed every chain delay played 300 ms at any tempo and
+any division, and a feedback written after a division was dropped for 0.3.)
+
+On a track's own chain give it a `wet=` under 1, or only the echoes are heard:
+`out > delay(1/8, 0.4, wet=0.3) > master`. On a bus that tracks are sent to it
+stays at 1. Inside an instrument a voice has its own line and its echoes end
+when the note's envelope does.
+
+Three arguments work on what is fed back, so they add up pass after pass, the
+way a tape echo or a dub delay wears a sound down. The first repeat is the
+sound as it went in. All are 0 by default, where the delay plays exactly as it
+does without them.
+
+- `damp` (0..1, or `damp=50%`): each repeat darker than the one before. A
+  lowpass, 6 dB an octave, whose corner runs from 20 kHz just over 0 to 2.8 kHz
+  at 0.5 and 400 Hz at 1.
+- `low` (0..1): each repeat thinner than the one before, so that long feedback
+  does not pile up mud. A highpass, 6 dB an octave, from 20 Hz just over 0 to
+  140 Hz at 0.5 and 1 kHz at 1.
+- `drive` (0..10): `tanh(x * drive) / drive` on what is fed back. Loud repeats
+  are rounded and held under `1 / drive`; quiet ones pass as they are. Nothing
+  is ever lifted, so the feedback is still the most the loop gives back and
+  the repeats die at any drive, at 0.95 too. It is not oversampled (the
+  `saturate` node is): what it makes past the top of the band folds back, and
+  `damp` after it takes most of that off again.
+
+`delay(3/16, 0.6, damp=50%, low=30%, drive=2, wow=20%)` is a dub echo.
+
+A line holds 4 seconds in a chain (a whole note at 60 BPM) and 2 inside an
+instrument, and only as much as its division needs at the song's slowest
+tempo, with a fifth to spare. A division longer than its line at the tempo it
+is played at is halved until it fits, so it stays on the grid: `1/1` at 50 BPM
+plays as `1/2`. `tatum check` says so (`delay_too_long`) when the song's
+slowest tempo asks for it. A tempo set by hand more than a sixth under the
+slowest the text declares halves the time the same way. When the tempo moves
+the time moves at once, with what is in the line: a change of tempo under a
+ringing echo is heard as a jump in it.
 
 ### Finishing the master
 
@@ -1973,6 +2020,7 @@ never moves" instead of only "this parses". Each one came from a real session.
 | `bare_number` | a module parameter with a unit (Hz, ms, semitones, ratio) is written as a plain number | the number is where the knob sits, not what it does: `cutoff 0.1` says nothing a reader can hear. `tatum fmt --units` rewrites them all |
 | `master_limiter` | the master chain has a `limiter` | it is left out: the engine limits every song on its true peak, after the gain that levels it, so a limiter before that gain would limit a level that is about to change |
 | `chorus_beats` | a voice whose notes are **all** above ~530 Hz goes through `chorus_mix`, counting the octaves an `arp` lifts them by | a chorus reads a delay line whose length is moving, which resamples: the copy comes out detuned by about ±3.8%, and it then beats against the dry signal at `f × 0.038`. That is 3 Hz on a low E and 42 Hz on a C#6, and past about 20 Hz the ear stops hearing two tones and starts hearing roughness — which on a clean tone is indistinguishable from distortion. Chord tops are exempt, because the beat is buried under the notes below them — but **not** when an `arp` is playing them, since an arp sounds them one at a time and there is nothing underneath. A non-poly `keys` voice is exempt too: its chorus never runs |
+| `delay_too_long` | a `delay(...)` whose division, at the slowest tempo the song can play (its `tempo`, a scene's, the bottom of a tempo knob), is longer than its line: 4 s in a chain, 2 s inside an instrument | the division is halved until it fits, so `delay(1/1)` at 40 BPM plays as a half note: on the grid, but not what was written. A warning and not an error because the slowest tempo is often the bottom of a knob nobody turns that far |
 | `unused_module` / `unused_pattern` | defined but never played | usually a typo in a `using` or `play` name. A file with no `arrange` is a rig rather than a song, so three or more unplayed patterns come as one line: there they are the palette, not a mistake |
 | `bass_into_compressor` | the master chain boosts `eq(low=)` by 3 dB or more **before** a `compressor` | below 200 Hz a mix is mostly kick, so the shelf feeds the compressor's detector the kick and the compressor ducks the whole song once a beat. It sounds like a compressor working, which is why nobody goes looking. Move the `eq` after the `compressor` |
 | `makeup_at_the_ceiling` | a `compressor` asks for `makeup` within 5% of its 4.0 maximum (+12 dB) | the knob stops there, so turning it further does nothing — and the reflex when the mix is still quiet is to turn it further. Raise the levels feeding it instead; `level` reaches 4.0 too |
