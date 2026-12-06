@@ -1,7 +1,7 @@
 use crate::primitives::oscillator::{Oscillator, Waveform};
 use crate::primitives::envelope::Envelope;
 use crate::primitives::filter::{BiquadFilter, FilterType, LadderFilter, SvfFilter};
-use crate::primitives::lfo::Lfo;
+use crate::primitives::lfo::{Lfo, LfoWaveform};
 use crate::primitives::noise::NoiseGen;
 use crate::effects::saturator::Saturator;
 use crate::effects::tape::Tape;
@@ -65,9 +65,17 @@ pub mod port {
     /// all the way left, 1 right. A `rand` in here puts each note somewhere
     /// of its own, an `lfo` or a `wander` moves it.
     pub const PAN: u8 = 10;
-    pub const COUNT: usize = 11;
+    /// An envelope's times, each in octaves of time on top of what is
+    /// written: 1.0 is twice as long, -1.0 half. Read once, as the note
+    /// starts. `DECAY` is also a drum node's: how long the hit rings.
+    pub const ATTACK: u8 = 11;
+    pub const DECAY: u8 = 12;
+    pub const RELEASE: u8 = 13;
+    /// An `svf`'s `ring=`, in octaves of time on top of it.
+    pub const RING: u8 = 14;
+    pub const COUNT: usize = 15;
 
-    pub const NAMES: [(&str, u8); 10] = [
+    pub const NAMES: [(&str, u8); 14] = [
         ("fm", FM),
         ("pitch", PITCH),
         ("sync", SYNC),
@@ -78,6 +86,10 @@ pub mod port {
         ("draw", DRAW),
         ("amount", AMOUNT),
         ("pan", PAN),
+        ("attack", ATTACK),
+        ("decay", DECAY),
+        ("release", RELEASE),
+        ("ring", RING),
     ];
 
     pub fn from_name(name: &str) -> Option<u8> {
@@ -241,10 +253,19 @@ pub enum NodeSpec {
         depth: f32,
         bars: f32,
         phase: f32,
+        shape: LfoWaveform,
+        /// What a sample-and-hold draws its values from.
+        seed: u32,
     },
     /// The note's velocity (0..1) times `depth`, held for the note.
     Vel {
         depth: f32,
+    },
+    /// The note's pitch, in octaves over `from` Hz, times `depth`; it follows
+    /// a slide as the oscillators do.
+    Key {
+        depth: f32,
+        from: f32,
     },
     /// One random value per note, held; drawn again on each impulse into its
     /// `draw` port. See [`RandState`].
@@ -594,14 +615,25 @@ impl NodeSpec {
             NodeSpec::Snare { .. } => NodeKind::Snare(SnareState::new(self)),
             NodeSpec::Clap { .. } => NodeKind::Clap(ClapState::new(self)),
             NodeSpec::Noise { seed } => NodeKind::Noise(NoiseGen::new(seed)),
-            NodeSpec::Lfo { depth, bars, phase, .. } if bars > 0.0 => {
-                NodeKind::BarLfo(BarLfo { beat: BarClock::new(), clock: 0, per_bar: 1.0 / bars as f64, phase, depth })
-            }
+            NodeSpec::Lfo { depth, bars, phase, shape, seed, .. } if bars > 0.0 => NodeKind::BarLfo(BarLfo {
+                beat: BarClock::new(),
+                clock: 0,
+                per_bar: 1.0 / bars as f64,
+                phase,
+                depth,
+                shape,
+                seed,
+            }),
             NodeSpec::Vel { depth } => NodeKind::Vel { depth, value: depth },
-            NodeSpec::Lfo { rate, depth, .. } => {
+            NodeSpec::Key { depth, from } => NodeKind::Key { depth, from, value: 0.0 },
+            NodeSpec::Lfo { rate, depth, shape, seed, .. } => {
                 let mut lfo = Lfo::new(SAMPLE_RATE);
                 lfo.set_rate(rate);
-                lfo.set_depth(depth);
+                lfo.set_swing(depth);
+                if shape != LfoWaveform::Sine {
+                    lfo.set_waveform(shape);
+                    lfo.seed(seed);
+                }
                 NodeKind::Lfo(lfo)
             }
             NodeSpec::Rand { .. } => NodeKind::Rand(RandState::new(self, 0)),
@@ -745,6 +777,8 @@ impl NodeSpec {
                     morph,
                     morph_mod: 0.0,
                     bandpass,
+                    ring: ring * 0.001,
+                    ring_mod: 0.0,
                 })
             }
             NodeSpec::Mix => NodeKind::Mix,
@@ -910,7 +944,7 @@ impl NodeSpec {
             | NodeSpec::Dust { .. }
             | NodeSpec::Tape { .. }
             | NodeSpec::Vel { .. } => true,
-            NodeSpec::Lfo { bars, .. } => *bars > 0.0,
+            NodeSpec::Lfo { bars, shape, .. } => *bars > 0.0 || *shape == LfoWaveform::SampleHold,
             _ => false,
         }
     }
@@ -1267,6 +1301,9 @@ pub struct ModSvf {
     /// What the `morph` port adds this sample.
     pub morph_mod: f32,
     pub bandpass: bool,
+    /// `ring=` in seconds, and the octaves its port last put on top.
+    pub ring: f32,
+    pub ring_mod: f32,
 }
 
 impl ModSvf {
@@ -1329,10 +1366,55 @@ impl ModSvf {
         }
     }
 
+    /// `ring=` at `seconds`, with what its port says still on top.
+    pub fn set_ring(&mut self, seconds: f32) {
+        self.ring = seconds;
+        self.swing_ring(self.ring_mod);
+    }
+
+    /// The `ring` port: `octaves` of time on top of `ring=`, within
+    /// [`RING_PORT_OCTAVES`] and the times the filter takes. Worked out only
+    /// when the port's value changes, so one held for the note costs once.
+    #[inline]
+    fn ring_port(&mut self, octaves: f32) {
+        if octaves != self.ring_mod && octaves.is_finite() {
+            self.swing_ring(octaves);
+        }
+    }
+
+    fn swing_ring(&mut self, octaves: f32) {
+        self.ring_mod = octaves;
+        let k = crate::math::pow2(crate::math::clamp(octaves, -RING_PORT_OCTAVES, RING_PORT_OCTAVES));
+        // 0 stays 0: with no `ring=` the resonance keeps its say.
+        let seconds = if self.ring > 0.0 { (self.ring * k).max(RING_PORT_FLOOR) } else { 0.0 };
+        self.filter.set_ring(seconds);
+        self.filter_r.set_ring(seconds);
+    }
+
     pub fn reset(&mut self) {
         self.filter.reset();
         self.filter_r.reset();
         self.env.reset();
+    }
+}
+
+/// How far the `ring` port takes a ring, in octaves of time either way.
+pub const RING_PORT_OCTAVES: f32 = 4.0;
+/// The shortest ring the port leaves: half a millisecond.
+const RING_PORT_FLOOR: f32 = 0.0005;
+
+/// How far a drum node's `decay` and `pitch` ports take a hit, in octaves
+/// either way.
+pub const DRUM_PORT_OCTAVES: f32 = 4.0;
+
+/// What a drum's port multiplies by: 2 to the `octaves`, held within
+/// [`DRUM_PORT_OCTAVES`]; 1 for anything that is not a number.
+#[inline]
+pub(super) fn drum_port(octaves: f32) -> f32 {
+    if octaves.is_finite() {
+        crate::math::pow2(crate::math::clamp(octaves, -DRUM_PORT_OCTAVES, DRUM_PORT_OCTAVES))
+    } else {
+        1.0
     }
 }
 
@@ -1806,6 +1888,8 @@ pub struct BarLfo {
     /// Where in the cycle a bar line falls, in cycles.
     phase: f32,
     depth: f32,
+    shape: LfoWaveform,
+    seed: u32,
 }
 
 impl BarLfo {
@@ -1820,7 +1904,18 @@ impl BarLfo {
         // The whole cycles taken off while it is still an f64: an hour in,
         // an f32 would step the phase by a thousandth of a cycle.
         let turn = (cycles - (cycles as i64) as f64) as f32 + self.phase;
-        crate::math::sin(core::f32::consts::TAU * (turn - crate::math::floor(turn))) * self.depth
+        match self.shape {
+            LfoWaveform::Sine => {
+                crate::math::sin(core::f32::consts::TAU * (turn - crate::math::floor(turn))) * self.depth
+            }
+            // One value a cycle, drawn from the cycle's own number: every
+            // voice holds the same one, and a note finds it where the song is.
+            LfoWaveform::SampleHold => {
+                let cycle = (cycles as i64).wrapping_add(crate::math::floor(turn) as i64);
+                (crate::rng::stir_unit(self.seed, cycle as u32) * 2.0 - 1.0) * self.depth
+            }
+            shape => shape.at(turn - crate::math::floor(turn)) * self.depth,
+        }
     }
 }
 
@@ -2020,9 +2115,37 @@ pub struct KickState {
     click_filter: BiquadFilter,
     rng: crate::rng::Rng,
     done: bool,
+    /// Its ports have had their say for this hit.
+    swung: bool,
 }
 
 impl KickState {
+    /// What the `decay` and `pitch` ports read as the hit starts, each in
+    /// octaves: the hold and the release that many times as long (as
+    /// `vary=` sways them), the whole sweep that far up or down (as
+    /// `vary_pitch=` does), its top still under [`KICK_TOP`] of the rate.
+    /// Only the first call of a hit counts.
+    pub fn swing(&mut self, decay: f32, pitch: f32) {
+        if core::mem::replace(&mut self.swung, true) {
+            return;
+        }
+        let k = drum_port(decay);
+        if k != 1.0 {
+            self.hold_left = (self.hold_left as f32 * k) as u32;
+            if self.sag_mul < 1.0 {
+                self.sag_mul = crate::math::pow(self.sag_mul, 1.0 / k);
+            }
+            self.release_mul = crate::math::pow(self.release_mul, 1.0 / k);
+        }
+        let p = drum_port(pitch).min(KICK_TOP * SAMPLE_RATE / self.freq().max(1.0));
+        if p != 1.0 {
+            self.note *= p;
+            self.body_part *= p;
+            self.snap_part *= p;
+            self.chirp_part *= p;
+        }
+    }
+
     fn new(spec: &NodeSpec) -> Self {
         let NodeSpec::Kick {
             note,
@@ -2093,6 +2216,7 @@ impl KickState {
             click_filter,
             rng: crate::rng::Rng::new(KICK_CLICK_SEED),
             done: false,
+            swung: false,
         }
     }
 
@@ -2324,6 +2448,12 @@ pub enum NodeKind {
         depth: f32,
         value: f32,
     },
+    /// The note's pitch in octaves over `from` Hz, times `depth`.
+    Key {
+        depth: f32,
+        from: f32,
+        value: f32,
+    },
     Rand(RandState),
     Wander(WanderState),
     Dust(DustState),
@@ -2475,7 +2605,7 @@ impl NodeKind {
             NodeKind::Noise(noise) => noise.next_sample(),
             NodeKind::Lfo(lfo) => lfo.next_sample(),
             NodeKind::BarLfo(l) => l.next_sample(),
-            NodeKind::Vel { value, .. } => *value,
+            NodeKind::Vel { value, .. } | NodeKind::Key { value, .. } => *value,
             NodeKind::Rand(r) => r.next_sample(),
             NodeKind::Wander(w) => w.next_sample(),
             NodeKind::Dust(d) => d.next_sample(),
@@ -2580,7 +2710,17 @@ impl NodeKind {
             NodeKind::Svf(m) => {
                 m.cut_mod = cut;
                 m.morph_mod = mods[port::MORPH as usize];
+                if mask & port::bit(port::RING) != 0 {
+                    m.ring_port(mods[port::RING as usize]);
+                }
             }
+            NodeKind::Env(e) => {
+                e.swing([port::ATTACK, port::DECAY, port::RELEASE].map(|p| mods[p as usize]));
+            }
+            NodeKind::Kick(k) => k.swing(mods[port::DECAY as usize], mods[port::PITCH as usize]),
+            NodeKind::Hat(h) => h.swing(mods[port::DECAY as usize], mods[port::PITCH as usize]),
+            NodeKind::Snare(d) => d.swing(mods[port::DECAY as usize], mods[port::PITCH as usize]),
+            NodeKind::Clap(c) => c.swing(mods[port::DECAY as usize]),
             _ => {}
         }
     }
@@ -2921,6 +3061,15 @@ impl NodeKind {
         }
     }
 
+    /// The pitch the voice is at, in Hz, to a `key`: the note, and every
+    /// sample of a slide.
+    #[inline]
+    pub fn set_key(&mut self, freq: f32) {
+        if let NodeKind::Key { depth, from, value } = self {
+            *value = *depth * crate::math::ln(freq.max(1.0) / *from) / core::f32::consts::LN_2;
+        }
+    }
+
     pub fn set_velocity(&mut self, vel: f32) {
         match self {
             NodeKind::Ladder(m) => m.set_velocity(vel),
@@ -2953,6 +3102,12 @@ impl NodeKind {
         match self {
             NodeKind::BarLfo(l) => (l.clock, l.beat) = (clock, *beat),
             NodeKind::Rand(r) => *r = RandState::new(spec, hit),
+            // A free sample-and-hold draws other values on every note.
+            NodeKind::Lfo(l) => {
+                if let NodeSpec::Lfo { shape: LfoWaveform::SampleHold, seed, .. } = spec {
+                    l.seed(crate::rng::stir(*seed, hit));
+                }
+            }
             NodeKind::Dust(d) => *d = DustState::new(spec, hit),
             NodeKind::Wander(w) => *w = WanderState::new(spec, clock),
             NodeKind::Tape(t) => t.strike(hit),
@@ -3029,7 +3184,7 @@ impl NodeKind {
             NodeKind::Noise(_) => {}
             // Made again for each note (`renew`, then `strike`).
             NodeKind::Rand(_) | NodeKind::Wander(_) | NodeKind::Dust(_) => {}
-            NodeKind::BarLfo(_) | NodeKind::Vel { .. } => {}
+            NodeKind::BarLfo(_) | NodeKind::Vel { .. } | NodeKind::Key { .. } => {}
             NodeKind::Lfo(lfo) => lfo.reset(),
             NodeKind::AutoPan { lfo, .. } => lfo.reset(),
             NodeKind::Capture(c) => c.reset(),

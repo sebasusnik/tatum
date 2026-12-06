@@ -74,6 +74,8 @@ pub struct GraphTemplate {
     /// velocity: `rand`, `wander`, `dust`, `tape`, `vel`, an `lfo` with
     /// `bars=`. 0 for a graph without them.
     pub random_mask: u32,
+    /// One bit per `key` node: told the pitch whenever the voice is tuned.
+    pub key_mask: u32,
     /// One bit per node whose sweep is written in bars and has to be told
     /// the tempo: a `phaser`, `vowel` or `autopan` with `bars=`. 0 for a
     /// graph without them.
@@ -604,6 +606,11 @@ impl GraphBuilder {
             }
         });
 
+        let key_mask = self.specs[..node_count as usize]
+            .iter()
+            .enumerate()
+            .fold(0u32, |m, (i, spec)| if matches!(spec, NodeSpec::Key { .. }) { m | 1 << i } else { m });
+
         let tempo_mask = self.specs[..node_count as usize].iter().enumerate().fold(0u32, |m, (i, spec)| {
             if spec.follows_tempo() {
                 m | 1 << i
@@ -686,6 +693,7 @@ impl GraphBuilder {
             output_gain: 1.0,
             mod_masks,
             random_mask,
+            key_mask,
             tempo_mask,
             glide_samples: 0,
             analog: 0.0,

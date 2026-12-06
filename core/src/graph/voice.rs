@@ -211,6 +211,16 @@ impl Voice {
                 node.set_frequency(if template.analog > 0.0 { f * self.loose.tune[i] } else { f });
             }
         }
+        // A `key` reads the pitch of the voice, a slide included, not any
+        // one oscillator's offset or detune.
+        let mut keys = template.key_mask;
+        while keys != 0 {
+            let idx = keys.trailing_zeros() as usize;
+            keys &= keys - 1;
+            if let Some(ref mut node) = self.nodes[idx] {
+                node.set_key(freq);
+            }
+        }
     }
 
     /// Make this voice, just struck, the voice `analog` says it is: note

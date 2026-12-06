@@ -12,6 +12,7 @@ use crate::graph::{GraphBuilder, GraphError, GraphTemplate};
 use crate::effects::eq::Band;
 use crate::graph::node::{port, NodeSpec};
 use crate::primitives::oscillator::Waveform;
+use crate::primitives::lfo::LfoWaveform;
 use crate::primitives::filter::FilterType;
 
 use super::params::{filter_env_params, filter_lfo_params, first_float_param, float_param_at, named_param};
@@ -59,6 +60,11 @@ pub(super) fn compile_instrument(inst: &InstrumentDef, samples_per_bar: f32) -> 
     // Create explicit nodes
     for (at, node_def) in inst.nodes.iter().enumerate() {
         let noises = noise_seed;
+        // A `gain` under zero turns a control signal upside down on its way
+        // to a port. It is compiled as the gain of the same size, which is
+        // what the table checks, and turned over after.
+        let upside_down = upside_down_gain(inst, node_def, &to_port)?;
+        let node_def = upside_down.as_ref().unwrap_or(node_def);
         let mut spec =
             node_def_to_spec(node_def, &mut noise_seed, &mut osc_drift_seed, samples_per_bar).map_err(|e| {
                 if e.line == 0 {
@@ -68,6 +74,12 @@ pub(super) fn compile_instrument(inst: &InstrumentDef, samples_per_bar: f32) -> 
                 }
             })?;
         let key = node_key(inst, at);
+        if let (true, NodeSpec::Gain { amount }) = (upside_down.is_some(), &mut spec) {
+            *amount = -*amount;
+        }
+        if let NodeSpec::Lfo { seed, .. } = &mut spec {
+            *seed = crate::rng::stir(key ^ RANDOM_DRAW, name_seed);
+        }
         if let NodeSpec::Tape { seed, .. } = &mut spec {
             *seed = crate::rng::stir(key ^ RANDOM_DRAW, name_seed);
         }
@@ -137,6 +149,11 @@ pub(super) fn compile_instrument(inst: &InstrumentDef, samples_per_bar: f32) -> 
         if conn.port.is_none() && sources & (1 << to_idx) != 0 {
             return Err(CompileError::at(conn.line.0, into_a_source(inst, conn)));
         }
+        // An envelope's name is its VCA's; its time ports are on the
+        // envelope itself, the node made just before.
+        let on_envelope = matches!(port, port::ATTACK | port::DECAY | port::RELEASE)
+            && inst.nodes.iter().any(|n| n.alias.as_deref() == Some(&conn.to) && matches!(n.kind.as_str(), "adsr" | "perc"));
+        let to_idx = if on_envelope { to_idx - 1 } else { to_idx };
         builder.try_connect_port(from_idx, to_idx, port).map_err(|_| {
             CompileError::at(
                 conn.line.0,
@@ -208,6 +225,39 @@ pub(super) fn compile_instrument(inst: &InstrumentDef, samples_per_bar: f32) -> 
         .fold(0.0f32, f32::max);
     template.glide_samples = (glide_ms * 0.001 * crate::SAMPLE_RATE) as u32;
     Ok(template)
+}
+
+/// `gain(-1)` on a control signal's way to a port: the node written with the
+/// amount over zero, for the caller to compile and then turn over. `None`
+/// for any other node. An error where the gain carries sound: there a minus
+/// was most likely decibels (`gain(-6)` for `gain(-6db)`), and what it would
+/// do instead is flip the polarity, which nobody hears until it cancels
+/// against something.
+fn upside_down_gain(
+    inst: &InstrumentDef,
+    node: &NodeDef,
+    to_port: &[bool],
+) -> Result<Option<NodeDef>, CompileError> {
+    let amount = match (node.kind.as_str(), first_float_param(&node.params)) {
+        ("gain", Some(a)) if a < 0.0 => a,
+        _ => return Ok(None),
+    };
+    let alias = node.alias.as_deref().unwrap_or("");
+    let mut leaving = inst.connections.iter().zip(to_port.iter()).filter(|(c, _)| c.from == alias).peekable();
+    if leaving.peek().is_none() || !leaving.all(|(_, &towards)| towards) {
+        return Err(CompileError::at(
+            node.line.0,
+            format!(
+                "instrument '{}': gain({}) is under zero, which turns a control signal upside down on its way to a port (`lfo(2, 1) > gain(-1) > filt.cutoff`); this one carries sound. For decibels write `gain({}db)`",
+                inst.name, amount, amount
+            ),
+        ));
+    }
+    let mut turned = node.clone();
+    if let Some(p) = turned.params.iter_mut().find(|p| matches!(p, Param::Float(_) | Param::Expr(_))) {
+        *p = Param::Float(-amount);
+    }
+    Ok(Some(turned))
 }
 
 /// Whether the instrument gets a `mix` node nobody declared, which then
@@ -607,14 +657,31 @@ pub(super) fn node_def_to_spec(
             let depth = float_param_at(&node.params, 1).unwrap_or(0.5);
             let bars = named_param(&node.params, "bars").unwrap_or(0.0);
             let phase = named_param(&node.params, "phase");
+            let mut shape = LfoWaveform::Sine;
+            for p in node.params.iter() {
+                if let Param::Waveform(w) = p {
+                    shape = LfoWaveform::from_word(w).ok_or_else(|| {
+                        CompileError::new(format!(
+                            "lfo: '{}' is not a shape; `shape=` takes {}",
+                            w,
+                            crate::primitives::lfo::LFO_SHAPES.join(", ")
+                        ))
+                    })?;
+                }
+            }
             if bars <= 0.0 && phase.is_some() {
                 return Err(CompileError::new(String::from(
                     "lfo: `phase=` is where a bar line falls in the cycle of an lfo with `bars=`; this one starts again with each note, so write `bars=` too or leave it out",
                 )));
             }
-            Ok(NodeSpec::Lfo { rate, depth, bars, phase: phase.unwrap_or(0.0) })
+            // The seed is given by where the node stands: `compile_instrument`.
+            Ok(NodeSpec::Lfo { rate, depth, bars, phase: phase.unwrap_or(0.0), shape, seed: 1 })
         }
         "vel" => Ok(NodeSpec::Vel { depth: float_param_at(&node.params, 0).unwrap_or(1.0) }),
+        "key" => Ok(NodeSpec::Key {
+            depth: float_param_at(&node.params, 0).unwrap_or(1.0),
+            from: named_or_default("key", &node.params, "from"),
+        }),
         // The random sources take their seeds from the same count as the
         // noise, so two in one instrument differ; `compile_instrument` then
         // stirs the instrument's name in, so two instruments do as well.
@@ -1024,6 +1091,12 @@ fn connection_port(inst: &InstrumentDef, conn: &ConnectionDef, name: &str) -> Re
     if name == "rate" && node.kind == "lfo" && named_param(&node.params, "bars").is_some_and(|b| b > 0.0) {
         return Err(err(format!(
             "`{}.rate` speeds an lfo up and slows it down, and '{}' keeps the song's time with `bars=`: nothing can move its rate",
+            conn.to, conn.to
+        )));
+    }
+    if name == "ring" && named_param(&node.params, "ring").is_none_or(|r| r <= 0.0) {
+        return Err(err(format!(
+            "`{}.ring` makes the ring written with `ring=` longer and shorter, and '{}' has none: write one for it to set out from, like `svf(..., ring=80ms)`",
             conn.to, conn.to
         )));
     }

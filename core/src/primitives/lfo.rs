@@ -1,7 +1,7 @@
 use crate::math;
 use crate::rng::Rng;
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum LfoWaveform {
     Sine,
     Triangle,
@@ -9,6 +9,53 @@ pub enum LfoWaveform {
     Square,
     SampleHold,
 }
+
+impl LfoWaveform {
+    /// The shape at `phase` of its cycle (0..1), -1..1: the sine and the
+    /// triangle rise from the middle, the saw rises from the bottom, the
+    /// square starts high. The sample-and-hold is not a function of the
+    /// phase and reads 0 here.
+    #[inline]
+    pub fn at(self, phase: f32) -> f32 {
+        match self {
+            LfoWaveform::Sine => math::sin(phase * math::TWO_PI),
+            LfoWaveform::Triangle => {
+                let p = phase;
+                if p < 0.25 {
+                    p * 4.0
+                } else if p < 0.75 {
+                    2.0 - p * 4.0
+                } else {
+                    p * 4.0 - 4.0
+                }
+            }
+            LfoWaveform::Saw => phase * 2.0 - 1.0,
+            LfoWaveform::Square => {
+                if phase < 0.5 {
+                    1.0
+                } else {
+                    -1.0
+                }
+            }
+            LfoWaveform::SampleHold => 0.0,
+        }
+    }
+
+    /// The word a graph `lfo` is given its shape by (`shape=tri`).
+    pub fn from_word(word: &str) -> Option<Self> {
+        Some(match word {
+            "sine" => LfoWaveform::Sine,
+            "tri" | "triangle" => LfoWaveform::Triangle,
+            "saw" => LfoWaveform::Saw,
+            "square" => LfoWaveform::Square,
+            "sh" => LfoWaveform::SampleHold,
+            _ => return None,
+        })
+    }
+}
+
+/// The words [`LfoWaveform::from_word`] takes, as the docs list them.
+pub const LFO_SHAPES: &[&str] = &["sine", "tri", "saw", "square", "sh"];
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum LfoSyncMode {
@@ -89,6 +136,18 @@ impl Lfo {
         self.depth = math::clamp(depth, 0.0, 1.0);
     }
 
+    /// [`Self::set_depth`] for a graph `lfo`, whose depth may be written
+    /// under zero: the same curve upside down.
+    pub fn set_swing(&mut self, depth: f32) {
+        self.depth = math::clamp(depth, -1.0, 1.0);
+    }
+
+    /// Draw the sample-and-hold's values from `seed`, the first one now.
+    pub fn seed(&mut self, seed: u32) {
+        self.sh_rng = Rng::new(seed);
+        self.sh_value = self.sh_rng.next_bipolar();
+    }
+
     pub fn set_waveform(&mut self, waveform: LfoWaveform) {
         self.waveform = waveform;
     }
@@ -132,26 +191,8 @@ impl Lfo {
     /// Returns value in [-depth, +depth].
     pub fn next_sample(&mut self) -> f32 {
         let out = match self.waveform {
-            LfoWaveform::Sine => math::sin(self.phase * math::TWO_PI),
-            LfoWaveform::Triangle => {
-                let p = self.phase;
-                if p < 0.25 {
-                    p * 4.0
-                } else if p < 0.75 {
-                    2.0 - p * 4.0
-                } else {
-                    p * 4.0 - 4.0
-                }
-            }
-            LfoWaveform::Saw => self.phase * 2.0 - 1.0,
-            LfoWaveform::Square => {
-                if self.phase < 0.5 {
-                    1.0
-                } else {
-                    -1.0
-                }
-            }
             LfoWaveform::SampleHold => self.sh_value,
+            shape => shape.at(self.phase),
         };
 
         self.phase += self.phase_inc;

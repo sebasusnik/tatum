@@ -313,18 +313,23 @@ pub const NODES: &[NodeDefSpec] = &[
     NodeDefSpec { name: "noise", aliases: &[], category: Category::Source, positional: &[], named: &[SOURCE_PAN],
         waveform: false, rhythm: false, in_chains: false, doc: "White noise." },
     NodeDefSpec { name: "lfo", aliases: &[], category: Category::Source,
-        positional: &[arg!("rate", 0.01, 50.0, 1.0, "Hz"), arg!("depth", 0.0, 1.0, 0.5, "amplitude")],
+        positional: &[arg!("rate", 0.01, 50.0, 1.0, "Hz"), arg!("depth", -1.0, 1.0, 0.5, "amplitude; under zero, the same curve upside down: it falls where it rose")],
         named: &[
             arg!("bars", 0.0, 64.0, 0.0, "cycle length in bars of the song, in place of `rate` (which is then not read): 2 is one cycle every two bars, 0.25 one a beat. The cycle is read off the song's position, not counted from the note; 0, the free lfo"),
             arg!("phase", 0.0, 1.0, 0.0, "share of the cycle gone by on a bar line where a cycle begins, for an lfo with `bars=`: 0 rises from the middle there, 25% is at its top, 50% falls from the middle, 75% is at its bottom"),
         ],
-        waveform: false, rhythm: false, in_chains: false, doc: "Low-frequency oscillator as a control signal. A sine, starting again with each note; its `rate` port lets another modulator speed it up and slow it down. With `bars=` it keeps the song's time instead: `lfo(1, 1, bars=2) > filt.cutoff` (the first number, the rate, is then not read) sweeps the filter an octave either way once every two bars, whatever notes play. Every note and every voice reads the same point of the same cycle, taken from where the song is, so short notes each catch the sweep where it has got to, a track that sat out a scene comes back in step, and a scene's `tempo` or a tempo edit turns it with the bars; the same live as in a render. It has no `rate` port then." },
+        waveform: true, rhythm: false, in_chains: false, doc: "Low-frequency oscillator as a control signal. A sine, starting again with each note; its `rate` port lets another modulator speed it up and slow it down. `shape=` gives it another curve, `lfo(2, 0.5, shape=tri)` (or the word alone, `lfo(2, 0.5, tri)`): `sine` rises from the middle, `tri` a triangle that does the same, `saw` a ramp that rises from the bottom and drops (with a depth under zero it falls and jumps up), `square` high for the first half then low, `sh` a sample-and-hold, one random value a cycle between -depth and depth, other values on every note and the same on every render. With `bars=` it keeps the song's time instead: `lfo(1, 1, bars=2) > filt.cutoff` (the first number, the rate, is then not read) sweeps the filter an octave either way once every two bars, whatever notes play. Every note and every voice reads the same point of the same cycle, taken from where the song is, so short notes each catch the sweep where it has got to, a track that sat out a scene comes back in step, and a scene's `tempo` or a tempo edit turns it with the bars; the same live as in a render. It has no `rate` port then. Every shape works with `bars=`; its `sh` holds one value a cycle, the same for every voice." },
     NodeDefSpec { name: "vel", aliases: &[], category: Category::Source,
-        positional: &[arg!("depth", 0.0, 8.0, 1.0, "what a note at full velocity puts out, in what the port it goes into counts in: octaves on `cutoff` and `pitch`, a share on `amount`")],
+        positional: &[arg!("depth", -8.0, 8.0, 1.0, "what a note at full velocity puts out, in what the port it goes into counts in: octaves on `cutoff` and `pitch`, a share on `amount`; under zero, a harder note takes the port further down")],
         named: &[], waveform: false, rhythm: false, in_chains: false,
-        doc: "How hard the note was struck, as a control signal held for the note: its velocity (0 to 1) times `depth`. `vel(2) > filt.cutoff` opens the filter by up to two octaves on the loudest notes and leaves the softest where the cutoff is written; into a `gain`'s `amount` port it makes a part of the sound follow the velocity twice over. A voice's level follows the velocity already, without it. Write it with its parentheses, `vel()`, so a node named `vel` stays a name." },
+        doc: "How hard the note was struck, as a control signal held for the note: its velocity (0 to 1) times `depth`. `vel(2) > filt.cutoff` opens the filter by up to two octaves on the loudest notes and leaves the softest where the cutoff is written; into a `gain`'s `amount` port it makes a part of the sound follow the velocity twice over. `vel(-0.6) > filt.cutoff` is the other way round: the loudest notes 0.6 of an octave darker. A voice's level follows the velocity already, without it. Write it with its parentheses, `vel()`, so a node named `vel` stays a name." },
+    NodeDefSpec { name: "key", aliases: &[], category: Category::Source,
+        positional: &[arg!("depth", -8.0, 8.0, 1.0, "what a note an octave over `from` puts out, in what the port it goes into counts in: 1 into a `cutoff` port and the filter follows the note octave for octave, 0.5 half as far, under zero the other way")],
+        named: &[arg!("from", 8.0, 20000.0, 261.625_58, "Hz of the note it reads 0 on, where the port is left as written; a note name works too: from=F#2. Unset, middle C (C4)")],
+        waveform: false, rhythm: false, in_chains: false,
+        doc: "The pitch of the note, as a control signal: the octaves the note sits over `from` (under it, negative) times `depth`. `key(1, from=F#2) > filt.cutoff` makes the filter follow the note: the cutoff written is what F#2 plays through, a note an octave up plays through twice that, so the brightness against the note is the same up and down the keyboard. It reads the pitch the voice is at, so it follows a `~note` slide with the oscillators; it does not read an oscillator's own `pitch=` offset, its `pitch` port or `analog`'s detune. Write it with its parentheses, `key()`, so a node named `key` stays a name." },
     NodeDefSpec { name: "rand", aliases: &[], category: Category::Source,
-        positional: &[arg!("spread", 0.0, 8.0, 1.0, "how far from zero a value can land, in what the port it goes into counts in: octaves on `cutoff` and `pitch`, a share on `amount`")],
+        positional: &[arg!("spread", -8.0, 8.0, 1.0, "how far from zero a value can land, in what the port it goes into counts in: octaves on `cutoff` and `pitch`, a share on `amount`; under zero, every value on the other side of zero")],
         named: &[
             arg!("bias", -1.0, 1.0, 0.0, "which way the values go: 0 both ways (-spread..spread), 1 only up (0..spread), -1 only down"),
             arg!("glide", 0.0, 10000.0, 0.0, "ms a newly drawn value takes to arrive from the one before, in a straight line; 0 jumps. Only a value drawn through the `draw` port glides: a note starts on its own"),
@@ -332,7 +337,7 @@ pub const NODES: &[NodeDefSpec] = &[
         waveform: false, rhythm: false, in_chains: false,
         doc: "One random value per note, held for the note: wired to a port, every note gets its own pitch, cutoff or level. The same song renders the same values every time, and no two notes share one. With a `dust` in its `draw` port it draws again on every impulse. `rand(0.5) > filt.cutoff` opens or closes the filter by up to half an octave, differently on each note. Write it with its parentheses, `rand()`, so a node named `rand` stays a name." },
     NodeDefSpec { name: "wander", aliases: &[], category: Category::Source,
-        positional: &[arg!("rate", 0.01, 50.0, 1.0, "Hz: new destinations a second, on average; the curve turns about two thirds as often"), arg!("depth", 0.0, 8.0, 0.5, "how far from zero it goes, in what the port it goes into counts in")],
+        positional: &[arg!("rate", 0.01, 50.0, 1.0, "Hz: new destinations a second, on average; the curve turns about two thirds as often"), arg!("depth", -8.0, 8.0, 0.5, "how far from zero it goes, in what the port it goes into counts in; under zero, the same curve upside down")],
         named: &[arg!("jitter", 0.0, 1.0, 0.5, "share of unevenness in when it picks a new destination: 0 a steady clock, 1 as uneven as it gets; `jitter=50%` reads the same as 0.5")],
         waveform: false, rhythm: false, in_chains: false,
         doc: "A smooth random curve between -depth and depth that never repeats, as a control signal: a sweep that is not an LFO's. It runs free from the moment the song starts, whether or not its track is playing, and every voice reads the same curve, so a new note finds it where the song is and a chord moves as one; the same song renders the same curve every time. `wander(0.2hz, 1) > filt.cutoff` drifts the filter an octave either way over tens of seconds. Write it with its parentheses." },
@@ -370,7 +375,7 @@ pub const NODES: &[NodeDefSpec] = &[
         doc: "Puts what flows through it somewhere between the speakers, inside an instrument: it makes the instrument stereo, a voice at a time. `amp > pan(-0.3) as place`, `place > out`. Its `pan` port adds to the position, so `rand(0.8) > place.pan` puts every note somewhere of its own and an `lfo` or a `wander` moves it. What is placed is `x*(1-p)` on the left and `x*(1+p)` on the right: its middle is the same wherever it is, so nothing is lost in mono; all the way to a side it is 6 dB up in that speaker, 3 more than a track's equal-power `pan`, and the other speaker has what the 120 Hz floor leaves of it (7 dB under at 220 Hz, 26 dB at 1760 Hz). Under 120 Hz an instrument keeps everything in the middle. Whatever comes after it in the graph (a filter, an envelope) runs both channels. Write it with its parentheses." },
     NodeDefSpec { name: "gain", aliases: &[], category: Category::Util,
         positional: &[arg!("amount", 0.0, 10.0, 1.0, "linear multiplier")], named: &[],
-        waveform: false, rhythm: false, in_chains: true, doc: "Linear gain. Inside an instrument its `amount` port lets a control signal move it." },
+        waveform: false, rhythm: false, in_chains: true, doc: "Linear gain. Inside an instrument its `amount` port lets a control signal move it, and on a control signal's way to a port (and only there) the amount may be under zero, down to -10, which turns the signal upside down: `env > gain(-1) > filt.cutoff` closes the filter as the envelope rises." },
     NodeDefSpec { name: "saturate", aliases: &["drive"], category: Category::Effect,
         positional: &[arg!("drive", 0.0, 10.0, 1.0, "input gain into the tanh; 0.3 warm, 2 heavy")], named: &[],
         waveform: false, rhythm: false, in_chains: true, doc: "tanh soft clipping, run at four times the sample rate so that what it makes past the top of the band does not fold back. It lifts quiet sound (`tanh(x * drive) / tanh(drive)`: +2.4 dB at drive 1, +9.6 dB at drive 3) and leaves an offset from a lopsided wave." },
@@ -536,6 +541,25 @@ const RATE_PORT: Port = Port {
     doc: "octaves on top of its rate: 1.0 is twice as fast, -1.0 half; one modulator moving another",
 };
 
+const ATTACK_PORT: Port = Port {
+    name: "attack",
+    doc: "octaves of time on top of the attack, read once as the note starts: 1.0 is twice as long, -1.0 half, within 4 either way",
+};
+const DECAY_PORT: Port = Port {
+    name: "decay",
+    doc: "octaves of time on top of the decay, read once as the note starts: `vel(1) > amp.decay` and the loudest notes ring twice as long",
+};
+const RELEASE_PORT: Port =
+    Port { name: "release", doc: "octaves of time on top of the release, read once as the note starts" };
+const HIT_DECAY_PORT: Port = Port {
+    name: "decay",
+    doc: "octaves of time on top of how long the hit rings (a kick's or a tom's hold and release, a hat's decay, a snare's body and wires, a clap's tail), read once as the hit starts: 1.0 is twice as long, within 4 either way",
+};
+const HIT_PITCH_PORT: Port = Port {
+    name: "pitch",
+    doc: "octaves on top of the hit's pitch (a kick's or a tom's whole sweep, a hat's partials, a snare's note), read once as the hit starts: 1/12 is a semitone up",
+};
+
 /// The ports each node has. A node not listed has none.
 pub const PORTS: &[(&str, &[Port])] = &[
     ("osc", OSC_PORTS),
@@ -543,7 +567,24 @@ pub const PORTS: &[(&str, &[Port])] = &[
     // Not the biquads: a `lowpass`, `highpass` or `bandpass` retuned every
     // sample is unstable, and runs off to infinity under an oscillator.
     ("ladder", &[CUTOFF_PORT]),
-    ("svf", &[CUTOFF_PORT, Port { name: "morph", doc: "added to `morph=`, kept within 0..1; not with `bandpass`" }]),
+    (
+        "svf",
+        &[
+            CUTOFF_PORT,
+            Port { name: "morph", doc: "added to `morph=`, kept within 0..1; not with `bandpass`" },
+            Port {
+                name: "ring",
+                doc: "octaves of time on top of `ring=`, which has to be written: 1.0 rings twice as long, -1.0 half, within 4 either way and 0.5 ms to 500 ms",
+            },
+        ],
+    ),
+    ("adsr", &[ATTACK_PORT, DECAY_PORT, RELEASE_PORT]),
+    ("perc", &[ATTACK_PORT, DECAY_PORT]),
+    ("kick", &[HIT_DECAY_PORT, HIT_PITCH_PORT]),
+    ("tom", &[HIT_DECAY_PORT, HIT_PITCH_PORT]),
+    ("hat", &[HIT_DECAY_PORT, HIT_PITCH_PORT]),
+    ("snare", &[HIT_DECAY_PORT, HIT_PITCH_PORT]),
+    ("clap", &[HIT_DECAY_PORT]),
     ("lfo", &[RATE_PORT]),
     ("dust", &[RATE_PORT]),
     (
@@ -573,7 +614,7 @@ pub const PORTS: &[(&str, &[Port])] = &[
 /// port they move it, and wired into the sound as well they would sit in it
 /// as DC, which the compiler refuses.
 pub fn is_control(kind: &str) -> bool {
-    matches!(kind, "lfo" | "rand" | "wander")
+    matches!(kind, "lfo" | "rand" | "wander" | "key")
 }
 
 /// The words that make an `svf` the bandpass.

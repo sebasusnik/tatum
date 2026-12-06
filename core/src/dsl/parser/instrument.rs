@@ -472,13 +472,18 @@ impl Parser {
                 self.advance();
                 if matches!(self.peek(), Token::Eq) {
                     self.advance();
-                    if let Some(val) = self.named_arg_value(kind, &name) {
+                    // `shape=tri`: an lfo's shape is a word, not a number.
+                    if let (true, Token::Ident(word)) = (kind == "lfo" && name == "shape", self.peek().clone()) {
+                        self.advance();
+                        params.push(Param::Waveform(word));
+                    } else if let Some(val) = self.named_arg_value(kind, &name) {
                         params.push(Param::Named(name, val));
                     }
                 } else {
                     // Not named — restore and parse as positional
                     self.pos = saved_pos;
-                    if is_waveform(&name) || is_vowel(&name) || is_filter_mode(&name) {
+                    let shape = kind == "lfo" && crate::primitives::lfo::LfoWaveform::from_word(&name).is_some();
+                    if is_waveform(&name) || is_vowel(&name) || is_filter_mode(&name) || shape {
                         self.advance();
                         params.push(Param::Waveform(name));
                     } else {
@@ -624,10 +629,10 @@ fn is_dsp_keyword(word: &str) -> bool {
 
 /// The nodes that are one only when written with their parentheses, so that
 /// a node or a track named with the same word stays a name: `kick()`, and
-/// `rand()`, `wander()`, `dust()`, `vel()`. (`pan()` too, which is a word of its own:
+/// `rand()`, `wander()`, `dust()`, `vel()`, `key()`. (`pan()` too, which is a word of its own:
 /// a track's `pan`.)
 fn needs_parens(word: &str) -> bool {
-    is_drum_node(word) || matches!(word, "rand" | "wander" | "dust" | "vel")
+    is_drum_node(word) || matches!(word, "rand" | "wander" | "dust" | "vel" | "key")
 }
 
 /// Vowel words accepted by the `vowel` node.

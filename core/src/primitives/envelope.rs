@@ -75,7 +75,13 @@ pub struct Envelope {
     /// What the attack, the decay and the release are each multiplied by on
     /// their way to a rate: 1, unless [`Self::stretch`] said otherwise.
     stretch: [f32; 3],
+    /// The time ports have had their say for this note: see [`Self::swing`].
+    swung: bool,
 }
+
+/// How far a time port can take a stage, in octaves either way: 16 times as
+/// long or a sixteenth.
+pub const TIME_PORT_OCTAVES: f32 = 4.0;
 
 impl Envelope {
     pub fn new(sample_rate: f32) -> Self {
@@ -91,6 +97,7 @@ impl Envelope {
             decay_coeff: 0.0,
             release_coeff: 0.0,
             stretch: [1.0; 3],
+            swung: false,
         };
         env.recalc_rates();
         env
@@ -139,6 +146,24 @@ impl Envelope {
     /// percent one voice's envelope differs from another's (`analog`).
     pub fn stretch(&mut self, attack: f32, decay: f32, release: f32) {
         self.stretch = [attack, decay, release];
+        self.recalc_rates();
+    }
+
+    /// What the `attack`, `decay` and `release` ports read as the note
+    /// starts, in octaves of time: 1 makes that stage twice as long, -1 half,
+    /// within [`TIME_PORT_OCTAVES`], on top of whatever the times are set to
+    /// now or later. Only the first call of an envelope's life counts, so
+    /// the note keeps the times it started with.
+    pub fn swing(&mut self, octaves: [f32; 3]) {
+        if self.swung {
+            return;
+        }
+        self.swung = true;
+        for (k, o) in self.stretch.iter_mut().zip(octaves) {
+            if o.is_finite() {
+                *k *= math::pow2(math::clamp(o, -TIME_PORT_OCTAVES, TIME_PORT_OCTAVES));
+            }
+        }
         self.recalc_rates();
     }
 
