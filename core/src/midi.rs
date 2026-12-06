@@ -66,9 +66,14 @@ pub enum Move {
 }
 
 /// The travel of a knob on a node's argument, written with no range: all
-/// the argument takes, geometrically for a frequency.
+/// the argument takes (a `gain`'s amount: up to 1), geometrically for a
+/// frequency.
 fn arg_span(arg: &crate::nodes::Arg) -> Span {
-    Span::two(arg.min, arg.max, arg.doc.starts_with("Hz") && arg.min > 0.0)
+    // A `gain`'s amount is written up to 10, twenty decibels over: with no
+    // range a knob on it stops at 1, the sound as it is, as a knob on a
+    // track's `gain` always has. A range reaches the rest on purpose.
+    let top = if arg.doc.starts_with("linear multiplier") { arg.max.min(1.0) } else { arg.max };
+    Span::two(arg.min, top, arg.doc.starts_with("Hz") && arg.min > 0.0)
 }
 
 /// A node's argument, as [`crate::dsl::compiler::reach`] finds it, in the

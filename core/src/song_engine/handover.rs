@@ -101,6 +101,7 @@ impl SongEngine {
         if !self.arrangement.is_empty() {
             self.scene_step = (self.arrangement_bar_count as usize + 1) * self.steps_per_bar;
         }
+        self.put_node_lanes();
         self.current_step_duration = self.effective_step_samples(self.global_step);
         self.sample_counter = self.current_step_duration;
         self.set_song_clock(self.samples_at_bar(bar));
@@ -294,6 +295,9 @@ impl SongEngine {
         if map.lanes {
             self.lane_origin = old.lane_origin;
         }
+        // The lanes on node arguments, where the song is now: a chain made
+        // new for this engine starts on its lane's value, not as written.
+        self.put_node_lanes();
         // Smoothed and random state continues regardless of what changed: a
         // gain ramp restarting or the humanize sequence rewinding is audible.
         core::mem::swap(&mut self.timing_rng, &mut old.timing_rng);

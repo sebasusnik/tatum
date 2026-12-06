@@ -203,12 +203,43 @@ pub fn reach(song: &Song, target: &str, knob: bool) -> Result<Option<Reached>, S
             )
         });
     };
+    // A filter's own envelope is struck by a note, and only where the
+    // filter was written with a depth for it: anywhere else `edepth` would
+    // be a lane that compiles and moves nothing.
+    if row.name == "edepth" {
+        if chain {
+            return Err(format!(
+                "'{}' is in a chain, where no note strikes a filter's envelope, so `edepth` moves nothing there; it moves on a filter inside an instrument",
+                label
+            ));
+        }
+        if written(f.kind, f.params, row) <= 0.0 {
+            return Err(format!(
+                "'{}' is written without `edepth=`, so its envelope is never struck and a lane or a knob on `edepth` would move nothing; write the node with one for it to set out from, like `{}(..., edepth=1)`",
+                label, f.kind
+            ));
+        }
+    }
     Ok(Some(Reached {
         reach: Reach { place: f.place, owner: String::from(owner), node: f.node, arg: row.name },
         arg: row,
         kind: String::from(f.kind),
         written: written(f.kind, f.params, row),
     }))
+}
+
+/// A `<owner> <node>` that names two nodes: a track called as its
+/// instrument is, with a node of that name in its chain and another inside
+/// the instrument. The track's is the one reached; `None` when there is
+/// only one. For `tatum check` to say so.
+pub fn shadowed(song: &Song, target: &str) -> Option<(String, String)> {
+    let mut words = target.split('.');
+    let (owner, label) = (words.next()?, words.next()?);
+    let track = song.tracks.iter().find(|t| t.name == owner)?;
+    let inst = song.instruments.iter().find(|i| i.name == owner)?;
+    let in_chain = track.routing.iter().any(|n| n.label.as_deref() == Some(label));
+    let inside = inst.nodes.iter().any(|n| n.alias.as_deref() == Some(label));
+    (in_chain && inside).then(|| (String::from(owner), String::from(label)))
 }
 
 /// The name in `known` nearest `name`, if one is near: a letter or two off,

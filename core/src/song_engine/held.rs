@@ -38,6 +38,24 @@ fn same_target(a: &FastOp, b: &FastOp) -> bool {
     }
 }
 
+/// The node table's name for what one of the ten old parameter names of a
+/// chain node moves (`MASTER_AUTO_PARAMS`), where a lane can reach it by
+/// that name too: a knob written `lead lp cutoff` and a lane written
+/// `auto lead lp cutoff` are on the same thing by two paths.
+pub(super) fn arg_of_param(param: &str) -> Option<&'static str> {
+    Some(match param {
+        "cutoff" => "cutoff",
+        "drive" => "drive",
+        "morph" => "morph",
+        "tilt" | "gain" => "amount",
+        "eq_low" => "low",
+        "eq_mid" => "mid",
+        "eq_high" => "high",
+        "comp_threshold" => "threshold",
+        _ => return None,
+    })
+}
+
 /// Notes and the pitch strip are events and positions of the keys, not
 /// values a scene would overwrite.
 fn holdable(op: &FastOp) -> bool {
@@ -99,6 +117,15 @@ impl SongEngine {
             ) => node_idx == node && param_name.as_str() == *param,
             (AutoTarget::NodeArg { place, node, arg }, FastOp::NodeArg { place: p, node: n, arg: a, .. }) => {
                 place == p && node == n && arg == a
+            }
+            // The same argument, held by its old name.
+            (AutoTarget::NodeArg { place, node, arg }, FastOp::NodeParam { track, node: n, param, .. }) => {
+                let same_place = match (place, track) {
+                    (super::Place::Track(t), Some(u)) => t == u,
+                    (super::Place::Master, None) => true,
+                    _ => false,
+                };
+                same_place && node == n && arg_of_param(param) == Some(*arg)
             }
             (AutoTarget::DelayMix, FastOp::DelayMix(_)) => true,
             (AutoTarget::ReverbFreeze, FastOp::ReverbFreeze(_)) => true,

@@ -209,6 +209,28 @@ fn chain_arg(params: &[super::ast::Param], name: &str) -> Option<f32> {
 pub fn lint_song(song: &Song) -> Vec<Lint> {
     let mut out = Vec::new();
 
+    // A lane or a knob on `<owner> <node> ...` where a track and an
+    // instrument share the owner's name and each has a node of that name:
+    // it reaches the track's, and nothing reaches the other.
+    let lanes = song.scenes.iter().flat_map(|s| s.automations.iter()).chain(song.automations.iter());
+    let named = lanes.map(|a| a.target.as_str()).chain(song.midi.iter().map(|m| m.target.as_str()));
+    let mut told: Vec<(String, String)> = Vec::new();
+    for target in named {
+        if let Some(pair) = crate::dsl::compiler::reach::shadowed(song, target) {
+            if !told.contains(&pair) {
+                out.push(lint(
+                    "node_name_twice",
+                    format!(
+                        "'{} {}' names two nodes: one in the chain of track '{}' and one inside instrument '{}'. A lane or a knob on it moves the one in the track's chain",
+                        pair.0, pair.1, pair.0, pair.0
+                    ),
+                    "Give one of the two nodes another name (`... as chain_filt`), or the track another name than its instrument: as it is, nothing can reach the node inside the instrument.",
+                ));
+                told.push(pair);
+            }
+        }
+    }
+
     // Tracks as they appear anywhere (top level and scenes), keyed by name.
     let all_tracks: Vec<&TrackDef> =
         song.tracks.iter().chain(song.scenes.iter().flat_map(|s| s.tracks.iter())).collect();

@@ -98,7 +98,9 @@ pub fn targets(song: &Song, track: &str) -> Vec<Target> {
             // Every other argument of the node that moves while it plays.
             for arg in tatum_core::dsl::compiler::reach::movable(&node.kind, &node.params) {
                 let words = format!("{} {} {}", track, label, arg);
-                if !out.iter().any(|t| t.words == words) {
+                // Only what a knob's line would compile with.
+                let reached = tatum_core::dsl::compiler::reach::reach(song, &words.replace(' ', "."), true);
+                if matches!(reached, Ok(Some(_))) && !out.iter().any(|t| t.words == words) {
                     out.push(Target { words, doc: format!("{} of the {} in its chain", arg, node.kind) });
                 }
             }

@@ -241,6 +241,13 @@ impl SongInstrument {
         }
     }
 
+    pub(super) fn set_arg_now(&mut self, node: usize, arg: &'static str, value: f32) -> bool {
+        match self {
+            Self::Graph(inst) => inst.set_arg_now(node, arg, value),
+            _ => false,
+        }
+    }
+
     pub(super) fn home_args(&mut self) {
         if let Self::Graph(inst) = self {
             inst.home_args();

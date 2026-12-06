@@ -140,6 +140,9 @@ impl SongEngine {
             }
         }
         self.active_automations = lanes;
+        // What this scene's lanes move is where they start, not on its way
+        // home and back.
+        self.put_node_lanes();
         self.refresh_track_rests();
     }
 

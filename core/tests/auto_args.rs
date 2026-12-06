@@ -173,19 +173,61 @@ fn a_lane_moves_an_envelopes_release() {
     assert_eq!(long, ms);
 }
 
-/// A song that names no node argument plays the samples it played: the
-/// lanes that were there before take the path they took.
+/// A song of the targets that were there before plays what `main` played
+/// before any of this: a node's `wet` on a track, a master node by its old
+/// names, a module's parameter and a level, all by lanes in a scene. The
+/// numbers are of `origin/main` at 61c5adf, measured there with this same
+/// code: the level of each half bar and of its sample-to-sample difference,
+/// in dB. (Every tracked song was also rendered by both and hashed; this is
+/// the part of that a test can hold.)
 #[test]
-fn a_song_without_one_is_the_samples_it_was() {
-    let old = format!(
-        "{}\nscene a {{\n  auto click echo wet 0 > 1\n  auto master trim gain 0.5 > 1\n  track click {{ play hit using tick }}\n}}\narrange {{ a x2 }}\n",
-        ECHO
-    );
-    let song = dsl::compiler::compile(&dsl::parse(&old).unwrap()).unwrap();
+fn a_song_of_the_old_targets_plays_what_main_played() {
+    const OLD: &str = r#"
+tempo 120
+humanize 0
+sidechain 0
+module bass low { cutoff 0.75 sustain 0.9 }
+pattern line { C2:0.9 - - -  C2:0.9 - - -  C2:0.9 - - -  C2:0.9 - - - }
+track bass { play line using low level 0.5 out > lowpass(300, 0.1) as lp > delay(1/8, 0.4) as echo > master }
+master { in > lowpass(8000, 0.05) as dj > gain(1.0) as trim > out }
+scene a {
+  auto bass.lp wet 0 > 1
+  auto bass.echo wet 1 > 0
+  auto master trim gain 0.3 > 1
+  auto master dj cutoff 400 > 8000
+  auto low cutoff 0.3 > 0.8
+  auto bass level 0.2 > 0.6
+  track bass { play line using low }
+}
+arrange { a x4 }
+"#;
+    const MAIN: [(f32, f32); 8] = [
+        (-41.3791, -70.8904),
+        (-37.7737, -66.9703),
+        (-35.5183, -65.5168),
+        (-33.5176, -64.5789),
+        (-31.5773, -63.5647),
+        (-29.5768, -62.1934),
+        (-27.4634, -60.1985),
+        (-25.2743, -57.7468),
+    ];
+    let song = dsl::compiler::compile(&dsl::parse(OLD).unwrap()).unwrap();
     assert!(song.scenes[0].automations.iter().all(|a| a.reach.is_none()), "an old target took the new path");
-    // And twice the same, with and without a lane of the new kind elsewhere
-    // in the file being absent: the engine is deterministic.
-    assert_eq!(render(&old, 2), render(&old, 2));
+    let x = render(OLD, 4);
+    assert_eq!(x.len(), 352800 * (SAMPLE_RATE as usize) / 44100);
+    if SAMPLE_RATE != 44100.0 {
+        return;
+    }
+    let b = bar(120.0);
+    for (i, (level, top)) in MAIN.iter().enumerate() {
+        let seg = &x[i * b / 2..(i + 1) * b / 2];
+        let diff: Vec<f32> = seg.windows(2).map(|w| w[1] - w[0]).collect();
+        let (l, t) = (db(rms(seg)), db(rms(&diff)));
+        assert!(
+            (l - level).abs() < 0.02 && (t - top).abs() < 0.02,
+            "half bar {i}: {l:.4}, {t:.4}; main {level}, {top}"
+        );
+    }
 }
 
 /// Out of range, a wrong unit, an argument the node has not got, a node
@@ -507,4 +549,278 @@ fn a_lane_moves_a_track_filters_cutoff_in_hz() {
     assert!(last(&rising) > first(&rising) + 3.0, "rising: {} then {}", first(&rising), last(&rising));
     let end = |x: &[f32]| bright(&x[4 * b - b / 16..4 * b]);
     assert!(first(&falling) > end(&falling) + 3.0, "falling: {} then {}", first(&falling), end(&falling));
+}
+
+/// A held sine through a gain a lane holds at nothing, in two scenes in a
+/// row: silence from the first sample, through both and across the line
+/// between them. (The lane's value used to arrive some 70 ms into a scene,
+/// and a scene start sent the gain towards what is written for a block: a
+/// burst at the top and another on the line.) The same for a gain inside
+/// the instrument, and for a lane outside any scene.
+#[test]
+fn a_lane_holds_from_the_first_sample_and_across_a_scene_line() {
+    let song = |chain: &str, inside: &str, lanes: &str| {
+        format!(
+            "tempo 120\nhumanize 0\nsidechain 0\ninstrument tone {{\n  osc sine(220) as src\n  gain({inside}) as vol\n  adsr(0.001, 0.1, 1.0, 0.05) as amp\n  src > vol > amp > out\n}}\npattern hold {{ A3 .. .. ..  .. .. .. ..  .. .. .. ..  .. .. .. .. }}\ntrack d {{ play hold using tone level 0.8 out > gain({chain}) as fade > master }}\n{lanes}\n"
+        )
+    };
+    let scenes = |lane: &str| {
+        format!(
+            "scene a {{\n  {lane}\n  track d {{ play hold using tone }}\n}}\nscene b {{\n  {lane}\n  track d {{ play hold using tone }}\n}}\narrange {{ a x2 b x2 }}"
+        )
+    };
+    let loudest = |x: &[f32]| x.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+    // The song is heard at all without the lane.
+    assert!(loudest(&render(&song("1.0", "1.0", &scenes("")), 4)) > 0.05);
+    for (what, src) in [
+        ("a track's gain, in scenes", song("1.0", "1.0", &scenes("auto d fade amount 0 > 0"))),
+        ("an instrument's gain, in scenes", song("1.0", "1.0", &scenes("auto tone vol amount 0 > 0"))),
+        ("a track's gain, outside any scene", song("1.0", "1.0", "auto d fade amount 0 > 0 over 2")),
+        ("an instrument's gain, outside any scene", song("1.0", "1.0", "auto tone vol amount 0 > 0 over 2")),
+    ] {
+        let x = render(&src, 4);
+        assert_eq!(loudest(&x), 0.0, "{what}: not silence");
+    }
+    // Held at a quarter in both scenes, it is the song written with the
+    // gain at a quarter, to the sample: nothing of the 1 that is written
+    // is heard at the top or on the line. (The gain went from 0.25 towards
+    // 1 for a block at each.) The same inside the instrument.
+    let written = render(&song("0.25", "1.0", &scenes("")), 4);
+    let held = render(&song("1.0", "1.0", &scenes("auto d fade amount 0.25 > 0.25")), 4);
+    assert!(held == written, "a track's gain held at 0.25 is not the gain written at 0.25");
+    let written = render(&song("1.0", "0.25", &scenes("")), 4);
+    let held = render(&song("1.0", "1.0", &scenes("auto tone vol amount 0.25 > 0.25")), 4);
+    assert!(held == written, "an instrument's gain held at 0.25 is not the gain written at 0.25");
+}
+
+/// A session: a planner and a player on `src`, started.
+fn session(src: &str) -> (LivePlanner, LivePlayer) {
+    let mut planner = LivePlanner::new();
+    let mut player = LivePlayer::new();
+    player.apply(planner.plan(src, player.generation()).unwrap_or_else(|e| panic!("{e:?}")));
+    player.start();
+    (planner, player)
+}
+
+/// `bars` bars of a session at 120 BPM.
+fn play(player: &mut LivePlayer, bars: usize) -> Vec<f32> {
+    let (mut l, mut r) = ([0.0f32; BLOCK_SIZE], [0.0f32; BLOCK_SIZE]);
+    let mut out = Vec::new();
+    while out.len() < bars * bar(120.0) {
+        player.process(&mut l, &mut r);
+        out.extend_from_slice(&l);
+    }
+    out
+}
+
+/// A lane on a track's or a bus's node deleted from the text while it
+/// plays: the argument goes back to what is written. (The chain was
+/// carried over to the new engine with the lane's last value in it, and
+/// with no scene to start nothing ever sent it home: the repeats stayed
+/// 33 dB up for good.)
+#[test]
+fn a_lane_deleted_while_playing_gives_the_argument_back() {
+    let on_bus = ECHO.replace("out > delay(1/8, 0.3) as echo > master", "out > room");
+    for (what, base, lane) in [
+        ("a track's node", String::from(ECHO), "auto click echo feedback 0.9 > 0.9 over 1\n"),
+        ("a bus's node", on_bus.clone(), "auto room tail feedback 0.9 > 0.9 over 1\n"),
+        ("a bus node's wet", on_bus.clone(), "auto room tail wet 0 > 0 over 1\n"),
+    ] {
+        // The repeats against the click they are of, bar by bar: an edit
+        // does not measure the song's level again, so the level of a
+        // session that was louder for a while stays a few dB down.
+        let tails = |x: &[f32], bars: usize| -> Vec<f32> {
+            let b = bar(120.0);
+            (0..bars).map(|i| db(rms(&x[i * b + b / 2..(i + 1) * b])) - db(rms(&x[i * b..i * b + b / 16]))).collect()
+        };
+        let (_, mut plain) = session(&base);
+        let plain = tails(&play(&mut plain, 8), 8);
+        let (mut planner, mut player) = session(&format!("{base}{lane}"));
+        let before = tails(&play(&mut player, 3), 3);
+        assert!((before[2] - plain[2]).abs() > 10.0, "{what}: the lane did nothing: {before:?} against {plain:?}");
+        let plan = planner.plan(&base, player.generation()).unwrap_or_else(|e| panic!("{e:?}"));
+        player.apply(plan);
+        let after = tails(&play(&mut player, 5), 5);
+        // Two bars on, the long repeats are gone and it is the song as written.
+        for b in 3..5 {
+            assert!(
+                (after[b] - plain[3 + b]).abs() < 1.5,
+                "{what}: bar {b} after the edit {after:?}, as written {plain:?}"
+            );
+        }
+    }
+}
+
+/// A knob on a track filter's cutoff by its old name, against a lane on
+/// the same cutoff: the held knob wins, as it does everywhere else. (The
+/// two took different paths and nothing paired them: the knob did nothing.)
+#[test]
+fn a_held_knob_wins_over_a_lane_on_the_same_track_argument() {
+    let base = LEAD.replace("out > master", "out > lowpass(8khz, 0.05) as lp > master");
+    let lane = "auto lead lp cutoff 200hz > 300hz over 2\n";
+    let knob = "midi {\n  cc 20 > lead lp cutoff\n}\n";
+    let b = bar(120.0);
+    let bright = |x: &[f32]| {
+        let seg = &x[b + b / 4..2 * b - b / 8];
+        let diff: Vec<f32> = seg.windows(2).map(|w| w[1] - w[0]).collect();
+        db(rms(&diff)) - db(rms(seg))
+    };
+    let run = |src: &str, turn: bool| {
+        let (mut planner, mut player) = session(src);
+        if turn {
+            let turned = planner.knob(20, 127, player.generation());
+            assert!(matches!(turned.plans[0], Plan::Control { op: FastOp::NodeParam { param: "cutoff", .. }, .. }));
+            for plan in turned.plans {
+                player.apply(plan);
+            }
+        }
+        bright(&play(&mut player, 2))
+    };
+    let open = run(&format!("{base}{knob}"), true);
+    let lane_alone = run(&format!("{base}{knob}{lane}"), false);
+    let both = run(&format!("{base}{knob}{lane}"), true);
+    assert!(open > lane_alone + 4.0, "the lane closes nothing: {lane_alone} against {open}");
+    assert!(
+        (both - open).abs() < 1.0,
+        "knob held at the top with the lane: {both} dB; knob alone {open}, lane alone {lane_alone}"
+    );
+
+    // And held after the lane has moved it, across a scene line: the scene
+    // start sends the lane's argument home (200 Hz as written), and the knob
+    // holds it at 8 kHz all the same.
+    let scenes = format!(
+        "{}scene a {{\n  auto lead lp cutoff 300hz > 300hz\n  track lead {{ play hold using lead }}\n}}\nscene b {{\n  track lead {{ play hold using lead }}\n}}\narrange {{ a x1 b x3 }}\n",
+        LEAD.replace("out > master", "out > lowpass(200hz, 0.05) as lp > master")
+    );
+    let mut e = engine(&scenes);
+    let (mut l, mut r) = ([0.0f32; BLOCK_SIZE], [0.0f32; BLOCK_SIZE]);
+    let mut out = Vec::new();
+    let mut held = false;
+    while out.len() < 3 * b {
+        if !held && out.len() > b / 2 {
+            e.hold(FastOp::NodeParam { track: Some(0), node: 0, param: "cutoff", value: 8000.0 });
+            held = true;
+        }
+        e.process_block_stereo(&mut l, &mut r);
+        out.extend_from_slice(&l);
+    }
+    let mut written = engine(&scenes.replace("auto lead lp cutoff 300hz > 300hz", ""));
+    let as_written = bright(&written.render(3).0[b..]);
+    let in_b = bright(&out[b..]);
+    assert!(
+        in_b > as_written + 3.0,
+        "held at 8 kHz it is {in_b} dB in the next scene; at the 200 Hz written, {as_written}"
+    );
+}
+
+/// `edepth` of a filter moves only where its envelope is struck: inside an
+/// instrument, on a filter written with one. Anywhere else it compiled and
+/// moved nothing; now it says so.
+#[test]
+fn edepth_moves_where_the_envelope_is_struck_or_is_an_error() {
+    let with = LEAD.replace("svf(880hz, 0.05)", "svf(400hz, 0.3, ed=0.3, edepth=1)");
+    let without = LEAD.replace("svf(880hz, 0.05)", "svf(400hz, 0.3, ed=0.3)");
+    let lane = "auto lead filt edepth 3000 > 3000 over 4\n";
+    assert_ne!(render(&with, 1), render(&format!("{with}{lane}"), 1), "the lane on a written edepth is not heard");
+    let e = error(&format!("{without}{lane}"));
+    assert!(
+        e.contains("is written without `edepth=`") && e.contains(&format!("line {}", without.lines().count() + 1)),
+        "{e}"
+    );
+    let chain = LEAD.replace("out > master", "out > lowpass(2khz, 0.1, edepth=500) as lp > master");
+    let e = error(&format!("{chain}auto lead lp edepth 100 > 3000 over 4\n"));
+    assert!(e.contains("no note strikes a filter's envelope"), "{e}");
+    let e = error(&format!("{without}midi {{\n  cc 20 > lead filt edepth\n}}\n"));
+    assert!(e.contains("is written without `edepth=`"), "{e}");
+}
+
+/// A track called as its instrument is, each with a node of the same name:
+/// the lane reaches the track's, and `check` says which.
+#[test]
+fn a_name_that_is_two_nodes_is_warned_about() {
+    let twice = LEAD.replace("out > master", "out > lowpass(2khz, 0.1) as filt > master");
+    let codes = |src: &str| -> Vec<String> {
+        let ast = dsl::parse(src).unwrap();
+        dsl::lint::lint_song(&ast).iter().filter(|l| l.code == "node_name_twice").map(|l| l.message.clone()).collect()
+    };
+    let told = codes(&format!("{twice}auto lead filt cutoff 300hz > 2khz over 4\n"));
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].contains("moves the one in the track's chain"), "{told:?}");
+    assert_eq!(codes(&format!("{twice}midi {{\n  cc 20 > lead filt cutoff\n}}\n")).len(), 1);
+    // It is the track's lowpass that moved: the lane's kind of node says so.
+    let song =
+        dsl::compiler::compile(&dsl::parse(&format!("{twice}auto lead filt cutoff 300hz > 2khz over 4\n")).unwrap());
+    let reach = song.unwrap().automations[0].reach.clone().unwrap();
+    assert_eq!(reach.place, dsl::compiler::ReachPlace::Track);
+    // One name, one node: nothing to say.
+    assert!(codes(&format!("{LEAD}auto lead filt cutoff 300hz > 2khz over 4\n")).is_empty());
+    assert!(codes(&twice).is_empty(), "nothing names it");
+}
+
+/// A knob with no range on a `gain`'s amount stops at 1, the sound as it
+/// is: the 10 it can be written to is twenty decibels over, by accident.
+#[test]
+fn a_knob_on_a_gain_stops_at_one_unless_given_a_range() {
+    let top = |line: &str| {
+        let (mut planner, player) = session(&format!("{ECHO}midi {{\n  {line}\n}}\n"));
+        match knob_ops(&mut planner, &player, 20, 127)[0] {
+            FastOp::NodeArg { arg: "amount", value, .. } => value,
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(top("cc 20 > master trim amount"), 1.0);
+    assert!((top("cc 20 > master trim amount 0db..6db") - 1.9953).abs() < 1.0e-3);
+}
+
+/// The text edited under a lane and a knob on a node: the node moved down
+/// its chain, renamed, and taken out. A text that still names what is gone
+/// does not compile and the song plays on; one that names it rightly takes
+/// over, and the knob finds the node where it now stands.
+#[test]
+fn a_node_edited_under_a_lane_and_a_knob_plays_on() {
+    let knob = "midi {\n  cc 20 > click echo feedback\n}\n";
+    let lane = "auto click echo feedback 0.2 > 0.9 over 4\n";
+    let src = format!("{ECHO}{lane}{knob}");
+    let (mut planner, mut player) = session(&src);
+    let turn = |planner: &mut LivePlanner, player: &mut LivePlayer| {
+        let ops = knob_ops(planner, player, 20, 100);
+        for plan in planner.knob(20, 100, player.generation()).plans {
+            player.apply(plan);
+        }
+        ops
+    };
+    assert!(matches!(turn(&mut planner, &mut player)[0], FastOp::NodeArg { node: 0, arg: "feedback", .. }));
+    let finite = |x: &[f32]| x.iter().all(|s| s.is_finite() && s.abs() <= 1.0);
+    assert!(finite(&play(&mut player, 1)));
+
+    // Another node written in front of it: the same name, one place down.
+    let moved = src.replace("out > delay(1/8, 0.3) as echo", "out > gain(0.9) as pre > delay(1/8, 0.3) as echo");
+    player.apply(planner.plan(&moved, player.generation()).unwrap_or_else(|e| panic!("{e:?}")));
+    assert!(finite(&play(&mut player, 2)));
+    assert!(matches!(turn(&mut planner, &mut player)[0], FastOp::NodeArg { node: 1, arg: "feedback", .. }));
+    assert!(finite(&play(&mut player, 1)));
+
+    // Renamed, with the lane and the knob still on the old name: refused,
+    // and what was playing plays on, the knob still on its node.
+    let renamed = moved.replace("as echo", "as eko");
+    assert!(planner.plan(&renamed, player.generation()).is_err(), "a lane on a node that is gone compiled");
+    assert!(finite(&play(&mut player, 1)));
+    assert!(matches!(turn(&mut planner, &mut player)[0], FastOp::NodeArg { node: 1, .. }));
+
+    // The node taken out, and the lane and the knob with it: the knob moves
+    // nothing, an op made for the old engine does no harm, the song plays.
+    let gone = ECHO.replace("out > delay(1/8, 0.3) as echo > master", "out > master");
+    let stale = knob_ops(&mut planner, &player, 20, 127);
+    player.apply(planner.plan(&gone, player.generation()).unwrap_or_else(|e| panic!("{e:?}")));
+    let x = play(&mut player, 3);
+    assert!(finite(&x));
+    assert!(knob_ops(&mut planner, &player, 20, 64).is_empty(), "a knob on nothing sent something");
+    // An op made for the engine that is gone, applied to the one that is
+    // here: there is no such node, and it is refused.
+    assert!(!stale.is_empty());
+    let mut e = engine(&gone);
+    for op in stale {
+        e.hold(op);
+    }
+    assert!(finite(&e.render(1).0));
 }

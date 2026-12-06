@@ -582,6 +582,19 @@ impl Instrument {
         true
     }
 
+    /// `arg` of `node` at `value` from this sample on, with no slide:
+    /// where a lane starts. False as [`Self::move_arg`].
+    pub fn set_arg_now(&mut self, node: usize, arg: &'static str, value: f32) -> bool {
+        if node >= self.template.node_count as usize {
+            return false;
+        }
+        let Some(from) = self.template.specs[node].arg(arg) else { return false };
+        let value = self.template.specs[node].arg_within(arg, value);
+        self.moves.put(node, arg, value, || from);
+        self.put_arg(node, arg, value);
+        true
+    }
+
     /// `arg` of `node` at `value` now: in the template, and in every voice.
     fn put_arg(&mut self, node: usize, arg: &'static str, value: f32) {
         let Some(spec) = self.template.specs.get_mut(node) else { return };
@@ -591,7 +604,7 @@ impl Instrument {
         let spec = *spec;
         for voice in self.voices.iter_mut().filter(|v| v.active) {
             if let Some(n) = voice.nodes.get_mut(node).and_then(|n| n.as_deref_mut()) {
-                n.set_arg(&spec, arg);
+                n.put_arg(&spec, arg);
             }
         }
     }

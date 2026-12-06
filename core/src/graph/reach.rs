@@ -71,7 +71,13 @@ impl ArgMove {
     #[inline]
     pub fn step(&mut self, coeff: f32) -> f32 {
         let d = self.to - self.now;
-        self.now = if crate::math::abs(d) <= self.near { self.to } else { self.now + d * coeff };
+        let next = self.now + d * coeff;
+        // There when within a thousandth of the way it set out to go, and
+        // also when a step no longer changes the number: a lane re-aims
+        // every block, so its last way is tiny, and a float stops moving
+        // before it is inside so small a margin. Without this the move was
+        // stepped, and its node set, for the rest of the scene.
+        self.now = if crate::math::abs(d) <= self.near || next == self.now { self.to } else { next };
         self.now
     }
 }
@@ -113,6 +119,25 @@ impl ArgMoves {
         self.moves[at].aim(to);
         self.count();
         true
+    }
+
+    /// `arg` of `node` at `value` now, with no way to go: a lane's value
+    /// where it starts. False when there is no room to keep it (see `aim`).
+    pub fn put(&mut self, node: usize, arg: &'static str, value: f32, from: impl FnOnce() -> f32) -> bool {
+        if !self.aim(node, arg, value, from) {
+            return false;
+        }
+        if let Some(m) = self.moves.iter_mut().find(|m| m.node == node && m.arg == arg) {
+            m.now = value;
+            m.to = value;
+        }
+        self.count();
+        true
+    }
+
+    /// Whether `arg` of `node` has ever been moved.
+    pub fn has(&self, node: usize, arg: &str) -> bool {
+        self.moves.iter().any(|m| m.node == node && m.arg == arg)
     }
 
     fn count(&mut self) {
@@ -305,6 +330,16 @@ impl NodeSpec {
 }
 
 impl NodeKind {
+    /// [`Self::set_arg`] with nothing left to glide: a cutoff is where the
+    /// spec has it from this sample on.
+    pub fn put_arg(&mut self, spec: &NodeSpec, arg: &str) -> bool {
+        let set = self.set_arg(spec, arg);
+        if let (true, "cutoff", Some(cutoff)) = (set, arg, spec.arg("cutoff")) {
+            self.set_named("cutoff", cutoff);
+        }
+        set
+    }
+
     /// Take `arg` from `spec`, the spec this node was made from with that
     /// argument already at its new value, without touching anything the node
     /// is holding: no line is cleared, no envelope struck again. False when
@@ -432,6 +467,33 @@ mod tests {
         // The next one sets out from there, downwards.
         assert!(moves.aim(0, "feedback", 0.2, || unreachable!()));
         moves.step(|_, _, v| assert!(v < 0.9 && v > 0.2));
+    }
+
+    /// A lane re-aims every block, a little further each time, and stops:
+    /// the move arrives and is left alone. (Its margin was a thousandth of
+    /// the last small way, less than a float can close, and the move was
+    /// stepped for ever, its node set every 8 samples to the end of the
+    /// scene.)
+    #[test]
+    fn a_move_a_lane_led_arrives_when_the_lane_stops() {
+        for (from, to) in [(300.0f32, 4000.0f32), (0.2, 0.92), (900.0, 901.0)] {
+            let mut moves = ArgMoves::for_nodes(1);
+            let blocks = if to - from == 1.0 { 1 } else { 5000 };
+            for b in 1..=blocks {
+                assert!(moves.aim(0, "x", from + (to - from) * b as f32 / blocks as f32, || from));
+                for _ in 0..crate::BLOCK_SIZE / ARG_STEP {
+                    moves.step(|_, _, _| {});
+                }
+            }
+            let mut last = from;
+            let mut steps = 0;
+            while moves.any() {
+                moves.step(|_, _, v| last = v);
+                steps += 1;
+                assert!(steps < 5000, "{from} to {to}: still moving, at {last}");
+            }
+            assert_eq!(last, to, "{from} to {to}");
+        }
     }
 
     #[test]

@@ -413,6 +413,18 @@ impl SongEngine {
     /// `auto` lane on a node and a knob on one meet. False when there is no
     /// such node or it has no such argument; nothing is touched then.
     pub fn set_node_arg(&mut self, place: Place, node: usize, arg: &'static str, value: f32) -> bool {
+        self.node_arg(place, node, arg, value, false)
+    }
+
+    /// [`Self::set_node_arg`] with no slide: the argument is at `value` from
+    /// the next sample. Where a lane starts, at the top of its scene or of
+    /// the song, there is nothing to slide from: the scene before, or the
+    /// text, had the node somewhere else, and that is not part of this one.
+    pub fn put_node_arg(&mut self, place: Place, node: usize, arg: &'static str, value: f32) -> bool {
+        self.node_arg(place, node, arg, value, true)
+    }
+
+    fn node_arg(&mut self, place: Place, node: usize, arg: &'static str, value: f32, now: bool) -> bool {
         if !value.is_finite() {
             return false;
         }
@@ -425,15 +437,17 @@ impl SongEngine {
                 let mut moved = false;
                 for (inst, n) in self.instruments.iter_mut().zip(self.instrument_names.iter()) {
                     if n == name {
-                        moved |= inst.move_arg(node, arg, value);
+                        moved |= if now { inst.set_arg_now(node, arg, value) } else { inst.move_arg(node, arg, value) };
                     }
                 }
                 return moved;
             }
         };
-        chain.is_some_and(
-            |c| if arg == crate::nodes::WET { c.set_wet(node, value) } else { c.move_arg(node, arg, value) },
-        )
+        chain.is_some_and(|c| match (arg == crate::nodes::WET, now) {
+            (true, _) => c.set_wet(node, value),
+            (false, true) => c.put_arg(node, arg, value),
+            (false, false) => c.move_arg(node, arg, value),
+        })
     }
 
     /// Every argument a lane or a knob moved, back on its way to what the
@@ -455,9 +469,19 @@ impl SongEngine {
         if !value.is_finite() {
             return false;
         }
-        match track {
-            None => self.master_fx.set_node_param(node, param, value),
-            Some(t) => self.tracks.get_mut(t).is_some_and(|t| t.insert_fx.set_node_param(node, param, value)),
+        let chain = match track {
+            None => &mut self.master_fx,
+            Some(t) => match self.tracks.get_mut(t) {
+                Some(t) => &mut t.insert_fx,
+                None => return false,
+            },
+        };
+        // The same argument by its table name, once a lane has moved it:
+        // the knob then takes the lane's path, so there is one state for
+        // the two and the hand's value is not slid away from under it.
+        match super::held::arg_of_param(param) {
+            Some(arg) if chain.has_moved(node, arg) => chain.move_arg(node, arg, value),
+            _ => chain.set_node_param(node, param, value),
         }
     }
 

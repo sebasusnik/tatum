@@ -184,12 +184,28 @@ impl SongEngine {
             }
         }
         self.active_automations = active;
+        self.put_node_lanes();
+    }
+
+    /// Every lane on an argument of a node, at the value it has where the
+    /// song is, with no slide: called where lanes start (a scene, the top
+    /// of the song, a jump to a bar). The block that follows is played by
+    /// the tracks before the lanes are next read, so without this it played
+    /// the node as written, or on its way there, and the lane's value came
+    /// some 70 ms late: a burst under a gain held at nothing.
+    pub(super) fn put_node_lanes(&mut self) {
+        self.run_lanes(true);
     }
 
     /// Automation, evaluated once per block. It used to run in `advance_step`,
     /// which meant a sweep moved in sixteenth-note stairs: eight jumps a second
     /// on a resonant filter, which is heard as steps rather than a sweep.
     pub(super) fn apply_automation(&mut self) {
+        self.run_lanes(false);
+    }
+
+    /// `starting`: only the lanes on node arguments, set at once.
+    fn run_lanes(&mut self, starting: bool) {
         if self.active_automations.is_empty() {
             return;
         }
@@ -214,6 +230,9 @@ impl SongEngine {
         let lanes = core::mem::take(&mut self.active_automations);
         for auto_lane in &lanes {
             if self.holds_auto(&auto_lane.target) {
+                continue;
+            }
+            if starting && !matches!(auto_lane.target, AutoTarget::NodeArg { .. }) {
                 continue;
             }
             let (keyframes, progress) = match auto_lane.source {
@@ -260,6 +279,9 @@ impl SongEngine {
                     if *track_idx < self.tracks.len() {
                         self.tracks[*track_idx].level = value.clamp(0.0, MAX_TRACK_LEVEL);
                     }
+                }
+                AutoTarget::NodeArg { place, node, arg } if starting => {
+                    self.put_node_arg(*place, *node, arg, value);
                 }
                 AutoTarget::NodeArg { place, node, arg } => {
                     self.set_node_arg(*place, *node, arg, value);

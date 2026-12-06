@@ -126,6 +126,26 @@ impl FxChain {
         true
     }
 
+    /// `arg` of the node at `idx` at `value` from this sample on: where a
+    /// lane starts. False as [`Self::move_arg`].
+    pub(super) fn put_arg(&mut self, idx: usize, arg: &'static str, value: f32) -> bool {
+        let (Some(spec), Some(node)) = (self.live.get_mut(idx), self.nodes.get_mut(idx)) else { return false };
+        let Some(from) = spec.arg(arg) else { return false };
+        let value = spec.arg_within(arg, value);
+        self.moves.put(idx, arg, value, || from);
+        if let Some(slot) = spec.arg_slot(arg) {
+            *slot = value;
+        }
+        node.put_arg(spec, arg);
+        true
+    }
+
+    /// Whether a lane or a knob has ever moved `arg` of the node at `idx`
+    /// through [`Self::move_arg`].
+    pub(super) fn has_moved(&self, idx: usize, arg: &str) -> bool {
+        self.moves.has(idx, arg)
+    }
+
     /// Every argument that was moved, back on its way to what is written.
     pub(super) fn home_args(&mut self) {
         self.moves.home();

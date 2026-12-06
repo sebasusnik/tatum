@@ -2024,8 +2024,21 @@ fn inherit_map(old: &Known, known: &Known, restart_lanes: bool) -> Inherit {
     let mut master_moved = false;
     let mut moved_modules: Vec<&str> = Vec::new();
     let mut moved_tracks: Vec<&str> = Vec::new();
+    let mut moved_buses: Vec<&str> = Vec::new();
     for target in automated(o).filter(|t| !automated(new).any(|n| n == *t)) {
         let Some((name, param)) = target.split_once('.') else { continue };
+        // An argument of a named node: the chain or the instrument that
+        // holds the node is what carries the lane's last value over.
+        if let Ok(Some(r)) = crate::dsl::compiler::reach::reach(o, target, false) {
+            use crate::dsl::compiler::ReachPlace;
+            match r.reach.place {
+                ReachPlace::Master => master_moved = true,
+                ReachPlace::Track => moved_tracks.push(name),
+                ReachPlace::Bus(_) => moved_buses.push(name),
+                ReachPlace::Instrument => moved_modules.push(name),
+            }
+            continue;
+        }
         if name == "master" {
             master_moved = true;
         } else if param.ends_with(".wet") {
@@ -2045,7 +2058,7 @@ fn inherit_map(old: &Known, known: &Known, restart_lanes: bool) -> Inherit {
         .iter()
         .map(|name| {
             let j = old.buses.iter().position(|n| n == name)?;
-            (chain_of(o, name) == chain_of(new, name)).then_some(j)
+            (chain_of(o, name) == chain_of(new, name) && !moved_buses.contains(&name.as_str())).then_some(j)
         })
         .collect::<Vec<_>>();
 
