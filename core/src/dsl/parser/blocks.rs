@@ -990,7 +990,11 @@ impl Parser {
         let Token::Ident(track) = self.peek_ahead(1).clone() else { return None };
         // A transform, or a word near enough to one to be a typo of it,
         // which `parse_transform` names.
+        // The start of another mapping on the same line is neither.
         let transform = |w: &str| {
+            if matches!(w, "cc" | "pad" | "key" | "keys" | "q") {
+                return false;
+            }
             w == "palindrome"
                 || crate::dsl::transform_words::WORDS.contains(&w)
                 || crate::dsl::transform_words::closest(w).is_some()

@@ -202,6 +202,13 @@ fn the_lines_parse_and_say_what_is_wrong() {
         let err = errors(&with(line));
         assert!(err.contains(&says), "{line}: {err}");
     }
+    // Mappings that share a line stay what they were: the next one's first
+    // word is not a transform of this one.
+    let shared = with("pad 50 > hold floor pad 51 > mute fig  key 60 > latch floor key 61 > hold fig q=bar");
+    let song = tatum_core::dsl::parse(&shared).unwrap_or_else(|e| panic!("{e:?}"));
+    let last: Vec<&str> = song.midi.iter().rev().take(4).rev().map(|m| m.target.as_str()).collect();
+    assert_eq!(last, ["hold.floor", "mute.fig", "latch.floor", "hold.fig"]);
+    assert!(song.midi.iter().rev().take(4).all(|m| m.variant.is_none()));
     // A trigger key does what a pad does, and a line can carry a whole
     // `play`: two patterns in turn, a transform on some loops.
     let keyed = with("key 60 > latch fig play five, three every 2 rev q=bar");
@@ -640,4 +647,21 @@ fn a_pad_names_a_performance_scene() {
         let err = errors(&format!("{rig}midi {{\n  {pad}\n}}\n"));
         assert!(err.contains(&says), "{pad}: {err}");
     }
+}
+
+/// A pattern only a pad plays is not an unused one.
+#[test]
+fn a_pattern_a_pad_plays_is_not_unused() {
+    let warned = |src: &str| -> Vec<String> {
+        let song = tatum_core::dsl::parse(src).unwrap();
+        tatum_core::dsl::lint::lint_song(&song)
+            .into_iter()
+            .filter(|w| w.code == "unused_pattern")
+            .map(|w| w.message)
+            .collect()
+    };
+    assert!(warned(SONG).is_empty(), "{:?}", warned(SONG));
+    let bare: String = SONG.lines().filter(|l| !l.contains("five")).map(|l| format!("{l}\n")).collect();
+    let bare = format!("{bare}pattern five {{ E2 - - - }}\n");
+    assert!(warned(&bare).iter().any(|m| m.contains("five")), "{:?}", warned(&bare));
 }

@@ -1013,6 +1013,14 @@ pub fn lint_song(song: &Song) -> Vec<Lint> {
         .patterns
         .iter()
         .filter(|p| !all_tracks.iter().any(|t| t.play == p.name))
+        // A pattern a pad has a track play is played: `pad 36 > latch fig play cel5`.
+        .filter(|p| {
+            !song
+                .midi
+                .iter()
+                .filter_map(|m| m.variant.as_ref())
+                .any(|v| v.play.as_deref() == Some(p.name.as_str()) || v.play_also.contains(&p.name))
+        })
         .map(|p| p.name.as_str())
         .collect();
     let is_rig = song.arrangement.is_empty();
