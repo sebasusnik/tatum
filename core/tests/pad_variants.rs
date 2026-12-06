@@ -172,15 +172,24 @@ fn the_lines_parse_and_say_what_is_wrong() {
     // each pattern with each transform.
     let compiled = tatum_core::dsl::compiler::compile(&song).unwrap();
     assert_eq!(compiled.variants.len(), 8, "{:?}", compiled.variants);
-    assert!(compiled.variants.iter().any(|v| v.play.as_deref() == Some("three") && v.with.as_deref() == Some("slow 2")));
+    assert!(compiled
+        .variants
+        .iter()
+        .any(|v| v.play.as_deref() == Some("three") && v.with.as_deref() == Some("slow 2")));
 
     let with = |line: &str| format!("{SONG}midi {{\n  {line}\n}}\n");
     // `midi {` is the line after SONG's last, the pad's the one after that.
     let line = SONG.lines().count() + 2;
     let at = |says: &str| format!("line {line}: {says}");
     for (line, says) in [
-        ("pad 50 > latch fug play five", at("midi: pad 50 > latch fug play five: no track named 'fug'. Did you mean 'fig'?")),
-        ("pad 50 > hold fig play fiv", at("midi: pad 50 > hold fig play fiv: no pattern named 'fiv'. Did you mean 'five'?")),
+        (
+            "pad 50 > latch fug play five",
+            at("midi: pad 50 > latch fug play five: no track named 'fug'. Did you mean 'fig'?"),
+        ),
+        (
+            "pad 50 > hold fig play fiv",
+            at("midi: pad 50 > hold fig play fiv: no pattern named 'fiv'. Did you mean 'five'?"),
+        ),
         ("pad 50 > latch fig play low, thre rev", String::from("no pattern named 'thre'. Did you mean 'three'?")),
         ("pad 50 > latch fug", String::from("no track named 'fug'")),
         ("pad 50 > latch fig slwo 2", at("track 'fig': unknown transform 'slwo'. Did you mean 'slow'?")),
@@ -305,7 +314,11 @@ fn a_switch_lands_on_its_line_and_keeps_the_tracks_place() {
     s.tap(40);
     let c = s.changes(3.0 * BAR);
     assert_eq!(c.len(), 1, "{c:?}");
-    assert!(c[0].1 == "slow 2" && on(c[0].0, 2.0 * BAR), "a bar-quantized switch landed at {c:?}, bar 2 is {}", 2.0 * BAR);
+    assert!(
+        c[0].1 == "slow 2" && on(c[0].0, 2.0 * BAR),
+        "a bar-quantized switch landed at {c:?}, bar 2 is {}",
+        2.0 * BAR
+    );
     // Bar 3, a step and a half in: step 49 of the song is sounding, which
     // is step 17 of a pattern twice as long.
     s.run(3.0 * BAR + 1.5 * STEP, |_, _| {});
@@ -360,7 +373,9 @@ fn a_note_held_across_the_switch_ends_cleanly() {
     let steady = jump(&plain.out[(0.25 * BAR) as usize..]);
     assert!(steady > 0.0);
 
-    for (pad, what) in [(36, "a pattern of ties"), (37, "a pattern of rests"), (38, "rests, then notes"), (39, "at once")] {
+    for (pad, what) in
+        [(36, "a pattern of ties"), (37, "a pattern of rests"), (38, "rests, then notes"), (39, "at once")]
+    {
         let mut s = Session::new(HELD);
         s.run(4.4 * STEP, |_, _| {});
         assert_eq!(s.engine().track_note(0), Some(36));
@@ -422,11 +437,7 @@ fn a_save_under_a_latched_variant() {
     assert_eq!(s.plays(), "five");
 
     // The pattern and its pads removed: back to what is written, on the line.
-    let gone: String = edited
-        .lines()
-        .filter(|l| !l.contains("five"))
-        .map(|l| format!("{l}\n"))
-        .collect();
+    let gone: String = edited.lines().filter(|l| !l.contains("five")).map(|l| format!("{l}\n")).collect();
     s.save(&gone);
     let c = s.changes(3.5 * BAR);
     assert_eq!(c.len(), 1, "{c:?}");
@@ -585,7 +596,8 @@ fn a_song_that_does_not_use_them_is_untouched() {
         s.run(4.0 * BAR, |_, _| {});
         s.out
     };
-    let bare: String = SONG.lines().filter(|l| !(l.contains(" fig ") && l.contains("pad"))).map(|l| format!("{l}\n")).collect();
+    let bare: String =
+        SONG.lines().filter(|l| !(l.contains(" fig ") && l.contains("pad"))).map(|l| format!("{l}\n")).collect();
     assert!(bare.contains("latch floor") && !bare.contains("latch fig"));
     assert!(render(SONG) == render(&bare), "the lines alone changed the sound");
     let compiled = tatum_core::dsl::compiler::compile(&tatum_core::dsl::parse(&bare).unwrap()).unwrap();
@@ -619,7 +631,10 @@ fn a_pad_names_a_performance_scene() {
     assert!(s.planner.pad(47, 100, s.player.generation()).is_some_and(|p| p.is_empty()));
     let line = rig.lines().count() + 2;
     for (pad, says) in [
-        ("pad 46 > perform rega", format!("line {line}: midi: pad 46 > perform rega: no `perform` scene named 'rega'. Did you mean 'raga'?")),
+        (
+            "pad 46 > perform rega",
+            format!("line {line}: midi: pad 46 > perform rega: no `perform` scene named 'rega'. Did you mean 'raga'?"),
+        ),
         ("pad 46 > perform raga q=bar", String::from("`perform` keeps its own time")),
     ] {
         let err = errors(&format!("{rig}midi {{\n  {pad}\n}}\n"));

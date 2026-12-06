@@ -88,6 +88,10 @@ impl Parser {
     //     pad 36 > kick kick       a pad hits one drum of a track
     //     pad 40 > play drone C2   a pad plays a note on a track while held
     //     pad 41 > hold riser      a track sounds only while the pad is held
+    //     pad 42 > latch riser     in on one hit, out on the next
+    //     pad 37 > latch fig play cel3    a track plays another pattern, or
+    //     pad 39 > hold fig slow 2        its own transformed, held or latched
+    //     pad 47 > perform drop    a performance scene, as its key calls it
     //     pad 38 > repeat 1/16     a beat repeat on the output while held
     // }
 
@@ -486,8 +490,7 @@ impl Parser {
         }
         let range = self.parse_knob_range();
         let guard = self.parse_guard();
-        let map =
-            MidiMapDef {
+        let map = MidiMapDef {
             source: MidiSource::Cc(cc),
             target: words.join("."),
             range,
@@ -1080,7 +1083,17 @@ impl Parser {
         } else if matches!(
             first,
             Some(
-                "repeat" | "next" | "prev" | "step" | "tapestop" | "gate" | "crush" | "scream" | "cut" | "sweep" | "perform"
+                "repeat"
+                    | "next"
+                    | "prev"
+                    | "step"
+                    | "tapestop"
+                    | "gate"
+                    | "crush"
+                    | "scream"
+                    | "cut"
+                    | "sweep"
+                    | "perform"
             )
         ) {
             err(self, format!(

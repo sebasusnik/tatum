@@ -385,9 +385,9 @@ impl SongEngine {
     pub fn set_track_variant(&mut self, track: usize, variant: Option<(usize, Option<usize>)>) {
         if let Some((pattern, plan)) = variant {
             let plan_ok = plan.is_none_or(|i| {
-                self.plays.get(i).is_some_and(|p| {
-                    !p.variants.is_empty() && p.variants.iter().all(|&v| v < self.patterns.len())
-                })
+                self.plays
+                    .get(i)
+                    .is_some_and(|p| !p.variants.is_empty() && p.variants.iter().all(|&v| v < self.patterns.len()))
             });
             if pattern >= self.patterns.len() || !plan_ok {
                 return;

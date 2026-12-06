@@ -955,9 +955,10 @@ impl LivePlanner {
     fn variant_now(&self, known: &Known, track: usize) -> Option<(usize, Option<usize>)> {
         let name = known.tracks.get(track)?;
         let has = |put: bool, key: &str| {
-            known.variants.iter().any(|v| {
-                v.track == *name && (if put { v.play.as_deref() } else { v.with.as_deref() }) == Some(key)
-            })
+            known
+                .variants
+                .iter()
+                .any(|v| v.track == *name && (if put { v.play.as_deref() } else { v.with.as_deref() }) == Some(key))
         };
         let latched = |put: bool| {
             self.varied.iter().find(|v| v.0 == *name && v.1 == put).map(|v| v.2.as_str()).filter(|k| has(put, k))
@@ -977,7 +978,10 @@ impl LivePlanner {
         if play.is_none() && with.is_none() {
             return None;
         }
-        let v = known.variants.iter().find(|v| v.track == *name && v.play.as_deref() == play && v.with.as_deref() == with)?;
+        let v = known
+            .variants
+            .iter()
+            .find(|v| v.track == *name && v.play.as_deref() == play && v.with.as_deref() == with)?;
         Some((v.pattern_idx, v.plan))
     }
 
@@ -1093,9 +1097,10 @@ impl LivePlanner {
         let mut out: Vec<String> = Vec::new();
         for p in bank.of(&latest.controls).iter().filter(|p| p.note == note) {
             let said = match p.action {
-                midi::PadAction::Latch { track } => latest.tracks.get(track).map(|name| {
-                    alloc::format!("{} {}", name, if self.latched.contains(name) { "in" } else { "out" })
-                }),
+                midi::PadAction::Latch { track } => latest
+                    .tracks
+                    .get(track)
+                    .map(|name| alloc::format!("{} {}", name, if self.latched.contains(name) { "in" } else { "out" })),
                 midi::PadAction::Vary { track, latch: true, .. } => latest.tracks.get(track).map(|name| {
                     let what = varied.iter().find(|v| v.0 == *name).map_or("as written", |v| v.1.as_str());
                     alloc::format!("{} plays {}", name, what)
@@ -2709,9 +2714,7 @@ impl LivePlayer {
         // the earlier one's place rather than race it there, so two variant
         // pads hit before a line leave the track on the second.
         if let Deferred::Control { base, op: FastOp::TrackPlay { track, .. } } = inner {
-            let same = |w: &Deferred| {
-                matches!(w, Deferred::Control { base: b, op: FastOp::TrackPlay { track: t, .. } } if *b == base && *t == track)
-            };
+            let same = |w: &Deferred| matches!(w, Deferred::Control { base: b, op: FastOp::TrackPlay { track: t, .. } } if *b == base && *t == track);
             if let Some(slot) = self.waiting.iter_mut().flatten().find(|(when, w)| *when == at && same(w)) {
                 slot.1 = inner;
                 return;

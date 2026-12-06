@@ -44,7 +44,7 @@ In short:
 | key | what it does |
 |-----|--------------|
 | `↑` `↓` | choose a track; `v` marks it, `Shift+↑↓` marks as it moves, `a` marks every lane, `Esc` clears |
-| `m` `s` | mute / solo the marked tracks, else the chosen one, at once. A pad's voice (`hold`, marked `pad`) is out until its pad is held: `m` brings it in, again takes it out |
+| `m` `s` | mute / solo the marked tracks, else the chosen one, at once. A pad's voice (`hold` or `latch`, marked `pad`) is out until its pad is held or hit: `m` brings it in, again takes it out |
 | `r` `f` `h` | write `rev`, `fast 2`, `slow 2` on their `play` line |
 | `[` `]` `-` `+` | `shift -1 / 1`, `up -1 / 1` |
 | `e` `d` | `every 4 rev`; `degrade` 25%, then 50% |

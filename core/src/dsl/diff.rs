@@ -273,10 +273,7 @@ pub fn diff(old: &Song, new: &Song) -> Vec<DslChange> {
     // ahead: a line added, removed or changed needs a new engine. Which pad
     // it sits on does not.
     let variants = |s: &Song| -> Vec<(String, PlayVariant)> {
-        s.midi
-            .iter()
-            .filter_map(|m| Some((m.target.split('.').nth(1)?.into(), m.variant.clone()?)))
-            .collect()
+        s.midi.iter().filter_map(|m| Some((m.target.split('.').nth(1)?.into(), m.variant.clone()?))).collect()
     };
     if variants(old) != variants(new) {
         changes.push(DslChange::StructuralChange);

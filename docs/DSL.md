@@ -1229,6 +1229,53 @@ of them let it in. A live session and `tatum set render`/`check`/`next` measure 
 starts, with the hold tracks out, so their level does not move the song's or the set's
 gain; `tatum render` ignores the `midi` block and plays them.
 
+`latch <track>` is `hold` that stays: the track is out until the pad is hit, in until it
+is hit again. It is what brings a kick or a bass line in from silent and leaves both
+hands free. The screen says `floor in` or `floor out` on each hit, `m` on the track does
+the same from the computer, and a save keeps the track where the pad left it.
+
+A pad can change what a track plays, without a second track:
+
+```
+midi {
+    pad 36 > hold fig play cel5 q=1/16     # while held, fig plays `cel5` instead of its own pattern
+    pad 37 > latch fig play cel3 q=1/16    # one hit: `cel3` from the next sixteenth; the same pad again: back
+    pad 38 > latch fig play cel6g rev      # a whole `play` line: patterns in turn, transforms, `every 4 rev`
+    pad 39 > latch fig slow 2 q=bar        # no `play`: a transform on what the track is playing
+    pad 40 > latch fig octave 1            # another; with `cel3` latched it plays `cel3` an octave up
+}
+```
+
+After the track comes what a track's own `play` line takes. With `play`, the line
+replaces the track's (pattern and transforms); without, the transforms go on top of
+whatever the track plays, its own line or the `play` another pad has put in. So there
+are two kinds, and a track has at most one of each on at a time: a second `play` pad
+replaces the first, a second transform pad replaces the first transform, and one of
+each combine (`cel3` + `octave 1`). The same latched pad again takes its own off and
+leaves the other kind where it is. A pad held down wins over what is latched for as long
+as it is down. Two transforms together are one line on one pad (`latch fig slow 2
+octave 1`), and several lines on one pad are a macro: `latch fig play cel3` and
+`latch met play cel3` switch the two tracks together.
+
+Only what the track reads changes. Its instrument, chain, fader, sends and knobs are
+the same track's, so there is one chain to hear and one fader line to write. The track
+is not restarted: it reads the new pattern from the step it would be on had it played
+that pattern all along (its count of steps since the song or the scene started, modulo
+the new length), the way a muted track comes back on the grid. The switch lands when
+the pad's line comes (`q=`, below; at once without it) and is heard from the next step
+that fires. A note sounding at that moment ends as its own gate says, and a tie the new
+pattern has at that point is a rest, since the note it would hold never started. Every
+variant is compiled when the file is loaded, the same patterns `tatum check` checks; a
+line that names no track or no pattern is an error, and a track takes at most 64
+versions. Adding, removing or changing such a line while playing comes in on the next
+bar, as an edit to a pattern does; a variant that is latched stays on through any other
+save and through a scene change, plays the edit if its pattern was edited, and is
+forgotten if its line is removed from the text. While a variant is on it also wins over
+a `play` a scene gives the track, and a transform pad is always compiled against the
+track's top-level line. The screen says `fig plays cel3 octave 1` or `fig plays as
+written` on each hit. `tatum render` ignores the `midi` block and plays the track as
+written.
+
 `repeat <division>` is a DJ roll on everything the player outputs. Pressed, it waits for
 the next line of that division on the grid, takes one division of the output from
 there, and loops it for as long as the pad is held; each pass fades in and out over
@@ -1252,6 +1299,8 @@ midi {
     pad 36 > mute drums q=bar       # the kick goes out and comes back on a bar line
     pad 46 > drums crash q=beat     # the crash is struck on the beat
     pad 44 > play grinder q=1/16    # the note starts and stops on a sixteenth
+    pad 37 > latch fig play cel3 q=1/16   # the figure changes shape on a sixteenth
+    pad 43 > latch floor q=bar      # the kick comes in on the one
 }
 ```
 
@@ -1260,8 +1309,9 @@ the press and the release wait for their line (a drum hit only has a press). An 
 that arrives in the first quarter of a division after a line counts as that line and
 acts at once: the player was just late, and waiting a whole bar for it would be worse.
 A release never lands before the line after its press, so a tap still lasts one
-division. `repeat` and the set moves already wait for their line and take no `q=`; nor
-do knobs and the keys, which act at once. While playing, the status line says when a
+division. A `latch` acts on the press alone. Two variant pads of one kind hit before the
+same line leave the track on the second. `repeat`, the set moves and `perform` already
+wait for their line and take no `q=`; nor do knobs and the keys, which act at once. While playing, the status line says when a
 quantized pad will act (`pad 36 → bar`). Every voice takes the same few milliseconds to
 speak, pattern or pad, so a quantized note sits exactly where a pattern note on that
 line would.
@@ -1386,8 +1436,9 @@ the sound as written. A vowel filter takes `position`, 0..1 along a-e-i-o-u,
 which glides over about 25 ms and takes over from its LFO; a node's `wet`
 moves over 10 ms, so a wheel thrown across its travel does not click.
 
-A scene is called from the computer's keys only, never from the controller,
-and comes in on the next bar (or what `quantize` says, counted from the
+A scene is called from the computer's keys, or from a pad or a trigger key
+(`pad 47 > perform drop`, `key 40 > perform drop`), which does what the scene's
+own key does. It comes in on the next bar (or what `quantize` says, counted from the
 step's first bar in a set): its `set` values land on the sample of the line,
 and a key held through the change sounds on where it started until let go.
 The `keyboard` block names letters, digits, `f1`..`f12`, `space`, `tab`,

@@ -839,12 +839,7 @@ pub fn resolve_all(song: &Song, names: &Names) -> Controls {
 
 /// A variant pad's line, resolved: `None` when this engine has no such
 /// track, or was not compiled with what the line puts on it.
-fn vary(
-    names: &Names,
-    shapes: &mut Vec<Shape>,
-    target: &str,
-    v: &crate::dsl::ast::PlayVariant,
-) -> Option<PadAction> {
+fn vary(names: &Names, shapes: &mut Vec<Shape>, target: &str, v: &crate::dsl::ast::PlayVariant) -> Option<PadAction> {
     let words = pad_words(target);
     let name = *words.get(1)?;
     let track = names.tracks.iter().position(|t| t == name)?;

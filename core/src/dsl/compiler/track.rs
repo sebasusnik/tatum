@@ -216,10 +216,8 @@ pub(super) fn compile_variants(
             let missing = v.play.iter().chain(v.play_also.iter()).find(|p| !patterns.iter().any(|c| &c.name == *p));
             if let Some(p) = missing {
                 let known = song.patterns.iter().map(|p| p.name.as_str()).collect();
-                errors.push(CompileError::at(
-                    m.line,
-                    format!("{}: no pattern named '{}'{}", head(m), p, near(p, known)),
-                ));
+                errors
+                    .push(CompileError::at(m.line, format!("{}: no pattern named '{}'{}", head(m), p, near(p, known))));
                 continue;
             }
             match variant_key(v) {
