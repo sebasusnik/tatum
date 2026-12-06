@@ -441,8 +441,8 @@ instrument kit {
   t > mix
   mix > out
 }
-pattern line { F#2 - ~A2 F#2  - C#3 - F#3  F#2@0.4 - - A2  [F#2 C#3] - E2 - }
-pattern hits { C2 - C2@0.5 - C2 - C2@0.3 C2 }
+pattern line { F#2 - ~A2 F#2  - C#3 - F#3  F#2:0.4 - - A2  [F#2 C#3] - E2 - }
+pattern hits { C2 - C2:0.5 - C2 - C2:0.3 C2 }
 track bass { play line using acid out > master }
 track drums { play hits using kit out > master }
 "#;

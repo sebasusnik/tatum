@@ -2072,7 +2072,11 @@ Read once means what the source is on that first sample: a `vel`, a `rand`, a `k
 `wander`, an `lfo` with `bars=`, a `square` or an `sh` have a value there; a free sine,
 triangle or an envelope start on zero and move nothing. An `auto` lane or a knob on the
 same time (`auto lead amp decay 80ms > 1s`) sets the written time, for every note; the
-port multiplies it for this one. A filter's own `ea=`/`ed=` envelope has no ports.
+port multiplies it for this one. It is the time written that is multiplied: under
+100 ms, where a stage already lasts longer than written (10 ms plays as 69), the change
+heard is smaller than the octaves say. What `vel()` reads is the note's velocity times
+the track's `velocity` (0.8 unless written), so `:1.0` on a default track is 0.8 of an
+octave through `vel(1)`. A filter's own `ea=`/`ed=` envelope has no ports.
 
 The `svf`'s `ring` port does the same to a ring written with `ring=`, but all through
 the note: a `rand(1)` wired into `ping.ring` gives each ping a ring between half and
