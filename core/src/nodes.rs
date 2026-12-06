@@ -765,6 +765,24 @@ pub fn markdown() -> String {
         }
     }
     out.push('\n');
+    out.push_str("### arguments that move while the song plays\n\n");
+    out.push_str("An `auto` lane or a knob names an argument of a node as `<owner> <node> <argument>`: the\n");
+    out.push_str("owner is a track, a bus, `master` or an instrument, the node is the name it was given\n");
+    out.push_str("with `as`, and the argument is one of these, in the unit and the range the table above\n");
+    out.push_str("gives it (`auto bass echo feedback 20% > 90%`, `cc 71 > lead filt resonance 90%..30%`).\n");
+    out.push_str("A value arriving is taken there over about 10 ms, so a step in the control is not a\n");
+    out.push_str("step in the sound. Every node of a chain also has its `wet`. The arguments not listed\n");
+    out.push_str("(a division, a count of stages, a time a line is built for) are set when the song is\n");
+    out.push_str("built and do not move.\n\n");
+    out.push_str("| node | moves |\n");
+    out.push_str("|------|-------|\n");
+    for n in NODES {
+        let moves = crate::dsl::compiler::reach::movable_args(n.name);
+        if !moves.is_empty() {
+            out.push_str(&format!("| `{}` | `{}` |\n", n.name, moves.join("`, `")));
+        }
+    }
+    out.push('\n');
     out.push_str("### instrument settings\n\n");
     out.push_str("Lines of an `instrument { }` that set the whole instrument rather than a node of it.\n\n");
     out.push_str("| setting | range | default | what it does |\n");

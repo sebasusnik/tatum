@@ -1809,6 +1809,10 @@ pub struct BarLfo {
 }
 
 impl BarLfo {
+    pub fn set_depth(&mut self, depth: f32) {
+        self.depth = depth;
+    }
+
     #[inline]
     fn next_sample(&mut self) -> f32 {
         let cycles = self.beat.at(self.clock) * self.per_bar;

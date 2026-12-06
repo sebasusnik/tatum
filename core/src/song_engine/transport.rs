@@ -260,6 +260,7 @@ impl SongEngine {
             // must not restart its automation: a sweep that was three bars in
             // stays three bars in.
             self.scene_step = self.arrangement_bar_count as usize * self.steps_per_bar;
+            self.put_node_lanes();
         } else {
             // Top-level lanes count from the bar the engine starts on: the
             // first bar this text plays.

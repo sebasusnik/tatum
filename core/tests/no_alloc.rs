@@ -1048,3 +1048,70 @@ fn bar_lfo_vel_ring_and_delay_offset_never_allocate() {
     assert_eq!(n, 0, "allocated {} times over 8500 blocks", n);
     assert!(heard, "rendered silence, so the test proved nothing");
 }
+
+/// Lanes and a knob on arguments of named nodes, in every place they reach:
+/// a track's chain, a bus's, the master's and an instrument's graph, across
+/// scene changes, where the lanes start and the arguments head home.
+#[test]
+fn moving_a_nodes_arguments_never_allocates() {
+    use tatum_core::live::FastOp;
+    use tatum_core::song_engine::Place;
+    let src = r#"
+tempo 132
+instrument lead {
+  osc saw(110) as saw
+  svf(900hz, 0.2) as filt
+  lfo(3, 0.2) as wob
+  adsr(0.005, 0.2, 0.7, 0.3) as amp
+  wob > filt.cutoff
+  saw > filt > amp > out
+}
+pattern line { A2 - C3 -  A2 - E3 -  A2 - C3 -  G2 - E3 - }
+bus room
+room { in > hall(0.6, damp=0.5) as tank > chorus(0.3) as wide > master }
+track lead { play line using lead out > delay(3/16, 0.3, damp=0.2) as echo > phaser(0.4) as swirl > room }
+master { in > bell(300hz, 0db, 1.4) as box > compressor(-12, ratio=2) as comp > out }
+scene a {
+  auto lead echo feedback 20% > 92%
+  auto lead echo damp 0.6 > 0.1
+  auto lead swirl feedback 0.1 > 0.8
+  auto room tank size 0.3 > 0.9
+  auto room wide wet 0 > 1
+  auto master box gain 0db > -9db
+  auto master comp ratio 2 > 8
+  auto lead filt resonance 10% > 85%
+  auto lead filt cutoff 300hz > 4khz
+  auto lead wob rate 1 > 9
+  auto lead amp release 80ms > 1.5s
+  track lead { play line using lead }
+}
+scene b { track lead { play line using lead } }
+arrange { a x1 b x1 a x1 b x1 a x1 b x1 }
+"#;
+    let mut engine = SongEngine::from_source(src).expect("compiles");
+    engine.start();
+    let mut l = [0.0f32; BLOCK_SIZE];
+    let mut r = [0.0f32; BLOCK_SIZE];
+    for _ in 0..64 {
+        engine.process_block_stereo(&mut l, &mut r);
+    }
+    reset();
+    counting(true);
+    let mut heard = false;
+    for i in 0..4000 {
+        // A knob on the same and on other arguments, every few blocks.
+        if i % 3 == 0 {
+            let x = (i % 127) as f32 / 127.0;
+            engine.hold(FastOp::NodeArg { place: Place::Track(0), node: 1, arg: "depth", value: x });
+            engine.hold(FastOp::NodeArg { place: Place::Instrument(0), node: 1, arg: "morph", value: x });
+            engine.hold(FastOp::NodeArg { place: Place::Bus(0), node: 0, arg: "air", value: x });
+            engine.hold(FastOp::NodeArg { place: Place::Master, node: 1, arg: "threshold", value: -30.0 * x });
+        }
+        engine.process_block_stereo(&mut l, &mut r);
+        heard |= l.iter().any(|v| *v != 0.0);
+    }
+    counting(false);
+    let n = allocs();
+    assert_eq!(n, 0, "moving arguments allocated {} times over 4000 blocks", n);
+    assert!(heard, "rendered silence, so the test proved nothing");
+}

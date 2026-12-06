@@ -858,6 +858,8 @@ scene drop {
     auto master tilt 0.4 > -0.2          # master chain sweeps: tilt, eq_low, eq_mid, eq_high, drive,
     auto master cutoff 20000 > 400       #   gain, cutoff, morph, comp_threshold (the node must be in the chain)
     auto master dj cutoff 20000 > 400    # the master node named `as dj`, when the chain has two filters
+    auto bass echo feedback 20% > 90%    # an argument of a named node: <track> <node> <argument>
+    auto lead filt resonance 0.8 > 0.1   #   the same inside an instrument: <instrument> <node> <argument>
     track drums { play beat using kit }
     track acid  { play riff using acid }
 }
@@ -869,6 +871,74 @@ A scene reconfigures existing tracks by name, in any order; a track not declared
 top level is a compile error, and so is an unknown override. Tracks the scene does not
 mention are silent for its duration. `auto` runs over the scene's whole length in the
 arrangement and its targets are validated: the module and parameter must exist.
+
+### A lane on an argument of a node
+
+`auto <owner> <node> <argument> a > b` moves one argument of one node, by the name the
+node was given with `as`:
+
+```
+instrument lead {
+    osc saw(110) as saw
+    svf(900hz, 0.2) as filt
+    adsr(0.005, 0.2, 0.7, 0.3) as amp
+    saw > filt > amp > out
+}
+bus room
+room { in > hall(0.6, damp=0.5) as tank > master }
+track bass { play line using sub out > delay(3/16, 0.3, damp=0.2) as echo > room }
+master { in > bell(300hz, 0db, 1.4) as box > out }
+
+scene build {
+    auto bass echo feedback 20% > 92%      # a track's chain
+    auto bass echo damp 0.6 > 0.1          #   as many lanes on one node as it has arguments
+    auto room tank size 0.3 > 0.9          # a bus's chain
+    auto room tank wet 0 > 1               #   and its `wet`, as on a track
+    auto master box gain 0db > -9db        # the master's chain
+    auto lead filt resonance 10% > 85%     # a node inside an instrument
+    auto lead filt cutoff 300hz > 4khz
+    auto lead amp release 80ms > 1.5s      # an envelope's times: heard from the next note on
+    track bass { play line using sub }
+}
+```
+
+The owner is a track, a bus, `master`, or an instrument (every track that plays the
+instrument hears it). The argument is named as the node's row of `tatum params` names
+it and takes the unit that row gives: Hz or kHz, ms or s, dB, and `%` on anything that
+runs within -1..1 (`pan position -30%`, `tilt amount 50%`). Which arguments of each node move is listed there under "arguments
+that move while the song plays"; the rest (a delay's division and `offset`, a phaser's
+`stages`, a hall's `predelay`) are fixed when the song is built, and naming one is an
+error that lists what the node does move. A value outside the argument's range is an
+error on the lane's line. A lane runs in either direction: `90% > 20%` falls.
+
+A lane's first value is where the node is from the first sample of its scene (or of
+the song, for a lane outside any scene): `auto pad fade amount 0 > 0` in two scenes in
+a row is silence through both and across the line between them. After that each value
+is taken to over about 10 ms, so a knob thrown across its travel is a short slide and
+not a click. A scene that has no lane on an argument a scene before it moved finds it
+heading back to what the text gives it (a `wet` stays where it was left, as it always
+has). A knob held on the same argument wins over the lane, by either of its names
+(`lead lp cutoff` is one thing to a knob and to a lane).
+
+Inside an instrument the notes sounding move with the lane, and an envelope's times
+apply to the stage it is in and to every note after. A filter's `cutoff` or
+`resonance` moved this way is **one value for every voice for as long as the lane is
+moving it**: each voice's own `analog` offset on the cutoff, and a step's `cutoff=` or
+`res=` lock, are set when its note starts and pulled to the lane's value within about
+30 ms. They are heard again on the notes that start once the lane has stopped moving
+(a flat stretch of it, or its end). To keep the locks or the spread, move something
+else: the `edepth`, a `gain` into the filter's `cutoff` port. `edepth` moves only on a
+filter inside an instrument that is written with one (`edepth=1` to set out from); in a
+chain, or on a filter written without it, the filter's envelope is never struck and
+naming it is an error.
+
+Where a track is called as its instrument is and each has a node of the same name,
+`<owner> <node>` is the one in the track's chain, and `tatum check` says so
+(`node_name_twice`).
+
+The targets that were there before read as they did: `<track> <node> wet`, and on a
+track's or the master's node `cutoff`, `drive`, `gain`, `tilt`, `eq_low`, `eq_mid`,
+`eq_high`, `morph`, `comp_threshold` and `position`.
 
 On a scene change, a track the new scene drops fades out over 10 ms. A track it keeps
 glides to its new level, pan, sends and sidechain amount, and so do `reverb_mix` and
@@ -961,7 +1031,7 @@ auto bass.crush wet 0 > 1 over 2
 Targets and keyframes are the scene's: two values ramp, three draw a triangle, four
 or more an evenly spaced curve, and the same names resolve (a module parameter, a
 track's `level`, `master <param>`, `master <node> <param>`, `reverb_mix`,
-`delay_mix`, `reverb_freeze`, `<track>.<node> wet`), checked at compile time. `over` is a whole number of bars,
+`delay_mix`, `reverb_freeze`, `<track>.<node> wet`, `<owner> <node> <argument>`), checked at compile time. `over` is a whole number of bars,
 1 to 1024, and it is required: a top-level `auto` without it is an error that shows
 the line with `over 8` added. In a file with scenes a top-level `auto` is an error
 (put it in the scene), and so is `over` inside a scene.
@@ -1007,6 +1077,8 @@ midi {
     cc 25 > master cutoff      # master <param>: the first master node that has it
     cc 26 > master dj cutoff   # master <node> <param>: one named with `as dj`
     cc 27 > tempo 118..132     # the song's tempo, in BPM
+    cc 28 > bass echo feedback 20%..92%     # an argument of a named node, as `auto` names it:
+    cc 29 > lead filt resonance 90%..30%    #   in a chain or inside an instrument, either way round
     cc 74 > pad level          # one controller can move several things
 }
 ```
@@ -1018,6 +1090,15 @@ A chain node answers to the parameters `auto master` sweeps: `cutoff` on a filte
 ±12 dB, `drive` 0..2 on `saturate` and 1..10 on `clip` (under 1 a clip only turns the
 track down), and a tempo 60..180 BPM. The master chain is counted without its
 `limiter`, which the engine leaves out.
+
+A knob also reaches any argument `auto` reaches on a named node (`<track|bus|master|instrument>
+<node> <argument>`, see "A lane on an argument of a node"): a delay's `feedback`, a
+filter's `resonance` inside an instrument, an envelope's `release`. With no range it
+spans all the argument takes (a frequency evenly to the ear), except a `gain`'s
+`amount`, which stops at 1, the sound as it is, and not at the 10 (+20 dB) it can be
+written to; a compressor's `makeup` (to 4, +12 dB) and a `clip`'s `drive` (to 20) do
+run to their tops, so give those a range. A range is written in the argument's unit,
+and high to low turns the knob backwards.
 
 The target is written the way `auto` writes one, and resolves the same way: a name that
 is a track wins over a module of the same name, and a module parameter reaches every
@@ -2420,6 +2501,7 @@ never moves" instead of only "this parses". Each one came from a real session.
 | `chord_or_note` | a pattern writes a bare token that is a chord symbol and also a note of the top octaves (`E7`, `G7`, `Eb9`: octave 7, or 9 up to G9), has no other chord symbol, and has plain notes beside it | the language reads it as the chord, from octave 3, so `E7` meant as the note plays a four-note chord from octave 3 instead. Write `[E7]` for the note, `E7/3` for the chord |
 | `hall_in_instrument` | an `instrument` graph has a `hall` | the graph is built once per voice: one reverb each (about 3.4 MB each at 44.1 kHz, 5 MB with an `attack`), and its tail is cut when the note's envelope ends. Use `reverb_send` or a track chain after `out` |
 | `capture_in_instrument` | an `instrument` graph has a `capture` | one recording window per voice: `capture(2)` at 120 BPM is 22.6 MB for the instrument, and every note clears its own. Put it on the track's chain or a bus |
+| `node_name_twice` | an `auto` or a `cc` names `<owner> <node> ...` where a track and an instrument share the owner's name and each has a node of that name | it moves the node in the track's chain, and the one inside the instrument cannot be reached; rename one of the two |
 | `unused_module` / `unused_pattern` | defined but never played | usually a typo in a `using` or `play` name. A file with no `arrange` is a rig rather than a song, so three or more unplayed patterns come as one line: there they are the palette, not a mistake |
 | `bass_into_compressor` | the master chain boosts `eq(low=)` by 3 dB or more **before** a `compressor` | below 200 Hz a mix is mostly kick, so the shelf feeds the compressor's detector the kick and the compressor ducks the whole song once a beat. It sounds like a compressor working, which is why nobody goes looking. Move the `eq` after the `compressor` |
 | `makeup_at_the_ceiling` | a `compressor` asks for `makeup` within 5% of its 4.0 maximum (+12 dB) | the knob stops there, so turning it further does nothing — and the reflex when the mix is still quiet is to turn it further. Raise the levels feeding it instead; `level` reaches 4.0 too |

@@ -47,6 +47,20 @@ use instrument::SongInstrument;
 use sequencer::PendingTrigger;
 use track::TrackPlayback;
 
+/// Where a node stands whose argument a lane or a knob moves
+/// ([`SongEngine::set_node_arg`]), by position: nothing on the audio thread
+/// looks a name up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Place {
+    /// A track's insert chain.
+    Track(usize),
+    /// A bus's chain.
+    Bus(usize),
+    Master,
+    /// The graph of an instrument, and of every other copy of it.
+    Instrument(usize),
+}
+
 /// Self-contained engine for rendering DSL songs.
 ///
 /// Uses graph-based and module-based instruments, named buses, pattern sequencing,

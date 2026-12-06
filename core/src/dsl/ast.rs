@@ -694,6 +694,11 @@ pub struct OpEnvelopeDef {
 pub struct AutomationDef {
     pub target: String,      // "funk_bass.cutoff" or "reverb_mix"
     pub keyframes: Vec<f32>, // evenly spaced: 2 = linear, 3 = triangle, more = a curve
+    /// The unit written against each keyframe, lowercase (`800hz`, `60%`);
+    /// `None` for a plain number. As long as `keyframes`.
+    pub units: Vec<Option<String>>,
+    /// Where the lane is written.
+    pub line: Line,
     /// `over 8`: the lane's length in bars. Only a top-level lane has one,
     /// and it must; a scene lane spans its scene.
     pub over: Option<u32>,

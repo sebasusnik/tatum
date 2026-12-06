@@ -211,11 +211,38 @@ pub struct CompiledScene {
     pub automations: Vec<CompiledAutomation>,
 }
 
+/// Where a node that a lane or a knob reaches into stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReachPlace {
+    /// A track's chain; the track is found by the owner's name.
+    Track,
+    /// A bus's chain, by the bus's place among the buses.
+    Bus(usize),
+    Master,
+    /// An instrument's graph; every copy of it is found by the owner's name.
+    Instrument,
+}
+
+/// An argument of one node, found against the text: see `reach.rs`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Reach {
+    pub place: ReachPlace,
+    /// The track or the instrument, by name; `master` or the bus otherwise.
+    pub owner: String,
+    /// The node's place in its chain, or among its instrument's nodes.
+    pub node: usize,
+    /// The argument, as the node table names it.
+    pub arg: &'static str,
+}
+
 /// Compiled automation lane.
 #[derive(Clone, Debug)]
 pub struct CompiledAutomation {
     pub target: String,
+    /// In the engine's terms; for an argument of a node, in the node's.
     pub keyframes: Vec<f32>,
+    /// The lane moves an argument of a node, and this is the node.
+    pub reach: Option<Reach>,
     /// Bars a top-level lane runs over before it holds; `None` in a scene,
     /// whose lanes span the scene.
     pub over: Option<u32>,

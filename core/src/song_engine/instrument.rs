@@ -232,6 +232,28 @@ impl SongInstrument {
     }
 
     /// Set a parameter by name (for automation).
+    /// An argument of one node of a graph instrument on its way to `value`
+    /// ([`Instrument::move_arg`]); a module has no nodes.
+    pub(super) fn move_arg(&mut self, node: usize, arg: &'static str, value: f32) -> bool {
+        match self {
+            Self::Graph(inst) => inst.move_arg(node, arg, value),
+            _ => false,
+        }
+    }
+
+    pub(super) fn set_arg_now(&mut self, node: usize, arg: &'static str, value: f32) -> bool {
+        match self {
+            Self::Graph(inst) => inst.set_arg_now(node, arg, value),
+            _ => false,
+        }
+    }
+
+    pub(super) fn home_args(&mut self) {
+        if let Self::Graph(inst) = self {
+            inst.home_args();
+        }
+    }
+
     pub(super) fn set_param_by_name(&mut self, name: &str, value: f32) -> bool {
         let kind = match self.module_kind() {
             Some(k) => k,

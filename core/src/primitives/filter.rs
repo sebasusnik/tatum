@@ -167,6 +167,12 @@ impl BiquadFilter {
         self.recalc();
     }
 
+    /// The resonance alone, where the cutoff is.
+    pub fn set_q(&mut self, resonance: f32) {
+        self.resonance = math::clamp(resonance, 0.01, 1.0);
+        self.recalc();
+    }
+
     pub fn process(&mut self, input: f32) -> f32 {
         let out = self.b0 * input + self.z1;
         self.z1 = math::flush(self.b1 * input - self.a1 * out + self.z2);
@@ -286,6 +292,12 @@ impl LadderFilter {
     /// Use this for per-sample cutoff modulation after calling set_params once.
     pub fn set_cutoff(&mut self, cutoff: f32) {
         self.hold(cutoff);
+        self.retune();
+    }
+
+    /// The resonance alone, where the cutoff is.
+    pub fn set_q(&mut self, resonance: f32) {
+        self.resonance = math::clamp(resonance, 0.0, 1.0);
         self.retune();
     }
 
@@ -504,6 +516,12 @@ impl SvfFilter {
 
     pub fn set_cutoff(&mut self, cutoff: f32) {
         self.cutoff = math::clamp(cutoff, 20.0, self.sample_rate * 0.49);
+        self.recalc();
+    }
+
+    /// The resonance alone, where the cutoff is.
+    pub fn set_q(&mut self, resonance: f32) {
+        self.resonance = math::clamp(resonance, 0.0, SVF_RESONANCE_TOP);
         self.recalc();
     }
 

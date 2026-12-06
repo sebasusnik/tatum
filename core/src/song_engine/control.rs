@@ -1,6 +1,7 @@
 //! Changes made while the song plays, without recompiling it: levels, pan,
 //! tempo, patterns, sends, module parameters, notes from outside, groove.
 
+use super::Place;
 use crate::params::ParamId;
 use crate::rng::Rng;
 use crate::SAMPLE_RATE;
@@ -405,13 +406,82 @@ impl SongEngine {
 
     /// A named parameter (`cutoff`, `tilt`, `drive`...) of one node of a
     /// track's insert chain, or of the master chain when `track` is `None`.
+    /// Take an argument of one node, named as the node table names it, to
+    /// `value` over a few milliseconds: a node of a track's chain, a bus's,
+    /// the master's, or of an instrument's graph (every copy of that
+    /// instrument). `wet` is the chain node's own dry/wet. This is where an
+    /// `auto` lane on a node and a knob on one meet. False when there is no
+    /// such node or it has no such argument; nothing is touched then.
+    pub fn set_node_arg(&mut self, place: Place, node: usize, arg: &'static str, value: f32) -> bool {
+        self.node_arg(place, node, arg, value, false)
+    }
+
+    /// [`Self::set_node_arg`] with no slide: the argument is at `value` from
+    /// the next sample. Where a lane starts, at the top of its scene or of
+    /// the song, there is nothing to slide from: the scene before, or the
+    /// text, had the node somewhere else, and that is not part of this one.
+    pub fn put_node_arg(&mut self, place: Place, node: usize, arg: &'static str, value: f32) -> bool {
+        self.node_arg(place, node, arg, value, true)
+    }
+
+    fn node_arg(&mut self, place: Place, node: usize, arg: &'static str, value: f32, now: bool) -> bool {
+        if !value.is_finite() {
+            return false;
+        }
+        let chain = match place {
+            Place::Track(t) => self.tracks.get_mut(t).map(|t| &mut t.insert_fx),
+            Place::Bus(b) => self.buses.get_mut(b).map(|b| &mut b.fx_chain),
+            Place::Master => Some(&mut self.master_fx),
+            Place::Instrument(i) => {
+                let Some(name) = self.instrument_names.get(i) else { return false };
+                let mut moved = false;
+                for (inst, n) in self.instruments.iter_mut().zip(self.instrument_names.iter()) {
+                    if n == name {
+                        moved |= if now { inst.set_arg_now(node, arg, value) } else { inst.move_arg(node, arg, value) };
+                    }
+                }
+                return moved;
+            }
+        };
+        chain.is_some_and(|c| match (arg == crate::nodes::WET, now) {
+            (true, _) => c.set_wet(node, value),
+            (false, true) => c.put_arg(node, arg, value),
+            (false, false) => c.move_arg(node, arg, value),
+        })
+    }
+
+    /// Every argument a lane or a knob moved, back on its way to what the
+    /// text gives it.
+    pub(super) fn home_node_args(&mut self) {
+        for t in self.tracks.iter_mut() {
+            t.insert_fx.home_args();
+        }
+        for b in self.buses.iter_mut() {
+            b.fx_chain.home_args();
+        }
+        self.master_fx.home_args();
+        for i in self.instruments.iter_mut() {
+            i.home_args();
+        }
+    }
+
     pub fn set_node_param(&mut self, track: Option<usize>, node: usize, param: &str, value: f32) -> bool {
         if !value.is_finite() {
             return false;
         }
-        match track {
-            None => self.master_fx.set_node_param(node, param, value),
-            Some(t) => self.tracks.get_mut(t).is_some_and(|t| t.insert_fx.set_node_param(node, param, value)),
+        let chain = match track {
+            None => &mut self.master_fx,
+            Some(t) => match self.tracks.get_mut(t) {
+                Some(t) => &mut t.insert_fx,
+                None => return false,
+            },
+        };
+        // The same argument by its table name, once a lane has moved it:
+        // the knob then takes the lane's path, so there is one state for
+        // the two and the hand's value is not slid away from under it.
+        match super::held::arg_of_param(param) {
+            Some(arg) if chain.has_moved(node, arg) => chain.move_arg(node, arg, value),
+            _ => chain.set_node_param(node, param, value),
         }
     }
 

@@ -33,8 +33,8 @@ pub fn master_auto_node_kinds(param: &str) -> &'static [&'static str] {
 
 /// What a knob can be put on, for error messages.
 const MIDI_TARGETS: &str = "<module> <param>, <track> level, <track> pan, <track> delay_send, <track> reverb_send, \
-<track> <node> wet, <track> <node> <param>, master <param>, master <node> <param>, reverb_mix, delay_mix, \
-reverb_freeze or tempo";
+<track> <node> wet, <track> <node> <param>, master <param>, master <node> <param>, an argument of a named node \
+(<track|bus|master|instrument> <node> <argument>), reverb_mix, delay_mix, reverb_freeze or tempo";
 
 /// Zones, scenes and the computer's keys against the song: a scene that
 /// plays a track the rig does not have is caught by `tatum check`, not on
@@ -335,6 +335,11 @@ throw <track>, hold <track>, play <track> [<note>], repeat <1/4|1/8|1/16|1/32>, 
 tapestop, gate [<1/8|1/16|1/32>], crush, scream, cut, sweep, next, prev, step <n>",
                 ))),
             },
+            MidiSource::Cc(_) if matches!(super::reach::reach(song, &map.target, true), Ok(Some(_))) => {}
+            MidiSource::Cc(_) if super::reach::reach(song, &map.target, true).is_err() => {
+                errors.push(err(super::reach::reach(song, &map.target, true).err().unwrap_or_default()));
+                continue;
+            }
             MidiSource::Cc(_) => match words.as_slice() {
                 ["reverb_mix"] | ["delay_mix"] | ["reverb_freeze"] | ["tempo"] => {}
                 // The knobs' voice: a knob picks the page, an encoder steps.
@@ -461,6 +466,13 @@ fn master_has_bandpass_svf(song: &Song) -> bool {
     song.master.as_ref().is_some_and(|m| m.chain.iter().any(|n| is_bandpass_svf(&n.kind, &n.params)))
 }
 
+/// The module parameter a lane written `<module> <param>` moves, if it is one.
+pub(super) fn lane_module_param(song: &Song, target: &str) -> Option<&'static params::ParamSpec> {
+    let (name, param) = target.split_once('.')?;
+    let module = song.module_defs.iter().find(|m| m.name == name)?;
+    params::lookup(ModuleKind::from_str(&module.module_type)?, param)
+}
+
 /// Validate `auto <target> ...` lanes against tracks, instruments and the param registry.
 pub(super) fn validate_automations(song: &Song) -> Vec<CompileError> {
     let mut errors = Vec::new();
@@ -474,6 +486,51 @@ pub(super) fn validate_automations(song: &Song) -> Vec<CompileError> {
         .chain(song.automations.iter().map(|a| (String::new(), &[][..], a)));
     for (owner, scene_tracks, auto) in lanes {
         let target = auto.target.as_str();
+        let unit = |i: usize| auto.units.get(i).and_then(|u| u.as_deref());
+        let words = target.replace('.', " ");
+        // An argument of a named node: `bass echo feedback 0.2 > 0.9`.
+        match super::reach::reach(song, target, false) {
+            Ok(Some(r)) => {
+                for (i, &v) in auto.keyframes.iter().enumerate() {
+                    if let Err(msg) = super::reach::value_of(&r.kind, r.arg, v, unit(i)) {
+                        errors.push(CompileError::at(auto.line.0, format!("{}auto {} — {}", owner, words, msg)));
+                    }
+                }
+                continue;
+            }
+            Err(msg) => {
+                errors.push(CompileError::at(auto.line.0, format!("{}auto {} — {}", owner, words, msg)));
+                continue;
+            }
+            Ok(None) => {}
+        }
+        // A unit on anything else: a module's parameter takes its own, as
+        // its line in the module does; the rest are plain numbers.
+        if let Some((i, u)) = (0..auto.keyframes.len()).find_map(|i| unit(i).map(|u| (i, u))) {
+            match lane_module_param(song, target) {
+                Some(spec) => {
+                    for (i, &v) in auto.keyframes.iter().enumerate() {
+                        let Some(u) = unit(i) else { continue };
+                        match spec.value_from_quantity(v, u) {
+                            Ok(x) if spec.range.contains(x) => {}
+                            Ok(_) => errors.push(CompileError::at(
+                                auto.line.0,
+                                format!("{}auto {} — {}{} is outside what '{}' takes", owner, words, v, u, spec.name),
+                            )),
+                            Err(msg) => errors
+                                .push(CompileError::at(auto.line.0, format!("{}auto {} — {}", owner, words, msg))),
+                        }
+                    }
+                }
+                None => errors.push(CompileError::at(
+                    auto.line.0,
+                    format!(
+                        "{}auto {} — '{}{}' has a unit, and this takes plain numbers; units go on a module's parameter (`auto acid cutoff 200hz > 4khz`) and on an argument of a named node (`auto bass echo feedback 20% > 90%`)",
+                        owner, words, auto.keyframes[i], u
+                    ),
+                )),
+            }
+        }
         if target == "reverb_mix" || target == "delay_mix" || target == "reverb_freeze" {
             continue;
         }

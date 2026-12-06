@@ -124,18 +124,25 @@ impl SongEngine {
         });
         self.resolve_sidechain_sources(scene_idx);
 
+        // A node argument the scene before moved is not left where its lane
+        // ended: it heads back for what is written, and a lane of this
+        // scene, or a knob held, takes it from wherever it is.
+        self.home_node_args();
+
         // Reuses the existing capacity: applying a scene runs on the audio thread.
         let mut lanes = core::mem::take(&mut self.active_automations);
         lanes.clear();
         for auto_idx in 0..self.scenes[scene_idx].automations.len() {
-            let target_name = core::mem::take(&mut self.scenes[scene_idx].automations[auto_idx].target);
-            let resolved = self.resolve_auto_target(&target_name);
-            self.scenes[scene_idx].automations[auto_idx].target = target_name;
+            let lane = &self.scenes[scene_idx].automations[auto_idx];
+            let resolved = self.resolve_auto_target(&lane.target, lane.reach.as_ref());
             if let Some(target) = resolved {
                 lanes.push(ActiveAutomation { target, source: LaneSource::Scene { scene: scene_idx, lane: auto_idx } });
             }
         }
         self.active_automations = lanes;
+        // What this scene's lanes move is where they start, not on its way
+        // home and back.
+        self.put_node_lanes();
         self.refresh_track_rests();
     }
 

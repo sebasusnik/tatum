@@ -20,14 +20,15 @@ mod module;
 pub mod notes;
 mod params;
 mod pattern;
+pub mod reach;
 mod track;
 pub mod transform;
 mod validate;
 
 pub use compiled::{
-    ArpConfig, ChordNote, CompiledAutomation, CompiledBus, CompiledGroove, CompiledGrooveLane, CompiledInstrumentKind,
-    CompiledLane, CompiledMaster, CompiledPattern, CompiledScene, CompiledSong, CompiledStep, CompiledTrack, FmPreset,
-    ModulePreset, StepPLock, SubNote, MAX_CHORD_NOTES, MAX_SUBDIV, PlayPlan, LoopCondition,
+    Reach, ReachPlace, ArpConfig, ChordNote, CompiledAutomation, CompiledBus, CompiledGroove, CompiledGrooveLane,
+    CompiledInstrumentKind, CompiledLane, CompiledMaster, CompiledPattern, CompiledScene, CompiledSong, CompiledStep,
+    CompiledTrack, FmPreset, ModulePreset, StepPLock, SubNote, MAX_CHORD_NOTES, MAX_SUBDIV, PlayPlan, LoopCondition,
 };
 pub use graph::{kick_spec, tom_spec};
 pub use notes::{drum_note, note_in_midi_range, note_name_to_midi, resolve_note, scale_context};
@@ -250,6 +251,7 @@ pub fn compile(song: &Song) -> CompileResult<CompiledSong> {
     let mut scenes = Vec::new();
     for scene_def in &song.scenes {
         match compile_scene(
+            song,
             scene_def,
             &instrument_names,
             &mut patterns,
@@ -328,13 +330,32 @@ pub fn compile(song: &Song) -> CompileResult<CompiledSong> {
         grooves,
         reverb_return,
         delay_return,
-        automations: song
-            .automations
-            .iter()
-            .map(|a| CompiledAutomation { target: a.target.clone(), keyframes: a.keyframes.clone(), over: a.over })
-            .collect(),
+        automations: song.automations.iter().map(|a| compile_automation(song, a, a.over)).collect(),
         slowest_tempo: self::slowest_tempo(song),
     })
+}
+
+/// A lane as the engine plays it: its keyframes in the terms of what it
+/// moves. `validate_automations` has already refused what does not fit, so
+/// a keyframe that still does not is left as written.
+pub(super) fn compile_automation(song: &Song, a: &AutomationDef, over: Option<u32>) -> CompiledAutomation {
+    let unit = |i: usize| a.units.get(i).and_then(|u| u.as_deref());
+    let (keyframes, reach) = match reach::reach(song, &a.target, false) {
+        Ok(Some(r)) => {
+            let keys = a.keyframes.iter().enumerate();
+            (keys.map(|(i, &v)| reach::value_of(&r.kind, r.arg, v, unit(i)).unwrap_or(v)).collect(), Some(r.reach))
+        }
+        _ => {
+            let spec = validate::lane_module_param(song, &a.target);
+            let keys = a.keyframes.iter().enumerate();
+            let value = |(i, &v): (usize, &f32)| match (unit(i), spec) {
+                (Some(u), Some(spec)) => spec.value_from_quantity(v, u).unwrap_or(v),
+                _ => v,
+            };
+            (keys.map(value).collect(), None)
+        }
+    };
+    CompiledAutomation { target: a.target.clone(), keyframes, reach, over }
 }
 
 /// The slowest tempo a song can be played at: its own, its scenes', and the
