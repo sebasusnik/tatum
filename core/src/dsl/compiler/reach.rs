@@ -55,6 +55,17 @@ fn movable(kind: &str, params: &[Param]) -> Vec<&'static str> {
     names
 }
 
+/// The arguments of a `kind` of node a lane or a knob can move, for the
+/// reference: of the node written with nothing but the word it cannot be
+/// written without (an oscillator's waveform, a `vowel`'s vowel).
+pub fn movable_args(kind: &str) -> Vec<&'static str> {
+    [&[][..], &[Param::Waveform(String::from("sine"))][..], &[Param::Waveform(String::from("a"))][..]]
+        .into_iter()
+        .map(|params| movable(kind, params))
+        .find(|names| !names.is_empty())
+        .unwrap_or_default()
+}
+
 fn spec_of(kind: &str, params: &[Param]) -> Option<crate::graph::node::NodeSpec> {
     let def = NodeDef { kind: String::from(kind), alias: None, params: params.to_vec(), line: Line::default() };
     // The seeds and the bar are of no account: only where the arguments
@@ -72,10 +83,12 @@ fn written(kind: &str, params: &[Param], arg: &Arg) -> f32 {
     at.and_then(|i| super::params::float_param_at(params, i)).unwrap_or(arg.default)
 }
 
-/// Whether `target` names an argument of a node. `Ok(None)`: it is not of
+/// Whether `target` names an argument of a node. `knob`: the target is a
+/// knob's, which reached the ten old names on a track's node as well as on
+/// the master's; a lane only reached them on the master's. `Ok(None)`: it is not of
 /// that form, or it is one of the targets that were there before. `Err`:
 /// it names a node of the song and something the node cannot move.
-pub fn reach(song: &Song, target: &str) -> Result<Option<Reached>, String> {
+pub fn reach(song: &Song, target: &str, knob: bool) -> Result<Option<Reached>, String> {
     let words: Vec<&str> = target.split('.').collect();
     let [owner, label, arg] = words.as_slice() else { return Ok(None) };
     let (owner, label, arg) = (*owner, *label, *arg);
@@ -163,7 +176,7 @@ pub fn reach(song: &Song, target: &str) -> Result<Option<Reached>, String> {
             })),
         };
     }
-    let old_chain = matches!(f.place, ReachPlace::Track | ReachPlace::Master);
+    let old_chain = matches!(f.place, ReachPlace::Master) || (knob && matches!(f.place, ReachPlace::Track));
     if chain && old_chain && MASTER_AUTO_PARAMS.contains(&arg) && chain_node_takes(f.kind, f.params, arg) {
         return Ok(None);
     }
@@ -177,10 +190,10 @@ pub fn reach(song: &Song, target: &str) -> Result<Option<Reached>, String> {
         let all: Vec<&str> = [wet].into_iter().filter(|w| !w.is_empty()).chain(names.iter().copied()).collect();
         let near = closest(arg, &all).map(|n| format!(" Did you mean '{}'?", n)).unwrap_or_default();
         return Err(if all.is_empty() {
-            format!("'{}' is a `{}`, which has nothing that can be moved while it plays", label, f.kind)
+            format!("'{}' is a {}, which has nothing that can be moved while it plays", label, f.kind)
         } else {
             format!(
-                "'{}' is a `{}`, which has no '{}' that can be moved while it plays; it moves {}.{}",
+                "'{}' is a {}, which has no '{}' that can be moved while it plays; it moves {}.{}",
                 label,
                 f.kind,
                 arg,

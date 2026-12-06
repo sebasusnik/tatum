@@ -467,3 +467,31 @@ fn no_node_has_more_arguments_than_are_reserved() {
     }
     assert!(most > 0 && most <= MAX_NODE_ARGS, "{most} arguments on one node, {MAX_NODE_ARGS} reserved");
 }
+
+/// A filter in a track's chain: a knob reached its cutoff, a lane did not.
+/// Now a lane does, in Hz: held at 200 Hz the track is the track written
+/// with the filter there, far darker than held at 8 kHz, and a lane from one
+/// to the other starts dark and ends bright, or the other way round.
+#[test]
+fn a_lane_moves_a_track_filters_cutoff_in_hz() {
+    let src = LEAD.replace("out > master", "out > lowpass(8khz, 0.05) as lp > master");
+    let b = bar(120.0);
+    let bright = |x: &[f32]| {
+        let diff: Vec<f32> = x.windows(2).map(|w| w[1] - w[0]).collect();
+        db(rms(&diff)) - db(rms(x))
+    };
+    let last = |x: &[f32]| bright(&x[3 * b + b / 2..4 * b - b / 8]);
+    let low = last(&render(&format!("{src}auto lead lp cutoff 200hz > 200hz over 4\n"), 4));
+    let high = last(&render(&format!("{src}auto lead lp cutoff 8khz > 8khz over 4\n"), 4));
+    let written = last(&render(&src.replace("lowpass(8khz", "lowpass(200hz"), 4));
+    assert!(high > low + 5.0, "{low} dB held at 200 Hz, {high} dB at 8 kHz");
+    assert!((low - written).abs() < 0.5, "{low} dB held at 200 Hz, {written} dB written there");
+    // A lane is a straight line in Hz, so it is out of the bottom octaves
+    // within the first bar: listen to its first sixteenth.
+    let first = |x: &[f32]| bright(&x[b / 64..b / 16]);
+    let rising = render(&format!("{src}auto lead lp cutoff 200hz > 8khz over 4\n"), 4);
+    let falling = render(&format!("{src}auto lead lp cutoff 8khz > 200hz over 4\n"), 4);
+    assert!(last(&rising) > first(&rising) + 3.0, "rising: {} then {}", first(&rising), last(&rising));
+    let end = |x: &[f32]| bright(&x[4 * b - b / 16..4 * b]);
+    assert!(first(&falling) > end(&falling) + 3.0, "falling: {} then {}", first(&falling), end(&falling));
+}

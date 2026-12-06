@@ -340,7 +340,7 @@ pub fn compile(song: &Song) -> CompileResult<CompiledSong> {
 /// a keyframe that still does not is left as written.
 pub(super) fn compile_automation(song: &Song, a: &AutomationDef, over: Option<u32>) -> CompiledAutomation {
     let unit = |i: usize| a.units.get(i).and_then(|u| u.as_deref());
-    let (keyframes, reach) = match reach::reach(song, &a.target) {
+    let (keyframes, reach) = match reach::reach(song, &a.target, false) {
         Ok(Some(r)) => {
             let keys = a.keyframes.iter().enumerate();
             (keys.map(|(i, &v)| reach::value_of(&r.kind, r.arg, v, unit(i)).unwrap_or(v)).collect(), Some(r.reach))

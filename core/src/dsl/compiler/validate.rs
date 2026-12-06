@@ -335,9 +335,9 @@ throw <track>, hold <track>, play <track> [<note>], repeat <1/4|1/8|1/16|1/32>, 
 tapestop, gate [<1/8|1/16|1/32>], crush, scream, cut, sweep, next, prev, step <n>",
                 ))),
             },
-            MidiSource::Cc(_) if matches!(super::reach::reach(song, &map.target), Ok(Some(_))) => {}
-            MidiSource::Cc(_) if super::reach::reach(song, &map.target).is_err() => {
-                errors.push(err(super::reach::reach(song, &map.target).err().unwrap_or_default()));
+            MidiSource::Cc(_) if matches!(super::reach::reach(song, &map.target, true), Ok(Some(_))) => {}
+            MidiSource::Cc(_) if super::reach::reach(song, &map.target, true).is_err() => {
+                errors.push(err(super::reach::reach(song, &map.target, true).err().unwrap_or_default()));
                 continue;
             }
             MidiSource::Cc(_) => match words.as_slice() {
@@ -489,7 +489,7 @@ pub(super) fn validate_automations(song: &Song) -> Vec<CompileError> {
         let unit = |i: usize| auto.units.get(i).and_then(|u| u.as_deref());
         let words = target.replace('.', " ");
         // An argument of a named node: `bass echo feedback 0.2 > 0.9`.
-        match super::reach::reach(song, target) {
+        match super::reach::reach(song, target, false) {
             Ok(Some(r)) => {
                 for (i, &v) in auto.keyframes.iter().enumerate() {
                     if let Err(msg) = super::reach::value_of(&r.kind, r.arg, v, unit(i)) {

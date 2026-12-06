@@ -76,7 +76,7 @@ fn arg_span(arg: &crate::nodes::Arg) -> Span {
 fn resolve_arg(song: &Song, names: &Names, target: &str) -> Option<Move> {
     use crate::dsl::compiler::ReachPlace;
     use crate::song_engine::Place;
-    let r = crate::dsl::compiler::reach::reach(song, target).ok()??;
+    let r = crate::dsl::compiler::reach::reach(song, target, true).ok()??;
     let place = match r.reach.place {
         ReachPlace::Master => Place::Master,
         ReachPlace::Bus(b) => Place::Bus(b),
@@ -1048,7 +1048,7 @@ fn node_text_value(params: &[Param], param: &str) -> Option<f32> {
 /// forgets what it was turned to when this changes: the text was edited on
 /// purpose, and the edit should be what plays.
 pub fn text_value(song: &Song, target: &str) -> Option<f32> {
-    if let Ok(Some(r)) = crate::dsl::compiler::reach::reach(song, target) {
+    if let Ok(Some(r)) = crate::dsl::compiler::reach::reach(song, target, true) {
         return Some(r.written);
     }
     let words: Vec<&str> = target.split('.').collect();
@@ -1093,7 +1093,7 @@ pub fn knob_span(song: &Song, target: &str, range: &[RangeEnd]) -> Result<Span, 
     }
     // An argument of a node: each end in the argument's own unit, inside
     // what the node takes.
-    if let Ok(Some(r)) = crate::dsl::compiler::reach::reach(song, target) {
+    if let Ok(Some(r)) = crate::dsl::compiler::reach::reach(song, target, true) {
         let mut points = [0.0f32; 3];
         for (i, e) in range.iter().enumerate() {
             points[i] = crate::dsl::compiler::reach::value_of(&r.kind, r.arg, e.value, e.unit.as_deref())?;

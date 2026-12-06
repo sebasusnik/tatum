@@ -263,6 +263,49 @@ unstable retuned every sample: use `svf` or `ladder`.
 | `pan` | `pan` | added to the position, kept within -1..1: a `rand` places each note, an `lfo` or a `wander` moves it |
 | `gain` | `amount` | a share on top of the amount: 0.1 is 10% more, -0.5 half, -1 and under silence; tremolo, or a level that differs per note |
 
+### arguments that move while the song plays
+
+An `auto` lane or a knob names an argument of a node as `<owner> <node> <argument>`: the
+owner is a track, a bus, `master` or an instrument, the node is the name it was given
+with `as`, and the argument is one of these, in the unit and the range the table above
+gives it (`auto bass echo feedback 20% > 90%`, `cc 71 > lead filt resonance 90%..30%`).
+A value arriving is taken there over about 10 ms, so a step in the control is not a
+step in the sound. Every node of a chain also has its `wet`. The arguments not listed
+(a division, a count of stages, a time a line is built for) are set when the song is
+built and do not move.
+
+| node | moves |
+|------|-------|
+| `lfo` | `rate`, `depth` |
+| `adsr` | `attack`, `decay`, `sustain`, `release` |
+| `perc` | `attack`, `decay` |
+| `lowpass` | `cutoff`, `resonance`, `edepth`, `lfo_depth` |
+| `highpass` | `cutoff`, `resonance`, `edepth`, `lfo_depth` |
+| `bandpass` | `cutoff`, `resonance`, `edepth`, `lfo_depth` |
+| `ladder` | `cutoff`, `resonance`, `edepth`, `lfo_depth` |
+| `svf` | `cutoff`, `resonance`, `morph`, `ring`, `edepth`, `lfo_depth` |
+| `pan` | `position` |
+| `gain` | `amount` |
+| `saturate` | `drive` |
+| `chorus` | `mix`, `rate`, `depth`, `delay`, `bbd` |
+| `bitcrush` | `bits`, `rate` |
+| `compressor` | `threshold`, `ratio`, `attack`, `release`, `makeup` |
+| `tilt` | `amount` |
+| `eq` | `low`, `mid`, `high` |
+| `bell` | `freq`, `gain`, `q` |
+| `lowshelf` | `freq`, `gain` |
+| `highshelf` | `freq`, `gain` |
+| `clip` | `drive` |
+| `glue` | `amount`, `ratio`, `attack`, `release` |
+| `delay` | `feedback`, `wow`, `flutter`, `damp`, `low`, `drive` |
+| `autopan` | `depth` |
+| `autowah` | `sens`, `base`, `range`, `peak`, `wobble` |
+| `panenv` | `depth` |
+| `phaser` | `mix`, `feedback`, `depth` |
+| `vowel` | `mix` |
+| `reverb` | `size` |
+| `hall` | `size`, `damp`, `low`, `mod`, `air` |
+
 ### instrument settings
 
 Lines of an `instrument { }` that set the whole instrument rather than a node of it.
