@@ -2075,8 +2075,8 @@ same time (`auto lead amp decay 80ms > 1s`) sets the written time, for every not
 port multiplies it for this one. A filter's own `ea=`/`ed=` envelope has no ports.
 
 The `svf`'s `ring` port does the same to a ring written with `ring=`, but all through
-the note: `rand(1) > ping.ring` gives each ping a ring between half and twice the one
-written, never under 0.5 ms or over 500 ms. Without a `ring=` to set out from it is an
+the note: a `rand(1)` wired into `ping.ring` gives each ping a ring between half and
+twice the one written, never under 0.5 ms or over 500 ms. Without a `ring=` to set out from it is an
 error.
 
 **Eight voices, not one voice eight times: `analog`.** Two voices struck
