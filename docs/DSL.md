@@ -2015,9 +2015,10 @@ may be under zero, and what comes out is the same curve upside down: `vel(-0.6) 
 filt.cutoff` makes the loudest notes 0.6 of an octave darker, `lfo(2, -0.5)` falls where
 `lfo(2, 0.5)` rises. For anything else, a `gain` under zero on the way to the port turns
 it over: `fenv > gain(-1) > filt.cutoff` closes the filter as the envelope rises. Under
-zero is only for a `gain` all of whose wires head for a port; on sound, in an instrument
-or in a chain, it stays an error (in an instrument one that offers `gain(-6db)`, which is
-what a minus there nearly always meant). A lane or a knob does not reach such a
+zero is only for a `gain` all of whose wires head for a port and from which nothing
+gets to `out` along plain wires; on sound, in an instrument or in a chain, it stays an
+error. A `gain` takes no decibels, and a minus on sound nearly always meant some: in an
+instrument the error says what the gain of that many dB is (`gain(0.5)` for -6). A lane or a knob does not reach such a
 `gain`'s `amount` (it runs from 0 up and would turn the signal back); to move the depth,
 put a second `gain` after it and move that one.
 

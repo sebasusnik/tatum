@@ -120,11 +120,12 @@ fn sound_json(state: &State) -> String {
                         continue;
                     }
                     seen.push(a.name);
+                    let (min, max) = sound::arg_range(n, a);
                     args.push(format!(
                         "{{\"name\":{},\"min\":{},\"max\":{},\"default\":{},\"whole\":{},\"unit\":{},\"doc\":{},\"value\":{}}}",
                         json_str(a.name),
-                        json_num(a.min),
-                        json_num(a.max),
+                        json_num(min),
+                        json_num(max),
                         json_num(a.default),
                         a.whole,
                         json_str(sound::arg_unit(a)),
@@ -1555,7 +1556,7 @@ mod tests {
         let r = sound_json(&state);
         assert!(r.contains("[\"xm\",\"a\",\"fm\"]") && r.contains("[\"a\",\"filt\"]"), "{r}");
         assert!(r.contains("\"ports\":[\"fm\",\"pitch\",\"sync\",\"width\"]"), "the pulse's ports: {r}");
-        assert!(r.contains("\"ports\":[\"cutoff\",\"morph\",\"ring\"]") && r.contains("\"name\":\"morph\""), "{r}");
+        assert!(r.contains("\"ports\":[\"cutoff\",\"morph\"]") && r.contains("\"name\":\"morph\""), "{r}");
         // The oscillators take nothing in, a filter does: the page offers a
         // plain wire only into a node that takes it, the compiler's rule.
         assert_eq!(r.matches("\"takes_input\":false").count(), 2, "{r}");

@@ -855,7 +855,10 @@ fn apply_graph(g: &mut Graph, line: &str) -> Result<(), String> {
         g.nodes.iter_mut().find(|n| n.alias == alias).ok_or_else(|| format!("'{line}': no node named '{alias}'"))?;
     let def = nodes::lookup(&node.kind).ok_or_else(|| format!("unknown node '{}'", node.kind))?;
     let (name, min, max, whole) = match def.positional.iter().chain(def.named.iter()).find(|a| a.name == arg) {
-        Some(a) => (a.name, a.min, a.max, a.whole),
+        Some(a) => {
+            let (min, max) = arg_range(node, a);
+            (a.name, min, max, a.whole)
+        }
         None if arg == nodes::WET && def.in_chains => (nodes::WET, 0.0, 1.0, false),
         None => return Err(format!("'{line}': {} has no argument '{arg}'", node.kind)),
     };
@@ -891,10 +894,29 @@ fn wires_by(alias: &str) -> bool {
 /// The ports the node named `alias` has as it stands, for the page to offer
 /// and `+wire` to check: `width` only on a pulse, `morph` not on an `svf`
 /// that is a bandpass, which is what the compiler takes.
+/// `ring` only on an `svf` written with a `ring=` for it to set out from.
 pub fn node_ports(g: &Graph, alias: &str) -> Vec<&'static str> {
     let Some(n) = g.nodes.iter().find(|n| n.alias == alias) else { return Vec::new() };
     let word = |w: &str| n.words.iter().any(|x| x == w);
-    nodes::ports(&n.kind).iter().map(|p| p.name).filter(|p| nodes::port_fits(p, word)).collect()
+    let rings = n.args.get("ring").is_some_and(|r| *r > 0.0);
+    nodes::ports(&n.kind)
+        .iter()
+        .map(|p| p.name)
+        .filter(|p| nodes::port_fits(p, word) && (*p != "ring" || rings))
+        .collect()
+}
+
+/// The range a knob of `node` runs over: the table's, but for a `gain`
+/// written under zero, which turns a control signal over and stays under
+/// zero (-10 to just under 0) so that a turn of the knob does not turn the
+/// signal back with no way to return.
+pub fn arg_range(node: &Node, a: &nodes::Arg) -> (f32, f32) {
+    let under = node.kind == "gain" && a.name == "amount" && node.args.get("amount").is_some_and(|v| *v < 0.0);
+    if under {
+        (-10.0, -0.001)
+    } else {
+        (a.min, a.max)
+    }
 }
 
 fn taken(g: &Graph, alias: &str) -> bool {
@@ -1274,7 +1296,7 @@ mod tests {
         let Body::Graph(g) = &s.body else { panic!("a graph") };
         assert_eq!(node_ports(g, "a"), ["fm", "pitch", "sync"], "width is a pulse's");
         assert_eq!(node_ports(g, "b"), ["fm", "pitch", "sync", "width"]);
-        assert_eq!(node_ports(g, "filt"), ["cutoff", "morph", "ring"]);
+        assert_eq!(node_ports(g, "filt"), ["cutoff", "morph"]);
         assert_eq!(node_ports(g, "amp"), ["attack", "decay", "release"]);
         assert!(node_ports(g, "out").is_empty());
         // The audio wire and the port wire between the same two nodes are two wires.
@@ -1288,7 +1310,7 @@ mod tests {
         for (bad, why) in [
             ("+wire b a.width", "has no port 'width' (fm | pitch | sync)"),
             ("+wire b amp.cutoff", "has no port 'cutoff' (attack | decay | release)"),
-            ("+wire b filt.fm", "has no port 'fm' (cutoff | morph | ring)"),
+            ("+wire b filt.fm", "has no port 'fm' (cutoff | morph)"),
             ("+wire b out.fm", "has no ports"),
             ("+wire b zz.fm", "no node named 'zz'"),
             ("+wire b a.pitch", "'b > a.pitch' is already there"),
@@ -1364,7 +1386,7 @@ mod tests {
         for drum in ["h", "s"] {
             assert_eq!(node_ports(g, drum), ["decay", "pitch"], "{drum} has the ports of a hit");
         }
-        assert_eq!(node_ports(g, "filt"), ["cutoff", "morph", "ring"]);
+        assert_eq!(node_ports(g, "filt"), ["cutoff", "morph"]);
         // A knob of a drum that drives a port, and wires from the page.
         apply(&mut s, "h.decay=120\n+node tom\n+wire tom1 a.pitch\n+wire s filt.morph\n-wire h filt.cutoff")
             .expect("applies");
@@ -1415,7 +1437,7 @@ mod tests {
         assert!(band.contains("svf(bandpass, 900hz, 0.6) as f"), "{band}");
         round_trips(&band);
         let Body::Graph(g) = &s.body else { panic!("a graph") };
-        assert_eq!(node_ports(g, "f"), ["cutoff", "ring"], "no morph on a bandpass");
+        assert_eq!(node_ports(g, "f"), ["cutoff"], "no morph on a bandpass");
         assert!(apply(&mut s.clone(), "+wire a f.morph").is_err());
         assert!(apply(&mut s, "word f=notch").is_err());
         apply(&mut s, "word f=").expect("no word");
@@ -1576,6 +1598,31 @@ mod tests {
         // Past its range a depth stops at the end of it, on either side.
         apply(&mut s, "hard.depth=-99").expect("held");
         assert!(s.text().contains("vel(-8) as hard"), "{}", s.text());
+        // A gain written under zero stays under it whatever the knob is
+        // sent: it turns a control signal over, and over zero there would
+        // be no way back from the page.
+        let Body::Graph(g) = &s.body else { panic!("a graph") };
+        let turned = g.nodes.iter().find(|n| n.kind == "gain").expect("the gain under zero");
+        let (name, amount) = (turned.alias.clone(), nodes::lookup("gain").unwrap().positional[0]);
+        assert_eq!(arg_range(turned, &amount), (-10.0, -0.001));
+        assert_eq!(node_ports(g, "ping"), ["cutoff", "ring"], "written with a ring=, it has the port");
+        for (sent, kept) in [("5", "gain(-0.001)"), ("-0.5", "gain(-0.5)"), ("-99", "gain(-10)")] {
+            apply(&mut s, &format!("{name}.amount={sent}")).expect("turns");
+            assert!(s.text().contains(kept), "{sent}: {}", s.text());
+            round_trips(&s.text());
+        }
+        // Without its `ring=` the svf has no `ring` port to offer or to wire.
+        apply(&mut s, "-wire hard ping.ring\n-ping.ring").expect("the ring= comes off once nothing is wired to it");
+        let Body::Graph(g) = &s.body else { panic!("a graph") };
+        assert_eq!(node_ports(g, "ping"), ["cutoff"]);
+        let e = apply(&mut s.clone(), "+wire hard ping.ring").expect_err("no ring port");
+        assert!(e.contains("has no port 'ring' (cutoff)"), "{e}");
+        let plain = Node { args: BTreeMap::from([("amount".to_string(), 2.0)]), ..turned_like(&name) };
+        assert_eq!(arg_range(&plain, &amount), (0.0, 10.0), "a gain over zero keeps the table's range");
+    }
+
+    fn turned_like(alias: &str) -> Node {
+        Node { kind: "gain".into(), alias: alias.into(), words: Vec::new(), rhythm: None, args: BTreeMap::new() }
     }
 
     /// An `lfo` on the song's bars, a `vel()`, an `svf` with a `ring=` and a
@@ -1614,7 +1661,7 @@ mod tests {
     fn an_svf_written_bp_is_the_bandpass_here_too() {
         let mut s = round_trips("instrument v {\n  osc saw(110) as a\n  a > svf(bp, 900, 0.6) as f\n  f > out\n}\n");
         let Body::Graph(g) = &s.body else { panic!("a graph") };
-        assert_eq!(node_ports(g, "f"), ["cutoff", "ring"], "no morph on a bandpass, however it is spelt");
+        assert_eq!(node_ports(g, "f"), ["cutoff"], "no morph on a bandpass, however it is spelt");
         assert!(apply(&mut s.clone(), "+wire a f.morph").is_err());
         apply(&mut s, "+wire a f.cutoff").expect("the port it has");
         rendered(&s.text(), "v");

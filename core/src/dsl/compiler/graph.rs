@@ -233,22 +233,47 @@ pub(super) fn compile_instrument(inst: &InstrumentDef, samples_per_bar: f32) -> 
 /// `gain(-1)` on a control signal's way to a port: the node written with the
 /// amount over zero, for the caller to compile and then turn over. `None`
 /// for any other node. An error where the gain carries sound: there a minus
-/// was most likely decibels (`gain(-6)` for `gain(-6db)`), and what it would
-/// do instead is flip the polarity, which nobody hears until it cancels
-/// against something.
+/// was most likely decibels (`gain(-6)` for the gain of -6 dB, which is
+/// `gain(0.5)`), and what it would do instead is flip the polarity, which
+/// nobody hears until it cancels against something.
+///
+/// It carries sound when a wire leaving it does not head for a port, and
+/// also when what leaves it can get to `out` along plain wires: through an
+/// envelope or a filter that is tapped for a port as well as heard.
 fn upside_down_gain(inst: &InstrumentDef, node: &NodeDef, to_port: &[bool]) -> Result<Option<NodeDef>, CompileError> {
     let amount = match (node.kind.as_str(), first_float_param(&node.params)) {
         ("gain", Some(a)) if a < 0.0 => a,
         _ => return Ok(None),
     };
     let alias = node.alias.as_deref().unwrap_or("");
+    if amount < -10.0 {
+        return Err(CompileError::at(
+            node.line.0,
+            format!("gain: amount = {} is out of range (-10..0 on a control signal's way to a port)", amount),
+        ));
+    }
     let mut leaving = inst.connections.iter().zip(to_port.iter()).filter(|(c, _)| c.from == alias).peekable();
-    if leaving.peek().is_none() || !leaving.all(|(_, &towards)| towards) {
+    // What it reaches along plain wires, one link at a time.
+    let mut heard: Vec<&str> = Vec::from([alias]);
+    let mut at = 0;
+    while at < heard.len() {
+        let from = heard[at];
+        for c in inst.connections.iter().filter(|c| c.port.is_none() && c.from == from) {
+            if !heard.contains(&c.to.as_str()) {
+                heard.push(c.to.as_str());
+            }
+        }
+        at += 1;
+    }
+    if leaving.peek().is_none() || !leaving.all(|(_, &towards)| towards) || heard.contains(&"out") {
         return Err(CompileError::at(
             node.line.0,
             format!(
-                "instrument '{}': gain({}) is under zero, which turns a control signal upside down on its way to a port (`lfo(2, 1) > gain(-1) > filt.cutoff`); this one carries sound. For decibels write `gain({}db)`",
-                inst.name, amount, amount
+                "instrument '{}': gain({}) is under zero, which turns a control signal upside down on its way to a port (`lfo(2, 1) > gain(-1) > filt.cutoff`); this one carries sound. A gain takes no decibels: if {} dB was meant, that is `gain({:.2})`",
+                inst.name,
+                amount,
+                amount,
+                crate::math::pow(10.0, amount / 20.0)
             ),
         ));
     }

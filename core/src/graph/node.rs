@@ -1407,6 +1407,10 @@ const RING_PORT_FLOOR: f32 = 0.0005;
 /// either way.
 pub const DRUM_PORT_OCTAVES: f32 = 4.0;
 
+/// The lowest note a drum's `pitch` port takes it to, in Hz: the lowest a
+/// kick can be written on. A drum written under it stays where it is.
+pub(super) const DRUM_PITCH_FLOOR: f32 = 20.0;
+
 /// What a drum's port multiplies by: 2 to the `octaves`, held within
 /// [`DRUM_PORT_OCTAVES`]; 1 for anything that is not a number.
 #[inline]
@@ -2137,7 +2141,10 @@ impl KickState {
             }
             self.release_mul = crate::math::pow(self.release_mul, 1.0 / k);
         }
-        let p = drum_port(pitch).min(KICK_TOP * SAMPLE_RATE / self.freq().max(1.0));
+        // Not under the lowest note a kick is written on either: further
+        // down it is no pitch but an offset under the hit.
+        let floor = (DRUM_PITCH_FLOOR / self.note.max(1.0)).min(1.0);
+        let p = drum_port(pitch).max(floor).min(KICK_TOP * SAMPLE_RATE / self.freq().max(1.0));
         if p != 1.0 {
             self.note *= p;
             self.body_part *= p;

@@ -211,7 +211,15 @@ fn a_gain_under_zero_turns_a_control_signal_upside_down() {
 fn a_gain_under_zero_on_sound_is_an_error_that_offers_decibels() {
     let e = error("  osc saw(55) as a\n  a > gain(-6) as amt\n  amt > out");
     assert!(e.contains("line: 4"), "{e}");
-    assert!(e.contains("this one carries sound") && e.contains("`gain(-6db)`"), "{e}");
+    assert!(e.contains("this one carries sound"), "{e}");
+    // What it offers compiles: a gain takes no decibels, so it gives the
+    // number that is that many (`gain(-6db)` was itself an error).
+    assert!(e.contains("if -6 dB was meant, that is `gain(0.50)`"), "{e}");
+    graph("  osc saw(55) as a\n  a > gain(0.50) as amt\n  amt > out");
+    assert!(error("  osc saw(55) as a\n  a > gain(-6db) as amt\n  amt > out").contains("takes no unit"));
+    // Past the far end it says the number written, with its sign.
+    let e = error("  osc saw(55) as a\n  a > svf(800hz) as f\n  lfo(2, 1) > gain(-11) > f.cutoff\n  f > out");
+    assert!(e.contains("line: 5") && e.contains("amount = -11 is out of range (-10..0"), "{e}");
     // Into a port and into the sound as well: still sound.
     let e = error("  osc saw(55) as a\n  lfo(2, 1) > gain(-1) as amt\n  amt > a.pitch\n  amt > out\n  a > out");
     assert!(e.contains("carries sound") || e.contains("carries a control signal"), "{e}");
@@ -244,6 +252,30 @@ fn an_lfo_a_wander_and_a_rand_under_zero_are_the_same_curve_upside_down() {
         assert!(rms(&a) > 0.05, "{up} does not move: {}", rms(&a));
         assert!(a.iter().zip(b.iter()).all(|(a, b)| (a + b).abs() < 0.02), "{down} is not {up} upside down");
     }
+}
+
+/// The gain goes into a node that is heard and tapped for a port as well:
+/// an envelope, or a filter. What leaves the gain gets to `out`, so it
+/// carries sound, however the node after it is also used. (It compiled, and
+/// played the sound with its sign turned.)
+#[test]
+fn a_gain_under_zero_before_a_node_heard_and_tapped_is_still_on_sound() {
+    for through in ["adsr(0.001, 0.1, 1.0, 0.1) as amp", "svf(800hz) as amp"] {
+        let body = |amount: &str| {
+            format!(
+                "  fixosc sine(100) as a\n  osc sine(55) as b\n  a > gain({amount}) > {through}\n  amp > out\n  amp > gain(0) > b.fm"
+            )
+        };
+        graph(&body("1"));
+        let e = error(&body("-1"));
+        assert!(e.contains("line: 5") && e.contains("this one carries sound"), "{through}: {e}");
+    }
+    // Through two more nodes on the way to `out`, the same.
+    let e = error("  osc saw(55) as a\n  osc sine(55) as b\n  a > gain(-1) > svf(800hz) as f\n  f > gain(1) as trim\n  trim > mix\n  mix > out\n  f > b.fm");
+    assert!(e.contains("this one carries sound"), "{e}");
+    // What only ever reaches ports is still taken, through a gain or two
+    // and into several of them.
+    graph("  osc saw(55) as a\n  osc sine(55) as b\n  a > svf(800hz) as f\n  lfo(2, 1) > gain(-1) as inv\n  inv > gain(0.5) as half\n  half > f.cutoff\n  inv > b.pitch\n  a > gain(-0.3) > b.fm\n  f > out\n  b > out");
 }
 
 // ── 2. The note's pitch ──
@@ -510,6 +542,39 @@ fn the_attack_and_the_release_have_ports_as_well() {
     near(release("  vel(1) > amp.decay\n"), written, 0.02, "the decay port leaves the release alone");
 }
 
+/// An attack of any length ends, and the note goes on to its decay. Near the
+/// top a float moves in steps too large for a slow attack to take, and one
+/// over some 5.2 s at 44.1 kHz stood still just under where the stage ends:
+/// the note held full level until it was let go, with a sustain of nothing.
+/// Written that long, or taken there by the port.
+#[test]
+fn an_attack_of_any_length_ends_and_the_note_decays() {
+    let patch = |attack: &str, wire: &str| {
+        format!("  fixosc sine({CARRIER}) as car\n  car > adsr({attack}, 0.2, 0.0, 0.1) as amp\n{wire}  amp > out")
+    };
+    for (attack, wire, seconds) in [
+        ("0.5", "  vel(3.5) > amp.attack\n", 5.7),
+        ("0.5", "  vel(4) > amp.attack\n", 8.0),
+        ("8", "", 8.0),
+        ("10", "", 10.0),
+        ("10", "  vel(4) > amp.attack\n", 160.0),
+    ] {
+        // Long enough for the attack as written, the decay and then some.
+        let l = levels(&play(&patch(attack, wire), 48, 1.0, 1.6 * seconds + 4.0));
+        let top = l.iter().cloned().fold(0.0f32, f32::max);
+        assert!(top > 0.995, "attack {attack}{wire}: it got to {top}");
+        let end = l[l.len() - 1];
+        assert!(end < 0.001 * top, "attack {attack}{wire}: still at {end} of {top} after {} s", 1.6 * seconds + 4.0);
+        // And where the stage ends there is no step to hear: from one 2 ms
+        // window to the next the level never rises by over 1% of the top.
+        let step = l.windows(2).map(|w| w[1] - w[0]).fold(0.0f32, f32::max);
+        assert!(step < 0.01 * top, "attack {attack}{wire}: a step of {step} against {top}");
+    }
+    // A short one, which never stood still, decays as it did.
+    let l = levels(&play(&patch("0.5", ""), 48, 1.0, 3.0));
+    assert!(l[l.len() - 1] < 0.001, "a short attack decays as it did");
+}
+
 /// The port is read once, as the note starts: a square lfo that starts high
 /// and goes low a tenth of a second in leaves the note the times it began with.
 #[test]
@@ -667,6 +732,29 @@ fn a_drums_pitch_port_tunes_the_hit() {
         near(tail("  vel(-1) > drum.pitch\n", 1.0), 0.5 * written, 0.02, drum);
         near(tail("  key(1, from=C4) > drum.pitch\n", 1.0), written, 0.02, drum);
     }
+    // Down, a drum stops at 20 Hz: under it there is no pitch, only an
+    // offset under the hit (a kick on F#1 four octaves down sat at 0.43 of
+    // full scale for its first eighth of a second).
+    for drum in [
+        "kick(F#1, hold=600ms, release=100ms)",
+        "tom(A2, hold=600ms, release=100ms)",
+        "snare(F#3, balance=0, body=2000ms)",
+    ] {
+        let y = play(&format!("  {drum} as drum\n  vel(-4) > drum.pitch\n  drum > out"), 60, 1.0, 0.6);
+        let first = &y[..(0.125 * SAMPLE_RATE) as usize];
+        assert!(mean(first).abs() < 0.2, "{drum}: an offset of {}", mean(first));
+        let settled = pitch(&y[(0.2 * SAMPLE_RATE) as usize..]);
+        assert!((19.0..23.0).contains(&settled), "{drum}: settles on {settled} Hz");
+    }
+    // One a little down is not held: the floor is only for what is under it.
+    let y = play(
+        "  kick(100hz, start=600, body=30ms, hold=300ms, release=100ms) as drum\n  vel(-1) > drum.pitch\n  drum > out",
+        60,
+        1.0,
+        0.3,
+    );
+    near(pitch(&y[(0.15 * SAMPLE_RATE) as usize..]), 50.0, 0.03, "an octave down from 100 Hz");
+
     // A hat an octave up through its port is the hat written an octave up,
     // but for the level each was compiled with.
     let hat = |args: &str, wire: &str| {

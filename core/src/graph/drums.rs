@@ -5,7 +5,7 @@
 //! engine's rate here, and everything is set when the hit starts, the noise's
 //! seed included, so the same hit is always the same samples.
 
-use super::node::{drum_port, fall_per_sample, NodeSpec};
+use super::node::{drum_port, fall_per_sample, NodeSpec, DRUM_PITCH_FLOOR};
 use crate::primitives::filter::{BiquadFilter, FilterType};
 use crate::rng::Rng;
 use crate::{math, SAMPLE_RATE};
@@ -433,7 +433,7 @@ impl SnareState {
             self.body_mul = math::pow(self.body_mul, 1.0 / k);
             self.wires_mul = math::pow(self.wires_mul, 1.0 / k);
         }
-        self.note *= drum_port(pitch);
+        self.note *= drum_port(pitch).max((DRUM_PITCH_FLOOR / self.note.max(1.0)).min(1.0));
     }
 
     pub fn new(spec: &NodeSpec) -> Self {
