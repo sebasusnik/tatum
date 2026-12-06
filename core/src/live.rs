@@ -1121,6 +1121,17 @@ impl LivePlanner {
         latest.controls.pads.iter().find(|p| p.note == note && p.action.navigation()).map(|p| p.action)
     }
 
+    /// The performance scene a pad (or, with `key`, a trigger key) calls
+    /// when it goes down, if it is mapped to one: `pad 47 > perform drop`.
+    pub fn pad_scene(&self, note: u8, key: bool) -> Option<String> {
+        let latest = self.pending.as_ref().or(self.running.as_ref())?;
+        let bank = if key { Bank::Keys } else { Bank::Pads };
+        bank.of(&latest.controls).iter().filter(|p| p.note == note).find_map(|p| match p.action {
+            midi::PadAction::Perform(scene) => latest.controls.scenes.get(scene).map(|s| s.name.clone()),
+            _ => None,
+        })
+    }
+
     /// `key 46 > loop`: a trigger key that keeps the set's step.
     pub fn key_loops(&self, note: u8) -> bool {
         let Some(latest) = self.pending.as_ref().or(self.running.as_ref()) else { return false };

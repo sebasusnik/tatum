@@ -1591,6 +1591,28 @@ master { in > out }
         }
     }
 
+    /// `pad 47 > perform quiet`: the pad calls the scene as a `perform`
+    /// line of the script does, to the sample.
+    #[test]
+    fn a_pad_calls_a_scene_as_the_script_does() {
+        let rig = format!(
+            "# set: bars=6\n{RIG}perform loud {{\n  set bass level 0.5\n}}\nperform quiet {{\n  set bass level 0.1\n}}\n\
+             midi {{\n  pad 47 > perform quiet\n}}\n"
+        );
+        let play = |script: &str| {
+            let (dir, loaded) = set_of(&[rig.clone()]);
+            let out = render_set(loaded, &Walk::default(), &parse_script(script).unwrap().cues).expect("renders");
+            let _ = fs::remove_dir_all(&dir);
+            out
+        };
+        let by_pad = play("1.5 pad 47 100\n1.6 pad 47 0\n");
+        let by_line = play("1.5 perform quiet\n");
+        assert!(by_pad.l == by_line.l, "the pad and the script line do not play the same");
+        let db: Vec<f32> = (0..4).map(|b| rms_db(bar(&by_pad.l, b))).collect();
+        assert!(db[1] > db[0] - 1.0 && db[3] < db[0] - 10.0, "the scene's level did not land: {db:?}");
+        assert!(by_pad.log.iter().any(|(_, s)| s.contains("scene quiet")), "{:?}", by_pad.log);
+    }
+
     /// The set's gain and the gate's probe hear a step as it plays: a track a
     /// `hold` pad keeps out is not in them, whatever its level.
     #[test]

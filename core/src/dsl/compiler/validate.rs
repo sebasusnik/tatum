@@ -315,6 +315,15 @@ fn validate_maps(song: &Song, maps: &[MidiMapDef], head: impl Fn(&str, &str) -> 
                         }
                     }
                 },
+                ["perform", scene] => {
+                    if !song.perform.scenes.iter().any(|s| s.name == *scene) {
+                        let known: Vec<&str> = song.perform.scenes.iter().map(|s| s.name.as_str()).collect();
+                        let near = super::reach::closest(scene, &known)
+                            .map(|n| format!(". Did you mean '{}'?", n))
+                            .unwrap_or_default();
+                        errors.push(err(format!("no `perform` scene named '{}'{}", scene, near)));
+                    }
+                }
                 ["mute" | "toggle" | "throw" | "hold" | "latch", track] => {
                     if module_of(track).is_none() {
                         errors.push(err(format!("no track named '{}'", track)));
@@ -335,7 +344,7 @@ fn validate_maps(song: &Song, maps: &[MidiMapDef], head: impl Fn(&str, &str) -> 
                 _ => errors.push(err(String::from(
                     "a pad hits a drum (`pad 36 > kick kick`), or does one of: mute <track>, toggle <track>, \
 throw <track>, hold <track>, latch <track>, hold|latch <track> play <pattern> [<transforms>], \
-hold|latch <track> <transforms>, play <track> [<note>], repeat <1/4|1/8|1/16|1/32>, freeze, \
+hold|latch <track> <transforms>, perform <scene>, play <track> [<note>], repeat <1/4|1/8|1/16|1/32>, freeze, \
 tapestop, gate [<1/8|1/16|1/32>], crush, scream, cut, sweep, next, prev, step <n>",
                 ))),
             },

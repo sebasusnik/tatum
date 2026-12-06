@@ -1079,10 +1079,12 @@ impl Parser {
             err(self, String::from("midi: q= quantizes a pad or a trigger key; a knob or the keys act at once"));
         } else if matches!(
             first,
-            Some("repeat" | "next" | "prev" | "step" | "tapestop" | "gate" | "crush" | "scream" | "cut" | "sweep")
+            Some(
+                "repeat" | "next" | "prev" | "step" | "tapestop" | "gate" | "crush" | "scream" | "cut" | "sweep" | "perform"
+            )
         ) {
             err(self, format!(
-                "midi: `{}` keeps its own time (a repeat waits for its division, a set move for the phrase, an effect acts at once); it takes no q=",
+                "midi: `{}` keeps its own time (a repeat waits for its division, a set move for the phrase, a scene for the bar `keyboard {{ quantize }}` gives, an effect acts at once); it takes no q=",
                 first.unwrap_or_default()
             ));
         }

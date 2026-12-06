@@ -602,3 +602,27 @@ fn a_song_that_does_not_use_them_is_untouched() {
     let from = (2.0 * BAR) as usize;
     assert!(s.out[from..] == plain[from..], "back from the variant, the figure is not where it would have been");
 }
+
+/// `pad 47 > perform raga`: a pad names a performance scene, for whoever
+/// runs the session to call as the scene's own key would.
+#[test]
+fn a_pad_names_a_performance_scene() {
+    let rig = format!(
+        "{SONG}perform drop {{\n  set fig level 0.2\n}}\nperform raga {{\n  set fig level 0.4\n}}\n\
+         midi {{\n  zone triggers 36..47\n  pad 47 > perform raga\n  key 40 > perform drop\n}}\n"
+    );
+    let mut s = Session::new(&rig);
+    assert_eq!(s.planner.pad_scene(47, false).as_deref(), Some("raga"));
+    assert_eq!(s.planner.pad_scene(40, true).as_deref(), Some("drop"));
+    assert_eq!((s.planner.pad_scene(47, true), s.planner.pad_scene(36, false)), (None, None));
+    // The planner plans nothing for it: the scene is the caller's to call.
+    assert!(s.planner.pad(47, 100, s.player.generation()).is_some_and(|p| p.is_empty()));
+    let line = rig.lines().count() + 2;
+    for (pad, says) in [
+        ("pad 46 > perform rega", format!("line {line}: midi: pad 46 > perform rega: no `perform` scene named 'rega'. Did you mean 'raga'?")),
+        ("pad 46 > perform raga q=bar", String::from("`perform` keeps its own time")),
+    ] {
+        let err = errors(&format!("{rig}midi {{\n  {pad}\n}}\n"));
+        assert!(err.contains(&says), "{pad}: {err}");
+    }
+}

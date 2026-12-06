@@ -127,6 +127,15 @@ impl Stage {
                 }
                 plans = turn.plans;
             }
+            // `pad 47 > perform drop`: the scene, as its key would call it.
+            Act::Pad(note, v) if v > 0 && self.planner.pad_scene(note, false).is_some() => {
+                let scene = self.planner.pad_scene(note, false).unwrap_or_default();
+                return self.act(&Act::Perform(scene));
+            }
+            Act::Key(note, v) if v > 0 && self.planner.pad_scene(note, true).is_some() => {
+                let scene = self.planner.pad_scene(note, true).unwrap_or_default();
+                return self.act(&Act::Perform(scene));
+            }
             Act::Pad(note, v) => {
                 // A `loop` pad: the bars it is held over loop.
                 if self.planner.pad_navigation(note) == Some(PadAction::Loop) {

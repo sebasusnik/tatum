@@ -377,6 +377,11 @@ pub enum PadAction {
     /// `sweep`: an effect on the whole output while held, as hard as the pad
     /// was struck and then as hard as it is pressed.
     Fx(crate::perform::fx::OutFx),
+    /// `pad 47 > perform drop`: the performance scene of that name takes the
+    /// keyboard, as its key in `keyboard { }` would have it: which of
+    /// [`Controls::scenes`]. The planner plans nothing for it; whoever runs
+    /// the session calls the scene on its bar.
+    Perform(usize),
     /// `pad 48 > next`, `pad 49 > prev`, `pad 50 > step 3`.
     Next,
     Prev,
@@ -867,6 +872,7 @@ fn pad_action(song: &Song, track: &impl Fn(&str) -> Option<usize>, target: &str)
         ["throw", t] => track(t).map(|track| PadAction::Throw { track }),
         ["hold", t] => track(t).map(|track| PadAction::Hold { track }),
         ["latch", t] => track(t).map(|track| PadAction::Latch { track }),
+        ["perform", scene] => song.perform.scenes.iter().position(|s| s.name == *scene).map(PadAction::Perform),
         ["repeat", d] => repeat_division(d).map(|sixteenths| PadAction::Repeat { sixteenths }),
         [fx, rest @ ..] if out_fx(fx, rest).is_some() => out_fx(fx, rest).map(PadAction::Fx),
         ["play", t, rest @ ..] if rest.len() <= 1 => match (track(t), play_note(song, t, rest.first().copied())) {
