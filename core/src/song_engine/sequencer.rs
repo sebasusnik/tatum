@@ -326,6 +326,16 @@ impl SongEngine {
                     step = CompiledStep::Rest;
                 }
             }
+            // A pad has just changed what the track plays: a tie holds a
+            // note of the new pattern that never started, so it is a rest
+            // until the first step that is not one.
+            if self.tracks[ti].fresh {
+                if matches!(step, CompiledStep::Tie) {
+                    step = CompiledStep::Rest;
+                } else {
+                    self.tracks[ti].fresh = false;
+                }
+            }
             // A key held in a roll zone plays instead of the pattern: the
             // beat left to the kick, the note on the three sixteenths after
             // it, each one gated by the track as its own notes are.

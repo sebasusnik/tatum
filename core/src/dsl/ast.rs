@@ -263,8 +263,22 @@ pub struct MidiMapDef {
     /// instead of jumping there. For what a jump would hurt: a DJ filter, a
     /// master volume.
     pub guard: bool,
+    /// `pad 36 > latch fig play cel5` and `pad 39 > hold fig slow 2`: what
+    /// the track plays instead while the pad has it. `None` on any other line.
+    pub variant: Option<PlayVariant>,
     /// Source line, for compile errors.
     pub line: usize,
+}
+
+/// What a variant pad has a track play, in the words of a track's `play`
+/// line. With `play`, the whole line: these patterns and these transforms in
+/// place of the track's own. Without, transforms on top of whatever the track
+/// is playing: its own line, or the `play` variant another pad has put in.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlayVariant {
+    pub play: Option<String>,
+    pub play_also: Vec<String>,
+    pub transforms: Vec<Transform>,
 }
 
 /// The grid a quantized pad lands on.

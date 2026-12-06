@@ -50,7 +50,7 @@ impl Parser {
     /// One transform after `play <pattern>`, or `None` at the first word that
     /// is not one -- the track's next option. A word that looks like a
     /// misspelt transform is an error that says which one.
-    fn parse_transform(&mut self, track: &str) -> Option<Transform> {
+    pub(super) fn parse_transform(&mut self, track: &str) -> Option<Transform> {
         let Token::Ident(word) = self.peek().clone() else { return None };
         let (line, col) = {
             let at = self.span();

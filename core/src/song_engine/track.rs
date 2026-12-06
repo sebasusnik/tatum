@@ -74,6 +74,17 @@ pub(super) struct TrackPlayback {
     /// loop is counted rather than divided out of `current_step`.
     pub(super) loop_start: usize,
     pub(super) loop_index: u64,
+    /// What the text has the track play, as the song or the scene playing
+    /// gives it: a pattern, and the plan that picks its loops if it has one.
+    /// `pattern_idx` and `play` are this until a pad says otherwise.
+    pub(super) written: (usize, Option<usize>),
+    /// What a variant pad has it play instead, the same pair.
+    pub(super) variant: Option<(usize, Option<usize>)>,
+    /// A pad has changed what this track plays at least once.
+    pub(super) varied: bool,
+    /// What it plays has just changed and nothing of the new pattern has
+    /// started yet: a tie there holds a note that never began, and is a rest.
+    pub(super) fresh: bool,
     pub(super) current_notes: [u8; compiler::MAX_CHORD_NOTES], // active MIDI notes (0 = unused)
     pub(super) current_notes_count: u8,
     pub(super) gate_samples_remaining: f32,

@@ -77,6 +77,9 @@ pub struct SongEngine {
     patterns: Vec<CompiledPattern>,
     /// The `play` plans the tracks and scene tracks index into.
     plays: Vec<PlayPlan>,
+    /// What the variant pads can have a track play, for whoever resolves a
+    /// pad against this engine; the audio thread only takes indices.
+    variants: Vec<crate::dsl::compiler::CompiledVariant>,
 
     // Playback tracks
     tracks: Vec<TrackPlayback>,

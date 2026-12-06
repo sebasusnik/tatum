@@ -73,6 +73,14 @@ impl SongEngine {
                     t.loop_index = m.loop_index;
                     t.pattern_idx = m.pattern_idx;
                 }
+                // A pad may have changed what a track plays since the loop
+                // began: it goes back in time, not back to that pattern.
+                for ti in 0..self.tracks.len() {
+                    if self.tracks[ti].varied {
+                        self.retake_play(ti, true);
+                    }
+                }
+                let l = &mut self.looper;
                 // The lanes read as many steps since their origin as they
                 // had at the start.
                 self.lane_origin = l.lane_origin + (self.global_step - l.start);

@@ -182,6 +182,8 @@ pub struct Names<'a> {
     pub track_nodes: &'a [Vec<Option<String>>],
     /// The note each track's patterns sound most often, if any.
     pub track_home: &'a [Option<u8>],
+    /// What the variant pads can have a track play, as the engine has it.
+    pub variants: &'a [crate::dsl::compiler::CompiledVariant],
 }
 
 /// A controller and everything it moves in one engine.
@@ -351,6 +353,21 @@ pub enum PadAction {
     Hold {
         track: usize,
     },
+    /// `pad 42 > latch riser`: `hold` that stays. The track is silent until
+    /// the pad is hit, sounds until it is hit again.
+    Latch {
+        track: usize,
+    },
+    /// `pad 36 > hold fig play cel5`, `pad 39 > latch fig slow 2`: the track
+    /// plays something else, on the same instrument and through the same
+    /// chain, while the pad is held or, with `latch`, until it is hit again
+    /// or another pad puts something else in. `shape` is which of
+    /// [`Controls::shapes`].
+    Vary {
+        track: usize,
+        shape: usize,
+        latch: bool,
+    },
     /// `pad 38 > repeat 1/16`: a beat repeat on the whole output while held,
     /// one division long, in sixteenths (4, 2, 1 or 0.5).
     Repeat {
@@ -397,13 +414,13 @@ pub fn out_fx(word: &str, rest: &[&str]) -> Option<crate::perform::fx::OutFx> {
     }
 }
 
-/// The tracks a `pad N > hold <track>` (or `key N > hold`) line keeps out
-/// until the pad or key is held.
+/// The tracks a `pad N > hold <track>` or `latch <track>` (or `key N >`)
+/// line keeps out until the pad or key is held, or hit.
 pub fn held_out(song: &Song) -> Vec<String> {
     song.midi
         .iter()
-        .filter(|m| matches!(m.source, MidiSource::Pad(_) | MidiSource::Key(_)))
-        .filter_map(|m| m.target.strip_prefix("hold.").map(String::from))
+        .filter(|m| matches!(m.source, MidiSource::Pad(_) | MidiSource::Key(_)) && m.variant.is_none())
+        .filter_map(|m| m.target.strip_prefix("hold.").or_else(|| m.target.strip_prefix("latch.")).map(String::from))
         .collect()
 }
 
@@ -522,6 +539,16 @@ pub struct Scene {
     pub knobs: Vec<(Hands, Knob)>,
 }
 
+/// What one variant pad line puts on a track: the `play` it puts in, or the
+/// transforms it adds on top, each as it reads. Two lines that read the same
+/// are the same shape.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Shape {
+    pub track: usize,
+    pub play: Option<String>,
+    pub with: Option<String>,
+}
+
 /// Everything a `midi` block maps, resolved against one engine.
 #[derive(Debug, Clone)]
 pub struct Controls {
@@ -530,6 +557,8 @@ pub struct Controls {
     pub pads: Vec<Pad>,
     /// `key` lines: keys of the trigger zone, which act like pads.
     pub triggers: Vec<Pad>,
+    /// What the variant pads and keys put on their tracks.
+    pub shapes: Vec<Shape>,
     pub zones: Vec<Zone>,
     pub scenes: Vec<Scene>,
     /// How the bass and lead zones keep to the scale, unless a scene says.
@@ -585,6 +614,7 @@ impl Default for Controls {
             keys: Vec::new(),
             pads: Vec::new(),
             triggers: Vec::new(),
+            shapes: Vec::new(),
             zones: Vec::new(),
             scenes: Vec::new(),
             lock: Lock::Snap,
@@ -688,7 +718,11 @@ pub fn resolve_all(song: &Song, names: &Names) -> Controls {
                 controls.keys.push(Keys { track: t, instrument, mono });
             }
             MidiSource::Pad(note) | MidiSource::Key(note) => {
-                if let Some(action) = pad_action(song, &track, &m.target) {
+                let action = match &m.variant {
+                    Some(v) => vary(names, &mut controls.shapes, &m.target, v),
+                    None => pad_action(song, &track, &m.target),
+                };
+                if let Some(action) = action {
                     let pad = Pad { note, action, quantize: m.quantize };
                     if matches!(m.source, MidiSource::Key(_)) {
                         controls.triggers.push(pad);
@@ -798,6 +832,27 @@ pub fn resolve_all(song: &Song, names: &Names) -> Controls {
     controls
 }
 
+/// A variant pad's line, resolved: `None` when this engine has no such
+/// track, or was not compiled with what the line puts on it.
+fn vary(
+    names: &Names,
+    shapes: &mut Vec<Shape>,
+    target: &str,
+    v: &crate::dsl::ast::PlayVariant,
+) -> Option<PadAction> {
+    let words = pad_words(target);
+    let name = *words.get(1)?;
+    let track = names.tracks.iter().position(|t| t == name)?;
+    let (play, with) = crate::dsl::compiler::variant_key(v);
+    names.variants.iter().find(|c| c.track == name && c.play == play && c.with == with)?;
+    let shape = Shape { track, play, with };
+    let at = shapes.iter().position(|s| *s == shape).unwrap_or_else(|| {
+        shapes.push(shape);
+        shapes.len() - 1
+    });
+    Some(PadAction::Vary { track, shape: at, latch: words.first() == Some(&"latch") })
+}
+
 /// What a pad or a trigger key line does, resolved: `None` when it names
 /// something this engine does not have.
 fn pad_action(song: &Song, track: &impl Fn(&str) -> Option<usize>, target: &str) -> Option<PadAction> {
@@ -811,6 +866,7 @@ fn pad_action(song: &Song, track: &impl Fn(&str) -> Option<usize>, target: &str)
         ["toggle", t] => track(t).map(|track| PadAction::Toggle { track }),
         ["throw", t] => track(t).map(|track| PadAction::Throw { track }),
         ["hold", t] => track(t).map(|track| PadAction::Hold { track }),
+        ["latch", t] => track(t).map(|track| PadAction::Latch { track }),
         ["repeat", d] => repeat_division(d).map(|sixteenths| PadAction::Repeat { sixteenths }),
         [fx, rest @ ..] if out_fx(fx, rest).is_some() => out_fx(fx, rest).map(PadAction::Fx),
         ["play", t, rest @ ..] if rest.len() <= 1 => match (track(t), play_note(song, t, rest.first().copied())) {

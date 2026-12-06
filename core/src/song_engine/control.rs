@@ -128,6 +128,7 @@ impl SongEngine {
             if pattern_idx < self.patterns.len() {
                 track.pattern_idx = pattern_idx;
                 track.play = None;
+                track.written = (pattern_idx, None);
                 track.current_step = 0;
             }
         }
@@ -361,6 +362,75 @@ impl SongEngine {
 
     pub(super) fn apply_freeze(&mut self) {
         self.send_reverb.set_freeze(self.freeze_set || self.freeze_pad);
+    }
+
+    /// What the variant pads can have a track play, by name: what a pad line
+    /// is resolved against.
+    pub fn variants(&self) -> &[crate::dsl::compiler::CompiledVariant] {
+        &self.variants
+    }
+
+    /// What a variant pad has track `idx` play, if one does: a pattern and
+    /// the plan that picks its loops.
+    pub fn track_variant(&self, idx: usize) -> Option<(usize, Option<usize>)> {
+        self.tracks.get(idx).and_then(|t| t.variant)
+    }
+
+    /// From a pad: track `track` plays another of the song's patterns (and
+    /// the plan that picks its loops, if it has one) in place of what the
+    /// text gives it; `None` goes back to the text. Only what the track reads
+    /// changes: it keeps its place in time, its instrument, its chain and
+    /// whatever note is sounding, which ends at its own gate. An index the
+    /// engine does not have is refused.
+    pub fn set_track_variant(&mut self, track: usize, variant: Option<(usize, Option<usize>)>) {
+        if let Some((pattern, plan)) = variant {
+            let plan_ok = plan.is_none_or(|i| {
+                self.plays.get(i).is_some_and(|p| {
+                    !p.variants.is_empty() && p.variants.iter().all(|&v| v < self.patterns.len())
+                })
+            });
+            if pattern >= self.patterns.len() || !plan_ok {
+                return;
+            }
+        }
+        let Some(t) = self.tracks.get_mut(track) else { return };
+        t.variant = variant;
+        t.varied = true;
+        self.retake_play(track, false);
+        self.refresh_track_rests();
+    }
+
+    /// Point a track at what it should be playing now: the variant a pad
+    /// holds, else what is written. With `again`, even when it seems to be
+    /// there already. A plan's loops are counted from where the track is, as
+    /// if it had played them all along.
+    pub(super) fn retake_play(&mut self, track: usize, again: bool) {
+        let Some(t) = self.tracks.get_mut(track) else { return };
+        let (pattern, plan) = t.variant.unwrap_or(t.written);
+        match plan.and_then(|i| Some((i, self.plays.get(i)?))) {
+            Some((i, p)) => {
+                if t.play == Some(i) && !again {
+                    return;
+                }
+                let first = p.variants.first().and_then(|&v| self.patterns.get(v));
+                let len = first.map_or(1, |p| p.len().max(1));
+                t.fresh |= t.play != Some(i);
+                t.play = Some(i);
+                t.loop_index = (t.current_step / len) as u64;
+                t.loop_start = t.current_step - t.current_step % len;
+                if !p.variants.is_empty() {
+                    t.pattern_idx = super::sequencer::pick(p, t.loop_index, &mut t.rng);
+                }
+            }
+            None => {
+                if pattern >= self.patterns.len() {
+                    return;
+                }
+                t.fresh |= t.play.is_some() || t.pattern_idx != pattern;
+                t.play = None;
+                t.pattern_idx = pattern;
+            }
+        }
     }
 
     /// Silence a track without touching its level, from a pad.

@@ -221,6 +221,19 @@ impl Parser {
                 self.recover_to_line_end();
                 continue;
             }
+            if let Some((words, variant)) = self.parse_pad_variant(source) {
+                let quantize = self.parse_pad_quantize(source, &words);
+                block.push(MidiMapDef {
+                    source,
+                    target: words.join("."),
+                    range: None,
+                    quantize,
+                    guard: false,
+                    variant: Some(variant),
+                    line,
+                });
+                continue;
+            }
             // The target runs to the end of the line, in the words `auto`
             // takes. The start of another mapping ends it, so several can
             // share a line.
@@ -285,7 +298,7 @@ impl Parser {
             let range = if matches!(source, MidiSource::Cc(_)) { self.parse_knob_range() } else { None };
             let guard = matches!(source, MidiSource::Cc(_)) && self.parse_guard();
             let quantize = self.parse_pad_quantize(source, &words);
-            block.push(MidiMapDef { source, target: words.join("."), range, quantize, guard, line });
+            block.push(MidiMapDef { source, target: words.join("."), range, quantize, guard, variant: None, line });
         }
         self.expect(&Token::RBrace);
         maps.retain(|m| !block.iter().any(|b| b.source == m.source));
@@ -472,7 +485,15 @@ impl Parser {
         let range = self.parse_knob_range();
         let guard = self.parse_guard();
         let map =
-            MidiMapDef { source: MidiSource::Cc(cc), target: words.join("."), range, quantize: None, guard, line };
+            MidiMapDef {
+            source: MidiSource::Cc(cc),
+            target: words.join("."),
+            range,
+            quantize: None,
+            guard,
+            variant: None,
+            line,
+        };
         Some(SceneKnob { hands, map })
     }
 
@@ -945,6 +966,59 @@ impl Parser {
             }
         }
         self.expect(&Token::RBrace);
+    }
+
+    /// `hold fig play cel5`, `latch fig slow 2`: a pad or a trigger key that
+    /// changes what a track plays, in the words of a track's `play` line.
+    /// `None`, with nothing read, when the line is not one: `hold riser` and
+    /// `latch riser` alone are the track in and out. The words come back as
+    /// the line reads, for the screen.
+    fn parse_pad_variant(&mut self, source: MidiSource) -> Option<(Vec<String>, PlayVariant)> {
+        if !matches!(source, MidiSource::Pad(_) | MidiSource::Key(_)) {
+            return None;
+        }
+        let verb = match self.peek() {
+            Token::Ident(w) if w == "hold" || w == "latch" => w.clone(),
+            _ => return None,
+        };
+        let Token::Ident(track) = self.peek_ahead(1).clone() else { return None };
+        let transform = |w: &str| w == "palindrome" || crate::dsl::transform_words::WORDS.contains(&w);
+        match self.peek_ahead(2) {
+            Token::Play => {}
+            Token::Ident(w) if transform(w) => {}
+            _ => return None,
+        }
+        self.pos += 2;
+        let mut variant = PlayVariant { play: None, play_also: Vec::new(), transforms: Vec::new() };
+        if matches!(self.peek(), Token::Play) {
+            self.advance();
+            variant.play = Some(self.expect_ident().unwrap_or_default());
+            while matches!(self.peek(), Token::Comma) {
+                self.advance();
+                if let Some(pat) = self.expect_ident() {
+                    variant.play_also.push(pat);
+                }
+            }
+        }
+        // `q=1/16` and another mapping on the same line end the transforms.
+        while !matches!((self.peek(), self.peek_ahead(1)), (Token::Ident(w), Token::Eq | Token::Number(_)) if w == "q" || w == "cc" || w == "pad" || w == "key")
+        {
+            match self.parse_transform(&track) {
+                Some(t) => variant.transforms.push(t),
+                None => break,
+            }
+        }
+        let said = crate::dsl::compiler::transform::describe(
+            variant.play.as_deref().unwrap_or(""),
+            &variant.play_also,
+            &variant.transforms,
+        );
+        let mut words = Vec::from([verb, track]);
+        if variant.play.is_some() {
+            words.push(String::from("play"));
+        }
+        words.extend(said.split_whitespace().map(String::from));
+        Some((words, variant))
     }
 
     /// `guard` after a knob's target and range.

@@ -91,6 +91,8 @@ impl SongEngine {
                 tp.instrument_idx = inst_idx;
                 tp.pattern_idx = st.pattern_idx;
                 tp.play = st.play;
+                // A variant a pad holds is put back over this by `reassert_held`.
+                tp.written = (st.pattern_idx, st.play);
                 tp.velocity = st.velocity;
                 tp.level = st.level;
                 tp.gate = st.gate;

@@ -197,6 +197,8 @@ impl SongEngine {
                     n.pattern_idx = pick(plan, n.loop_index, &mut n.rng);
                 }
             }
+            // Whether a switch a pad made is still waiting for its first note.
+            n.fresh = o.fresh;
             core::mem::swap(&mut n.current_notes, &mut o.current_notes);
             core::mem::swap(&mut n.current_notes_count, &mut o.current_notes_count);
             core::mem::swap(&mut n.gate_samples_remaining, &mut o.gate_samples_remaining);

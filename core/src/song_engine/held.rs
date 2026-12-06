@@ -26,6 +26,7 @@ fn same_target(a: &FastOp, b: &FastOp) -> bool {
         (TrackSend { track: t, reverb: r, .. }, TrackSend { track: u, reverb: s, .. }) => t == u && r == s,
         (TrackMute { track: t, .. }, TrackMute { track: u, .. }) => t == u,
         (TrackThrow { track: t, .. }, TrackThrow { track: u, .. }) => t == u,
+        (TrackPlay { track: t, .. }, TrackPlay { track: u, .. }) => t == u,
         (FreezeHold(_), FreezeHold(_)) => true,
         (NodeParam { track: t, node: n, param: p, .. }, NodeParam { track: u, node: m, param: q, .. }) => {
             t == u && n == m && p == q

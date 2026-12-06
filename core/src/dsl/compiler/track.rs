@@ -12,7 +12,7 @@ use crate::math;
 use crate::graph::node::ChainStep;
 
 use super::chains::check_unique_labels;
-use super::compiled::{ArpConfig, CompiledBus, CompiledPattern, CompiledTrack, PlayPlan};
+use super::compiled::{ArpConfig, CompiledBus, CompiledPattern, CompiledTrack, CompiledVariant, PlayPlan};
 use super::transform;
 use super::graph::node_def_to_spec;
 use super::params::named_param;
@@ -148,6 +148,142 @@ pub(super) fn compile_track(
         play,
         play_text,
     })
+}
+
+/// How a variant pad's line reads, as the two things it can be: the `play`
+/// it puts in, or the transforms it adds on top. One of the two is `None`.
+pub fn variant_key(v: &PlayVariant) -> (Option<String>, Option<String>) {
+    match &v.play {
+        Some(play) => (Some(transform::describe(play, &v.play_also, &v.transforms)), None),
+        None => (None, Some(String::from(transform::describe("", &[], &v.transforms).trim_start()))),
+    }
+}
+
+/// The patterns the `midi` block's variant pads can switch a track to: for
+/// each track, every `play` a pad can put in, every set of transforms a pad
+/// can add, and every pair of the two. They are pushed onto `patterns` (and
+/// `plays`, where loops differ), so a switch on the audio thread is one
+/// index. A line that names no track or no pattern is an error with its
+/// line number.
+pub(super) fn compile_variants(
+    song: &Song,
+    patterns: &mut Vec<CompiledPattern>,
+    plays: &mut Vec<PlayPlan>,
+    ctx: &transform::Ctx,
+    errors: &mut Vec<CompileError>,
+) -> Vec<CompiledVariant> {
+    let mut out = Vec::new();
+    let lines: Vec<(&MidiMapDef, &PlayVariant, &str)> = song
+        .midi
+        .iter()
+        .filter_map(|m| {
+            let v = m.variant.as_ref()?;
+            Some((m, v, m.target.split('.').nth(1)?))
+        })
+        .collect();
+    let head = |m: &MidiMapDef| {
+        let source = match m.source {
+            MidiSource::Key(n) => format!("key {}", n),
+            MidiSource::Pad(n) => format!("pad {}", n),
+            _ => String::new(),
+        };
+        format!("midi: {} > {}", source, m.target.replace('.', " "))
+    };
+    let near = |name: &str, known: Vec<&str>| {
+        super::reach::closest(name, &known).map(|n| format!(". Did you mean '{}'?", n)).unwrap_or_default()
+    };
+    let mut seen: Vec<&str> = Vec::new();
+    for &(_, _, name) in &lines {
+        if seen.contains(&name) {
+            continue;
+        }
+        seen.push(name);
+        let own: Vec<&(&MidiMapDef, &PlayVariant, &str)> = lines.iter().filter(|l| l.2 == name).collect();
+        let Some(track) = song.tracks.iter().find(|t| t.name == name) else {
+            for (m, _, _) in own {
+                let known = song.tracks.iter().map(|t| t.name.as_str()).collect();
+                errors.push(CompileError::at(
+                    m.line,
+                    format!("{}: no track named '{}'{}", head(m), name, near(name, known)),
+                ));
+            }
+            continue;
+        };
+        // Each thing a pad can put in once, however many pads ask for it.
+        let mut puts: Vec<(&PlayVariant, String)> = Vec::new();
+        let mut adds: Vec<(&PlayVariant, String)> = Vec::new();
+        for (m, v, _) in own {
+            let missing = v.play.iter().chain(v.play_also.iter()).find(|p| !patterns.iter().any(|c| &c.name == *p));
+            if let Some(p) = missing {
+                let known = song.patterns.iter().map(|p| p.name.as_str()).collect();
+                errors.push(CompileError::at(
+                    m.line,
+                    format!("{}: no pattern named '{}'{}", head(m), p, near(p, known)),
+                ));
+                continue;
+            }
+            match variant_key(v) {
+                (Some(key), _) if !puts.iter().any(|p| p.1 == key) => puts.push((v, key)),
+                (None, Some(key)) if !adds.iter().any(|a| a.1 == key) => adds.push((v, key)),
+                _ => {}
+            }
+        }
+        if (puts.len() + 1) * (adds.len() + 1) > transform::MAX_VARIANTS {
+            errors.push(CompileError::new(format!(
+                "midi: the pads give track '{}' {} patterns and {} transforms, {} versions in all; the most is {}",
+                name,
+                puts.len(),
+                adds.len(),
+                (puts.len() + 1) * (adds.len() + 1),
+                transform::MAX_VARIANTS
+            )));
+            continue;
+        }
+        for put in core::iter::once(None).chain(puts.iter().map(Some)) {
+            for add in core::iter::once(None).chain(adds.iter().map(Some)) {
+                if put.is_none() && add.is_none() {
+                    continue;
+                }
+                let (play, also, mut transforms) = match put {
+                    Some((v, _)) => (v.play.as_deref().unwrap_or_default(), &v.play_also, v.transforms.clone()),
+                    None => (track.play.as_str(), &track.play_also, track.transforms.clone()),
+                };
+                if let Some((v, _)) = add {
+                    transforms.extend(v.transforms.iter().cloned());
+                }
+                let bases: Option<Vec<usize>> = core::iter::once(play)
+                    .chain(also.iter().map(String::as_str))
+                    .map(|n| patterns.iter().position(|p| p.name == n))
+                    .collect();
+                // A track whose own pattern is missing is already an error.
+                let Some(bases) = bases else { continue };
+                let text = transform::describe(play, also, &transforms);
+                let (pattern_idx, plan) = if bases.len() == 1 && transforms.is_empty() {
+                    (bases[0], None)
+                } else {
+                    match transform::plan(name, &bases, &transforms, text, patterns, ctx) {
+                        Ok(made) => made,
+                        Err(e) => {
+                            errors.push(e);
+                            continue;
+                        }
+                    }
+                };
+                let plan = plan.map(|p| {
+                    plays.push(p);
+                    plays.len() - 1
+                });
+                out.push(CompiledVariant {
+                    track: String::from(name),
+                    play: put.map(|p| p.1.clone()),
+                    with: add.map(|a| a.1.clone()),
+                    pattern_idx,
+                    plan,
+                });
+            }
+        }
+    }
+    out
 }
 
 /// Validate and compile an `arp` clause. `arp off` yields `None`.
