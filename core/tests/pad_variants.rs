@@ -1012,3 +1012,31 @@ fn a_hold_lets_a_track_in_past_its_latch() {
     s.pad(45, 0);
     assert!(!muted(&s));
 }
+
+/// A save while a variant is on: the count of the written line's loops goes
+/// over to the new engine with the rest, so the track still comes back where
+/// it would be. (The new engine used to start that count from nothing, and
+/// a `play a, b` of 16 and 8 steps came back 8 steps behind for good.)
+#[test]
+fn a_save_under_a_variant_keeps_the_written_lines_count() {
+    let saved = format!("{UNEQUAL}pattern unused {{ C3 - - - }}\n");
+    let session = |pad: bool| {
+        let mut s = Session::new(UNEQUAL);
+        s.run(2.4 * BAR, |_, _| {});
+        if pad {
+            s.pad(36, 100);
+        }
+        s.run(2.5 * BAR, |_, _| {});
+        s.save(&saved);
+        s.run(4.6 * BAR, |_, _| {});
+        assert_eq!((s.player.swaps(), s.plays().as_str()), (1, if pad { "five" } else { "low" }));
+        if pad {
+            s.pad(36, 0);
+        }
+        s.run(10.0 * BAR, |_, _| {});
+        s.out
+    };
+    let (touched, untouched) = (session(true), session(false));
+    let from = (6.0 * BAR) as usize;
+    assert!(touched[from..] == untouched[from..], "after a save under the pad, the track came back out of step");
+}
