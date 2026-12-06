@@ -575,6 +575,24 @@ pub fn run(
                             continue;
                         }
                     }
+                    // `pad 47 > perform drop`: the scene, on the bar its key
+                    // in `keyboard { }` would put it on.
+                    if let Some(scene) = planner.pad_scene(note, !pad).filter(|_| velocity > 0) {
+                        let bar = stats.bar.load(Ordering::Relaxed) as usize;
+                        let origin = set.as_ref().map_or(0, |n| bar + 1 - n.bar_in_step(bar));
+                        let q = (planner.keyboard().1 as usize).max(1);
+                        let target = origin + ((bar - origin) / q + 1) * q;
+                        if let Some(plans) = planner.scene_values(&scene, Some(target), generation) {
+                            for plan in plans {
+                                if plan_tx.send(plan).is_err() {
+                                    break;
+                                }
+                            }
+                            ui.say(now_s(), &format!("scene {} on bar {}", scene, target + 1), crate::tui::Tone::Info);
+                            pending_scene = Some((scene, target));
+                        }
+                        // The pad's other lines, if it has any, act below.
+                    }
                     let plans = if pad {
                         planner.pad(note, velocity, generation)
                     } else {
@@ -599,6 +617,10 @@ pub fn run(
                                     let way = if velocity > 0 { "" } else { " (up)" };
                                     readings.push(format!("pad {}{} → {}", note, way, q.word()));
                                 }
+                            }
+                            // A latch says what it left: `fig plays cel5`.
+                            if velocity > 0 {
+                                readings.extend(planner.latch_reading(note, !pad));
                             }
                         }
                         None if velocity > 0 => {

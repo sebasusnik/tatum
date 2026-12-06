@@ -244,7 +244,7 @@ pub fn shadowed(song: &Song, target: &str) -> Option<(String, String)> {
 
 /// The name in `known` nearest `name`, if one is near: a letter or two off,
 /// or the start of it.
-fn closest<'a>(name: &str, known: &[&'a str]) -> Option<&'a str> {
+pub(super) fn closest<'a>(name: &str, known: &[&'a str]) -> Option<&'a str> {
     known.iter().copied().find(|k| k.starts_with(name) || name.starts_with(k)).or_else(|| {
         known
             .iter()

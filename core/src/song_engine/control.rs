@@ -1,6 +1,7 @@
 //! Changes made while the song plays, without recompiling it: levels, pan,
 //! tempo, patterns, sends, module parameters, notes from outside, groove.
 
+use super::track::HeldVariant;
 use super::Place;
 use crate::params::ParamId;
 use crate::rng::Rng;
@@ -128,6 +129,7 @@ impl SongEngine {
             if pattern_idx < self.patterns.len() {
                 track.pattern_idx = pattern_idx;
                 track.play = None;
+                track.written = (pattern_idx, None);
                 track.current_step = 0;
             }
         }
@@ -361,6 +363,132 @@ impl SongEngine {
 
     pub(super) fn apply_freeze(&mut self) {
         self.send_reverb.set_freeze(self.freeze_set || self.freeze_pad);
+    }
+
+    /// What the variant pads can have a track play, by name: what a pad line
+    /// is resolved against.
+    pub fn variants(&self) -> &[crate::dsl::compiler::CompiledVariant] {
+        &self.variants
+    }
+
+    /// What a variant pad has track `idx` play, if one does: a pattern and
+    /// the plan that picks its loops.
+    pub fn track_variant(&self, idx: usize) -> Option<(usize, Option<usize>)> {
+        self.tracks.get(idx).and_then(|t| t.variant)
+    }
+
+    /// From a `latch` variant pad: what it leaves on track `track`, the
+    /// `play` put in (`put`) or the transforms added, by its number among
+    /// the track's; `None` takes that kind off. Only what the track reads
+    /// changes: it keeps its place in time, its instrument, its chain and
+    /// whatever note is sounding, which ends at its own gate. What the track
+    /// plays is put together here, when the pad lands, from everything the
+    /// pads have on it by then: nothing is decided when the pad is hit.
+    pub fn latch_track_variant(&mut self, track: usize, put: bool, id: Option<u16>) {
+        let Some(t) = self.tracks.get_mut(track) else { return };
+        t.latch[if put { 0 } else { 1 }] = id;
+        self.resolve_variant(track);
+    }
+
+    /// From a `hold` variant pad: `pad` went down (`on`) or came up, with
+    /// what it puts on the track and the count of its press. A press older
+    /// than the one the engine has for that pad changes nothing, so a press
+    /// and a release that land out of order leave what the hand left.
+    pub fn hold_track_variant(&mut self, track: usize, pad: u8, put: bool, id: u16, seq: u32, on: bool) {
+        let Some(t) = self.tracks.get_mut(track) else { return };
+        let same = |h: &Option<HeldVariant>| h.is_some_and(|h| h.pad == pad && h.put == put && h.id == id);
+        let at = t.held.iter().position(same);
+        if at.is_some_and(|i| t.held[i].is_some_and(|h| h.seq > seq)) {
+            return;
+        }
+        if let Some(i) = at {
+            t.held[i] = None;
+        }
+        if on {
+            // Full: the oldest press gives its place.
+            let free = t
+                .held
+                .iter()
+                .position(|h| h.is_none())
+                .unwrap_or_else(|| (0..t.held.len()).min_by_key(|&i| t.held[i].map_or(0, |h| h.seq)).unwrap_or(0));
+            t.held[free] = Some(HeldVariant { pad, put, id, seq });
+        }
+        self.resolve_variant(track);
+    }
+
+    /// What the pads have on a track, put together: of each kind the newest
+    /// pad held, else what is latched; and the pattern compiled for that
+    /// pair. Something the engine was not compiled with is nothing.
+    fn resolve_variant(&mut self, track: usize) {
+        let Some(t) = self.tracks.get_mut(track) else { return };
+        let newest = |put: bool| t.held.iter().flatten().filter(|h| h.put == put).max_by_key(|h| h.seq).map(|h| h.id);
+        let (put, add) = (newest(true).or(t.latch[0]), newest(false).or(t.latch[1]));
+        let found = self
+            .variant_at
+            .iter()
+            .find(|v| v.0 == track && v.1 == put && v.2 == add && (put.is_some() || add.is_some()))
+            .map(|v| (v.3, v.4))
+            .filter(|&(pattern, plan)| {
+                pattern < self.patterns.len()
+                    && plan.is_none_or(|i| {
+                        self.plays.get(i).is_some_and(|p| {
+                            !p.variants.is_empty() && p.variants.iter().all(|&v| v < self.patterns.len())
+                        })
+                    })
+            });
+        t.variant = found;
+        t.varied = true;
+        self.retake_play(track, false);
+        self.refresh_track_rests();
+    }
+
+    /// Point a track at what it should be playing now: the variant the pads
+    /// have on it, else what is written. With `again`, even when it seems
+    /// to be there already. While a variant plays in place of a written
+    /// line whose loops differ, that line's loops go on being counted
+    /// (`advance_home`), and the track comes back to them; a variant's own
+    /// loops are counted from where the track is.
+    pub(super) fn retake_play(&mut self, track: usize, again: bool) {
+        let Some(t) = self.tracks.get_mut(track) else { return };
+        let (pattern, plan) = t.variant.unwrap_or(t.written);
+        if t.variant.is_some() {
+            if !t.home_live && t.written.1.is_some() && t.play == t.written.1 {
+                t.home = (t.loop_start, t.loop_index, t.pattern_idx);
+                t.home_live = true;
+            }
+        } else if t.home_live {
+            t.home_live = false;
+            if plan.is_some() && plan == t.written.1 {
+                (t.loop_start, t.loop_index, t.pattern_idx) = t.home;
+                t.fresh |= t.play != plan;
+                t.play = plan;
+                return;
+            }
+        }
+        match plan.and_then(|i| Some((i, self.plays.get(i)?))) {
+            Some((i, p)) => {
+                if t.play == Some(i) && !again {
+                    return;
+                }
+                let first = p.variants.first().and_then(|&v| self.patterns.get(v));
+                let len = first.map_or(1, |p| p.len().max(1));
+                t.fresh |= t.play != Some(i);
+                t.play = Some(i);
+                t.loop_index = (t.current_step / len) as u64;
+                t.loop_start = t.current_step - t.current_step % len;
+                if !p.variants.is_empty() {
+                    t.pattern_idx = super::sequencer::pick(p, t.loop_index, &mut t.rng);
+                }
+            }
+            None => {
+                if pattern >= self.patterns.len() {
+                    return;
+                }
+                t.fresh |= t.play.is_some() || t.pattern_idx != pattern;
+                t.play = None;
+                t.pattern_idx = pattern;
+            }
+        }
     }
 
     /// Silence a track without touching its level, from a pad.

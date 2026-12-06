@@ -7,7 +7,7 @@ extern crate alloc;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use super::ast::{Param, Song};
+use super::ast::{Param, PlayVariant, Song};
 use crate::params::{self, ModuleKind};
 
 /// A classified change between two Song ASTs.
@@ -267,6 +267,17 @@ pub fn diff(old: &Song, new: &Song) -> Vec<DslChange> {
                 velocity: new_track.velocity.unwrap_or(0.8),
             });
         }
+    }
+
+    // What a variant pad has a track play is a pattern the engine compiled
+    // ahead: a line added, removed or changed needs a new engine. Which pad
+    // it sits on does not.
+    let variants = |s: &Song| -> Vec<(String, PlayVariant)> {
+        s.midi.iter().filter_map(|m| Some((m.target.split('.').nth(1)?.into(), m.variant.clone()?))).collect()
+    };
+    if variants(old) != variants(new) {
+        changes.push(DslChange::StructuralChange);
+        return changes;
     }
 
     // ── Buses, Master, Scenes, Arrangement, Grooves ──

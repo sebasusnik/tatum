@@ -28,7 +28,8 @@ mod validate;
 pub use compiled::{
     Reach, ReachPlace, ArpConfig, ChordNote, CompiledAutomation, CompiledBus, CompiledGroove, CompiledGrooveLane,
     CompiledInstrumentKind, CompiledLane, CompiledMaster, CompiledPattern, CompiledScene, CompiledSong, CompiledStep,
-    CompiledTrack, FmPreset, ModulePreset, StepPLock, SubNote, MAX_CHORD_NOTES, MAX_SUBDIV, PlayPlan, LoopCondition,
+    CompiledTrack, CompiledVariant, FmPreset, ModulePreset, StepPLock, SubNote, MAX_CHORD_NOTES, MAX_SUBDIV, PlayPlan,
+    LoopCondition,
 };
 pub use graph::{kick_spec, tom_spec};
 pub use notes::{drum_note, note_in_midi_range, note_name_to_midi, resolve_note, scale_context};
@@ -40,6 +41,7 @@ use module::compile_module_def;
 use notes::drum_name_to_midi;
 use pattern::compile_pattern;
 use track::compile_track;
+pub use track::variant_key;
 use validate::{validate_automations, validate_midi, validate_perform, validate_scale};
 
 // ── Compiler ──
@@ -266,6 +268,11 @@ pub fn compile(song: &Song) -> CompileResult<CompiledSong> {
         }
     }
 
+    // 6b. What the variant pads can have a track play. After everything
+    // else that adds patterns, so a song with none of them compiles to what
+    // it always has.
+    let variants = track::compile_variants(song, &mut patterns, &mut plays, &ctx, &mut errors);
+
     // 7. Compile arrangement
     let scene_names: Vec<&str> = scenes.iter().map(|s| s.name.as_str()).collect();
     let mut arrangement = Vec::new();
@@ -326,6 +333,7 @@ pub fn compile(song: &Song) -> CompileResult<CompiledSong> {
         master,
         scenes,
         plays,
+        variants,
         arrangement,
         grooves,
         reverb_return,

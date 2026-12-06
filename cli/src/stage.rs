@@ -148,7 +148,19 @@ impl Stage {
                 // A set move is only that, as in `set play`.
                 if said.is_empty() && plans.is_empty() && self.planner.pad_navigation(note).is_none() {
                     match self.planner.pad(note, v, g) {
-                        Some(p) => plans = p,
+                        Some(p) => {
+                            plans = p;
+                            // A latch says what it left: `fig plays cel5`.
+                            if v > 0 {
+                                said = self.planner.latch_reading(note, false).join(", ");
+                            }
+                            // `pad 47 > perform drop`: the scene, as its key
+                            // would call it, beside the pad's other lines.
+                            if let Some(scene) = self.planner.pad_scene(note, false).filter(|_| v > 0) {
+                                let scene = self.act(&Act::Perform(scene));
+                                said = if said.is_empty() { scene } else { format!("{}, {}", scene, said) };
+                            }
+                        }
                         None if v > 0 => said = format!("pad {} (not mapped)", note),
                         None => {}
                     }
@@ -164,7 +176,16 @@ impl Stage {
                     }
                 } else {
                     match self.planner.key(note, v, g) {
-                        Some(p) => plans = p,
+                        Some(p) => {
+                            plans = p;
+                            if v > 0 {
+                                said = self.planner.latch_reading(note, true).join(", ");
+                            }
+                            if let Some(scene) = self.planner.pad_scene(note, true).filter(|_| v > 0) {
+                                let scene = self.act(&Act::Perform(scene));
+                                said = if said.is_empty() { scene } else { format!("{}, {}", scene, said) };
+                            }
+                        }
                         None if v > 0 => said = format!("key {} (not mapped)", note),
                         None => {}
                     }

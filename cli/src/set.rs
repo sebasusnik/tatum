@@ -1547,6 +1547,111 @@ master { in > out }
         assert!(played.log.iter().any(|(_, s)| s.contains("bass level")), "{:?}", played.log);
     }
 
+    /// Pads that change what a track plays, through a script: `hold` for
+    /// the bar it is held, `latch` from one hit to the next, and a track
+    /// latched in from silent, each said in the log. The pads are hit just
+    /// before the line: with no `q=` they act at once, and the step on the
+    /// line has fired by the time a cue written on it is read.
+    #[test]
+    fn a_script_switches_what_a_track_plays() {
+        let rig = format!(
+            "# set: bars=8\n{RIG}pattern hi {{ C4:0.9 - - -  C4:0.9 - - -  C4:0.9 - - -  C4:0.9 - - - }}\n\
+             pattern tick {{ C6:0.9 - - - }}\ntrack tick {{ play tick using low level 0.5 out > master }}\n\
+             midi {{\n  pad 41 > hold bass play hi\n  pad 42 > latch bass play hi\n  pad 43 > latch bass octave 1\n  pad 44 > latch tick q=bar\n}}\n"
+        );
+        let script = parse_script(
+            "0.9 pad 41 100\n1.9 pad 41 0\n2.9 pad 42 100\n2.95 pad 42 0\n4.9 pad 42 100\n4.95 pad 42 0\n\
+             5.9 pad 43 100\n5.95 pad 43 0\n6.5 pad 44 100\n6.6 pad 44 0\n",
+        )
+        .unwrap()
+        .cues;
+        let (dir, loaded) = set_of(&[rig.clone()]);
+        let played = render_set(loaded, &Walk::default(), &script).expect("renders");
+        let (dir2, loaded) = set_of(&[rig.replace("play line using", "play hi using")]);
+        let written = render_set(loaded, &Walk::default(), &[]).expect("renders");
+        let _ = (fs::remove_dir_all(&dir), fs::remove_dir_all(&dir2));
+        // The top of each bar: `hi` is two octaves up, with far more of it.
+        let top: Vec<f32> = (0..8).map(|b| top_db(bar(&played.l, b))).collect();
+        let low = top[0];
+        for (b, hi) in [(1, true), (2, false), (3, true), (4, true), (5, false)] {
+            assert_eq!(top[b] > low + 6.0, hi, "bar {b}: {top:?}");
+            assert!(hi || (top[b] - low).abs() < 0.5, "bar {b} is not the written line again: {top:?}");
+        }
+        // Held or latched, it is the track playing that pattern: as bright
+        // against its own level as the file that writes it (the two files
+        // are levelled apart, so not sample for sample).
+        let tilt = |x: &[f32]| top_db(x) - rms_db(x);
+        let (on, as_written) = (tilt(bar(&played.l, 4)), tilt(bar(&written.l, 4)));
+        assert!((on - as_written).abs() < 0.3, "latched {on:.2} dB, the pattern written {as_written:.2}");
+        // An octave up on the written line, then the tick in on bar 7.
+        assert!(top[6] > low + 3.0 && top[7] > top[6] + 6.0, "{top:?}");
+        let said: Vec<&str> = played.log.iter().map(|(_, s)| s.as_str()).collect();
+        for want in ["bass plays hi", "bass plays as written", "bass plays octave 1", "tick in"] {
+            assert!(said.iter().any(|s| s.contains(want)), "`{want}` is not in {said:?}");
+        }
+    }
+
+    /// `pad 47 > perform quiet`: the pad calls the scene as a `perform`
+    /// line of the script does, to the sample.
+    #[test]
+    fn a_pad_calls_a_scene_as_the_script_does() {
+        let rig = format!(
+            "# set: bars=6\n{RIG}perform loud {{\n  set bass level 0.5\n}}\nperform quiet {{\n  set bass level 0.1\n}}\n\
+             midi {{\n  pad 47 > perform quiet\n}}\n"
+        );
+        let play = |script: &str| {
+            let (dir, loaded) = set_of(&[rig.clone()]);
+            let out = render_set(loaded, &Walk::default(), &parse_script(script).unwrap().cues).expect("renders");
+            let _ = fs::remove_dir_all(&dir);
+            out
+        };
+        let by_pad = play("1.5 pad 47 100\n1.6 pad 47 0\n");
+        let by_line = play("1.5 perform quiet\n");
+        assert!(by_pad.l == by_line.l, "the pad and the script line do not play the same");
+        let db: Vec<f32> = (0..4).map(|b| rms_db(bar(&by_pad.l, b))).collect();
+        assert!(db[1] > db[0] - 1.0 && db[3] < db[0] - 10.0, "the scene's level did not land: {db:?}");
+        assert!(by_pad.log.iter().any(|(_, s)| s.contains("scene quiet")), "{:?}", by_pad.log);
+    }
+
+    /// A pad with a `perform` line and another line does both: the scene on
+    /// its bar and the latch at once.
+    #[test]
+    fn a_pad_calls_a_scene_and_does_its_other_lines() {
+        let rig = format!(
+            "# set: bars=6\n{RIG}perform loud {{\n  set bass level 0.5\n}}\nperform quiet {{\n  set bass level 0.1\n}}\n\
+             midi {{\n  pad 47 > perform quiet\n  pad 47 > latch bass octave 2\n}}\n"
+        );
+        let (dir, loaded) = set_of(&[rig]);
+        let out = render_set(loaded, &Walk::default(), &parse_script("1.5 pad 47 100\n1.6 pad 47 0\n").unwrap().cues)
+            .expect("renders");
+        let _ = fs::remove_dir_all(&dir);
+        let said: Vec<&str> = out.log.iter().map(|(_, s)| s.as_str()).collect();
+        assert!(said.iter().any(|s| s.contains("scene quiet") && s.contains("bass plays octave 2")), "{said:?}");
+        // Two octaves up from the pad on (far more top against its level), the
+        // scene's level from the bar after.
+        let tilt = |b: usize| top_db(bar(&out.l, b)) - rms_db(bar(&out.l, b));
+        assert!(tilt(3) > tilt(0) + 6.0, "the pad's latch did not land: {:.1} then {:.1}", tilt(0), tilt(3));
+        assert!(rms_db(bar(&out.l, 3)) < rms_db(bar(&out.l, 0)) - 10.0, "the scene did not land");
+    }
+
+    /// `set controls` hears a knob on a track that is out until its `latch`
+    /// pad is hit, with the pad hit.
+    #[test]
+    fn the_controls_audit_hears_a_latched_track() {
+        let rig = format!(
+            "# set: bars=2\n{RIG}pattern hit {{ C3:0.9 - C3:0.9 - }}\n\
+             track zap {{ play hit using low level 0.6 out > master }}\n\
+             midi {{\n  pad 42 > latch zap\n  cc 20 > zap level\n}}\n"
+        );
+        let (dir, loaded) = set_of(&[rig]);
+        let verdicts = crate::controls::audit_step(&loaded[0], 2.0).expect("audits");
+        let _ = fs::remove_dir_all(&dir);
+        let knob = verdicts.iter().find(|v| v.control == "cc 20").expect("the knob is tried");
+        let heard =
+            knob.heard.as_ref().unwrap_or_else(|| panic!("`zap level` changes nothing: the track was never let in"));
+        assert!(heard.1.contains("pad 42"), "{heard:?}");
+    }
+
     /// The set's gain and the gate's probe hear a step as it plays: a track a
     /// `hold` pad keeps out is not in them, whatever its level.
     #[test]

@@ -266,6 +266,14 @@ impl SongEngine {
                     play: t.play,
                     loop_start: 0,
                     loop_index: 0,
+                    written: (t.pattern_idx, t.play),
+                    variant: None,
+                    latch: [None; 2],
+                    held: [None; super::track::MAX_HELD_VARIANTS],
+                    home: (0, 0, 0),
+                    home_live: false,
+                    varied: false,
+                    fresh: false,
                     current_notes: [0; compiler::MAX_CHORD_NOTES],
                     current_notes_count: 0,
                     gate_samples_remaining: 0.0,
@@ -374,6 +382,15 @@ impl SongEngine {
             n_instruments: n_inst,
             patterns: song.patterns,
             plays: song.plays,
+            variant_at: song
+                .variants
+                .iter()
+                .filter_map(|v| {
+                    let track = track_names.iter().position(|n| *n == v.track)?;
+                    Some((track, v.put, v.add, v.pattern_idx, v.plan))
+                })
+                .collect(),
+            variants: song.variants,
             tracks,
             track_names,
             buses,

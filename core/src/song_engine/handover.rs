@@ -197,6 +197,18 @@ impl SongEngine {
                     n.pattern_idx = pick(plan, n.loop_index, &mut n.rng);
                 }
             }
+            // A variant pad has the track playing something else: the count
+            // of its written line's loops comes over too, from where the old
+            // engine kept it, or from the old track itself if it was still
+            // on that line (its count is what was just taken above).
+            if n.home_live {
+                let (start, index) = if o.home_live { (o.home.0, o.home.1) } else { (n.loop_start, n.loop_index) };
+                if let Some(plan) = n.written.1.and_then(|pi| self.plays.get(pi)) {
+                    n.home = (start, index, pick(plan, index, &mut n.rng));
+                }
+            }
+            // Whether a switch a pad made is still waiting for its first note.
+            n.fresh = o.fresh;
             core::mem::swap(&mut n.current_notes, &mut o.current_notes);
             core::mem::swap(&mut n.current_notes_count, &mut o.current_notes_count);
             core::mem::swap(&mut n.gate_samples_remaining, &mut o.gate_samples_remaining);

@@ -134,6 +134,7 @@ pub(super) fn validate_perform(song: &Song) -> Vec<CompileError> {
                 target: set.target.clone(),
                 range: Some(alloc::vec![set.value.clone(), set.value.clone()]),
                 quantize: None,
+                variant: None,
                 guard: false,
                 line: set.line,
             })
@@ -282,6 +283,8 @@ fn validate_maps(song: &Song, maps: &[MidiMapDef], head: impl Fn(&str, &str) -> 
             MidiSource::Key(_) if matches!(words.first(), Some(&("next" | "prev" | "step"))) => errors.push(err(
                 String::from("the set moves from the computer's keys, not the controller: `keyboard { space > next }`"),
             )),
+            // What a variant pad names is checked where it is compiled.
+            MidiSource::Pad(_) | MidiSource::Key(_) if map.variant.is_some() => {}
             MidiSource::Pad(_) | MidiSource::Key(_) => match words.as_slice() {
                 ["freeze"] | ["next"] | ["prev"] | ["loop"] => {}
                 ["step", n] => {
@@ -312,7 +315,16 @@ fn validate_maps(song: &Song, maps: &[MidiMapDef], head: impl Fn(&str, &str) -> 
                         }
                     }
                 },
-                ["mute" | "toggle" | "throw" | "hold", track] => {
+                ["perform", scene] => {
+                    if !song.perform.scenes.iter().any(|s| s.name == *scene) {
+                        let known: Vec<&str> = song.perform.scenes.iter().map(|s| s.name.as_str()).collect();
+                        let near = super::reach::closest(scene, &known)
+                            .map(|n| format!(". Did you mean '{}'?", n))
+                            .unwrap_or_default();
+                        errors.push(err(format!("no `perform` scene named '{}'{}", scene, near)));
+                    }
+                }
+                ["mute" | "toggle" | "throw" | "hold" | "latch", track] => {
                     if module_of(track).is_none() {
                         errors.push(err(format!("no track named '{}'", track)));
                     }
@@ -331,7 +343,8 @@ fn validate_maps(song: &Song, maps: &[MidiMapDef], head: impl Fn(&str, &str) -> 
                 },
                 _ => errors.push(err(String::from(
                     "a pad hits a drum (`pad 36 > kick kick`), or does one of: mute <track>, toggle <track>, \
-throw <track>, hold <track>, play <track> [<note>], repeat <1/4|1/8|1/16|1/32>, freeze, \
+throw <track>, hold <track>, latch <track>, hold|latch <track> play <pattern> [<transforms>], \
+hold|latch <track> <transforms>, perform <scene>, play <track> [<note>], repeat <1/4|1/8|1/16|1/32>, freeze, \
 tapestop, gate [<1/8|1/16|1/32>], crush, scream, cut, sweep, next, prev, step <n>",
                 ))),
             },

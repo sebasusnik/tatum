@@ -59,7 +59,16 @@ pub(super) fn arg_of_param(param: &str) -> Option<&'static str> {
 /// Notes and the pitch strip are events and positions of the keys, not
 /// values a scene would overwrite.
 fn holdable(op: &FastOp) -> bool {
-    !matches!(op, FastOp::NoteOn { .. } | FastOp::NoteOff { .. } | FastOp::PitchBend { .. } | FastOp::Roll { .. })
+    // What the variant pads have on a track is the track's own to keep.
+    !matches!(
+        op,
+        FastOp::NoteOn { .. }
+            | FastOp::NoteOff { .. }
+            | FastOp::PitchBend { .. }
+            | FastOp::Roll { .. }
+            | FastOp::TrackLatch { .. }
+            | FastOp::TrackHeld { .. }
+    )
 }
 
 impl SongEngine {
