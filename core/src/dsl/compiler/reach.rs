@@ -182,6 +182,14 @@ pub fn reach(song: &Song, target: &str, knob: bool) -> Result<Option<Reached>, S
         return Ok(None);
     }
 
+    // A `gain` under zero turns a control signal over; what moves its
+    // amount runs from 0 up, and would turn it back.
+    if f.kind == "gain" && super::params::first_float_param(f.params).is_some_and(|a| a < 0.0) {
+        return Err(format!(
+            "'{}' is a gain under zero, which turns a control signal upside down, and a lane or a knob on it runs from 0 up and would turn it back; put a second `gain` after it and move that one",
+            label
+        ));
+    }
     let names = movable(f.kind, f.params);
     let row = nodes::lookup(f.kind)
         .and_then(|d| d.positional.iter().chain(d.named.iter()).find(|a| a.name == arg))

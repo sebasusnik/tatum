@@ -2017,8 +2017,9 @@ filt.cutoff` makes the loudest notes 0.6 of an octave darker, `lfo(2, -0.5)` fal
 it over: `fenv > gain(-1) > filt.cutoff` closes the filter as the envelope rises. Under
 zero is only for a `gain` all of whose wires head for a port; on sound, in an instrument
 or in a chain, it stays an error (in an instrument one that offers `gain(-6db)`, which is
-what a minus there nearly always meant). A lane or a knob on such a `gain`'s `amount`
-still runs from 0 to 10: it would turn the signal the right way up again.
+what a minus there nearly always meant). A lane or a knob does not reach such a
+`gain`'s `amount` (it runs from 0 up and would turn the signal back); to move the depth,
+put a second `gain` after it and move that one.
 
 **The note as a control: `key()`.** `key(depth, from=note)` puts out the octaves the
 note sits over `from` (negative under it) times `depth`; unset, `from` is middle C (C4).

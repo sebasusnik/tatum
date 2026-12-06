@@ -221,6 +221,20 @@ fn a_gain_under_zero_on_sound_is_an_error_that_offers_decibels() {
     assert!(e.contains("out of range (0..10)"), "{e}");
 }
 
+/// A lane on a gain under zero says why not and what to do, and one on the
+/// gain after it moves the depth of what was turned over.
+#[test]
+fn a_lane_does_not_reach_a_gain_under_zero_and_says_what_does() {
+    let song = |lane: &str| {
+        format!(
+            "tempo 120\ninstrument lead {{\n  osc saw(55) as a\n  a > svf(600hz, 0.3) as filt\n  lfo(2, 1) > gain(-1) as inv\n  inv > gain(1) as depth\n  depth > filt.cutoff\n  filt > out\n}}\npattern p {{ C3 }}\ntrack t {{ play p using lead out > master }}\n{lane}\n"
+        )
+    };
+    let e = compiled(&song("auto lead inv amount 0 > 1 over 2")).err().expect("refused");
+    assert!(e.contains("line: 12") && e.contains("put a second `gain` after it"), "{e}");
+    compiled(&song("auto lead depth amount 0 > 1 over 2")).unwrap_or_else(|e| panic!("{e}"));
+}
+
 #[test]
 fn an_lfo_a_wander_and_a_rand_under_zero_are_the_same_curve_upside_down() {
     for (up, down) in
