@@ -861,16 +861,27 @@ fn seconds(x: &[f32]) -> f32 {
     x.len() as f32 / SAMPLE_RATE
 }
 
-/// A drum node has no ports: a wire into one, with a dot or a space, is an
-/// error at its line that says so, by the rule every node without ports goes
-/// by. A node named like a piece of the kit has the ports its kind has.
+/// A drum node has the ports of a hit, `decay` and `pitch` (a clap only
+/// `decay`), and no others: a wire into one it has not, with a dot or a
+/// space, is an error at its line that says which it has, by the rule every
+/// node goes by. A node named like a piece of the kit has the ports its kind
+/// has.
 #[test]
-fn a_drum_node_has_no_ports_and_a_name_like_one_keeps_its_own() {
+fn a_drum_node_has_the_ports_of_a_hit_and_a_name_like_one_keeps_its_own() {
     for piece in KIT {
-        for wire in ["wob > p.pitch", "wob > p pitch", "lfo(4, 0.5) > p.cutoff", "osc sine(50) > gain(0.2) > p.fm"] {
+        let has = if piece == "clap" { "decay" } else { "decay, pitch" };
+        for (wire, port) in [
+            ("wob > p.width", "width"),
+            ("wob > p width", "width"),
+            ("lfo(4, 0.5) > p.cutoff", "cutoff"),
+            ("osc sine(50) > gain(0.2) > p.fm", "fm"),
+        ] {
             let e = errors(&patch(&format!("  {piece}() as p\n  lfo(4, 0.5) as wob\n  {wire}\n  p > out")));
             assert!(e.starts_with("line 6:") && e.lines().count() == 1, "{piece}, {wire}: {e}");
-            assert!(e.contains(&format!("'p' is a {piece}, which has no ports to modulate")), "{piece}, {wire}: {e}");
+            assert!(
+                e.contains(&format!("'p' is a {piece}, which has no `{port}` port (it has {has})")),
+                "{piece}, {wire}: {e}"
+            );
         }
         // On the node as it opens, it is the port rule's own error.
         let e = errors(&patch(&format!("  lfo(4, 0.5) > {piece}() as p.pitch\n  p > out")));

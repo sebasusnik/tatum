@@ -1555,7 +1555,7 @@ mod tests {
         let r = sound_json(&state);
         assert!(r.contains("[\"xm\",\"a\",\"fm\"]") && r.contains("[\"a\",\"filt\"]"), "{r}");
         assert!(r.contains("\"ports\":[\"fm\",\"pitch\",\"sync\",\"width\"]"), "the pulse's ports: {r}");
-        assert!(r.contains("\"ports\":[\"cutoff\",\"morph\"]") && r.contains("\"name\":\"morph\""), "{r}");
+        assert!(r.contains("\"ports\":[\"cutoff\",\"morph\",\"ring\"]") && r.contains("\"name\":\"morph\""), "{r}");
         // The oscillators take nothing in, a filter does: the page offers a
         // plain wire only into a node that takes it, the compiler's rule.
         assert_eq!(r.matches("\"takes_input\":false").count(), 2, "{r}");

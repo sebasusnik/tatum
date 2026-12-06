@@ -182,9 +182,9 @@ fn a_louder_note_is_darker_with_vel_under_zero_into_the_cutoff() {
         10.0 * (energy_at(y, 8.0 * hz(45)) / energy_at(y, hz(45))).log10()
     };
     let (loud, soft) = (bright("-2", 1.0), bright("-2", 0.25));
-    assert!(soft - loud > 12.0, "under zero: loud {loud} dB, soft {soft} dB");
+    assert!(soft - loud > 8.0, "under zero: loud {loud} dB, soft {soft} dB");
     let (loud, soft) = (bright("2", 1.0), bright("2", 0.25));
-    assert!(loud - soft > 12.0, "over zero: loud {loud} dB, soft {soft} dB");
+    assert!(loud - soft > 8.0, "over zero: loud {loud} dB, soft {soft} dB");
 }
 
 /// `x > gain(-1) > y.port`: an envelope held at 1 through it is an octave

@@ -550,6 +550,8 @@ pub fn word_choices(kind: &str) -> &'static [&'static str] {
         Some("autowah") => &["lowpass", "bandpass", "highpass"],
         // With no word it is the lowpass-to-highpass `morph=` turns.
         Some("svf") => nodes::SVF_BANDPASS,
+        // With no word it is the sine.
+        Some("lfo") => tatum_core::primitives::lfo::LFO_SHAPES,
         _ => &[],
     }
 }
@@ -1272,8 +1274,9 @@ mod tests {
         let Body::Graph(g) = &s.body else { panic!("a graph") };
         assert_eq!(node_ports(g, "a"), ["fm", "pitch", "sync"], "width is a pulse's");
         assert_eq!(node_ports(g, "b"), ["fm", "pitch", "sync", "width"]);
-        assert_eq!(node_ports(g, "filt"), ["cutoff", "morph"]);
-        assert!(node_ports(g, "amp").is_empty() && node_ports(g, "out").is_empty());
+        assert_eq!(node_ports(g, "filt"), ["cutoff", "morph", "ring"]);
+        assert_eq!(node_ports(g, "amp"), ["attack", "decay", "release"]);
+        assert!(node_ports(g, "out").is_empty());
         // The audio wire and the port wire between the same two nodes are two wires.
         apply(&mut s, "+wire b a.pitch\n-wire gain3 a.fm\n+wire lfo4 filt.morph").expect("applies");
         let t = s.text();
@@ -1284,8 +1287,8 @@ mod tests {
         assert!(s.text().contains("  gain6 > filt.cutoff\n"), "{}", s.text());
         for (bad, why) in [
             ("+wire b a.width", "has no port 'width' (fm | pitch | sync)"),
-            ("+wire b amp.cutoff", "has no ports"),
-            ("+wire b filt.fm", "has no port 'fm' (cutoff | morph)"),
+            ("+wire b amp.cutoff", "has no port 'cutoff' (attack | decay | release)"),
+            ("+wire b filt.fm", "has no port 'fm' (cutoff | morph | ring)"),
             ("+wire b out.fm", "has no ports"),
             ("+wire b zz.fm", "no node named 'zz'"),
             ("+wire b a.pitch", "'b > a.pitch' is already there"),
@@ -1338,7 +1341,7 @@ mod tests {
 
     /// A sound with drum nodes and ports at once: a hat on a filter's cutoff
     /// and a snare on an oscillator's FM, as the file has them, and wired
-    /// from the page. A drum node drives a port and has none of its own.
+    /// from the page. A drum node drives a port and has those of a hit.
     #[test]
     fn drum_nodes_and_ports_open_turn_and_save_together() {
         const BOTH: &str = "instrument zap {\n  osc pulse(110, width=0.4) as a\n  hat(decay=300ms) as h\n  snare(F#3) as s\n  s > gain(0.5) > a.fm\n  a > mix\n  s > mix\n  mix > svf(900hz, 0.4) as filt\n  h > filt cutoff\n  filt > out\n}\n";
@@ -1359,9 +1362,9 @@ mod tests {
 
         let Body::Graph(g) = &s.body else { panic!("a graph") };
         for drum in ["h", "s"] {
-            assert!(node_ports(g, drum).is_empty(), "{drum} has no ports to offer");
+            assert_eq!(node_ports(g, drum), ["decay", "pitch"], "{drum} has the ports of a hit");
         }
-        assert_eq!(node_ports(g, "filt"), ["cutoff", "morph"]);
+        assert_eq!(node_ports(g, "filt"), ["cutoff", "morph", "ring"]);
         // A knob of a drum that drives a port, and wires from the page.
         apply(&mut s, "h.decay=120\n+node tom\n+wire tom1 a.pitch\n+wire s filt.morph\n-wire h filt.cutoff")
             .expect("applies");
@@ -1372,9 +1375,9 @@ mod tests {
             "{t}"
         );
         for (bad, why) in [
-            ("+wire a h.pitch", "has no ports"),
-            ("+wire a s.cutoff", "has no ports"),
-            ("+wire a tom1.fm", "has no ports"),
+            ("+wire a h.fm", "has no port 'fm' (decay | pitch)"),
+            ("+wire a s.cutoff", "has no port 'cutoff' (decay | pitch)"),
+            ("+wire a tom1.fm", "has no port 'fm' (decay | pitch)"),
             ("-wire h filt.cutoff", "there is no 'h > filt.cutoff' to take out"),
         ] {
             let before = s.clone();
@@ -1412,7 +1415,7 @@ mod tests {
         assert!(band.contains("svf(bandpass, 900hz, 0.6) as f"), "{band}");
         round_trips(&band);
         let Body::Graph(g) = &s.body else { panic!("a graph") };
-        assert_eq!(node_ports(g, "f"), ["cutoff"], "no morph on a bandpass");
+        assert_eq!(node_ports(g, "f"), ["cutoff", "ring"], "no morph on a bandpass");
         assert!(apply(&mut s.clone(), "+wire a f.morph").is_err());
         assert!(apply(&mut s, "word f=notch").is_err());
         apply(&mut s, "word f=").expect("no word");
@@ -1533,6 +1536,48 @@ mod tests {
         rendered(&t, "bub");
     }
 
+    /// The control sources and ports of the node table as it grew: a
+    /// `key()`, an lfo with a shape, depths and a control `gain` under zero,
+    /// and the ports of an envelope's times, of the ring and of a drum. The
+    /// sound opens, saves as it plays, turns, and wires from the page.
+    #[test]
+    fn key_shapes_depths_under_zero_and_the_time_ports_open_turn_and_save() {
+        assert!(graph_kinds().iter().any(|k| k.name == "key"), "the page offers key");
+        assert_eq!(word_choices("lfo"), ["sine", "tri", "saw", "square", "sh"]);
+        let mut s = round_trips(
+            "instrument acid {\n  osc saw(110) as a\n  kick(F#1) as thump\n  key(1, from=F#2) as note\n  vel(-0.6) as hard\n  lfo(2, -0.5, shape=saw) as ramp\n  svf(900hz, bandpass, ring=40ms) as ping\n  adsr(0.005, 0.2, 0.5, 0.3) as amp\n  a > ping\n  note > ping.cutoff\n  hard > ping.ring\n  ramp > gain(-1) > ping.cutoff\n  hard > amp.decay\n  hard > thump.decay\n  ping > amp\n  amp > out\n  thump > out\n}\n",
+        );
+        let t = s.text();
+        for line in [
+            "key(1, from=F#2) as note",
+            "vel(-0.6) as hard",
+            "lfo(saw, 2hz, -0.5) as ramp",
+            "gain(-1) as gain",
+            "  hard > amp.decay\n",
+            "  hard > thump.decay\n",
+            "  hard > ping.ring\n",
+        ] {
+            assert!(t.contains(line), "{line:?} in\n{t}");
+        }
+        let Body::Graph(g) = &s.body else { panic!("a graph") };
+        assert_eq!(node_ports(g, "thump"), ["decay", "pitch"]);
+        assert!(node_ports(g, "note").is_empty() && node_ports(g, "hard").is_empty());
+        let before = rendered(&t, "acid");
+        apply(&mut s, "word ramp=tri\nnote.depth=-0.5\nhard.depth=-2\n+wire note amp.release\n+wire hard thump.pitch\n-wire hard amp.decay")
+            .expect("turns and wires");
+        let t = s.text();
+        assert!(t.contains("lfo(tri, 2hz, -0.5) as ramp") && t.contains("key(-0.5, from=F#2) as note"), "{t}");
+        assert!(t.contains("vel(-2) as hard") && t.contains("  note > amp.release\n"), "{t}");
+        assert!(t.contains("  hard > thump.pitch\n") && !t.contains("amp.decay"), "{t}");
+        assert_ne!(rendered(&t, "acid"), before, "they are heard");
+        round_trips(&t);
+        assert!(apply(&mut s.clone(), "word ramp=pulse").is_err(), "not a shape");
+        assert!(apply(&mut s.clone(), "+wire hard amp.sustain").is_err());
+        // Past its range a depth stops at the end of it, on either side.
+        apply(&mut s, "hard.depth=-99").expect("held");
+        assert!(s.text().contains("vel(-8) as hard"), "{}", s.text());
+    }
+
     /// An `lfo` on the song's bars, a `vel()`, an `svf` with a `ring=` and a
     /// delay with an `offset=` come from the node table as the rest do: the
     /// sound opens, each turns within its range, and what is saved plays.
@@ -1569,7 +1614,7 @@ mod tests {
     fn an_svf_written_bp_is_the_bandpass_here_too() {
         let mut s = round_trips("instrument v {\n  osc saw(110) as a\n  a > svf(bp, 900, 0.6) as f\n  f > out\n}\n");
         let Body::Graph(g) = &s.body else { panic!("a graph") };
-        assert_eq!(node_ports(g, "f"), ["cutoff"], "no morph on a bandpass, however it is spelt");
+        assert_eq!(node_ports(g, "f"), ["cutoff", "ring"], "no morph on a bandpass, however it is spelt");
         assert!(apply(&mut s.clone(), "+wire a f.morph").is_err());
         apply(&mut s, "+wire a f.cutoff").expect("the port it has");
         rendered(&s.text(), "v");
