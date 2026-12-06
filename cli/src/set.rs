@@ -1547,6 +1547,50 @@ master { in > out }
         assert!(played.log.iter().any(|(_, s)| s.contains("bass level")), "{:?}", played.log);
     }
 
+    /// Pads that change what a track plays, through a script: `hold` for
+    /// the bar it is held, `latch` from one hit to the next, and a track
+    /// latched in from silent, each said in the log. The pads are hit just
+    /// before the line: with no `q=` they act at once, and the step on the
+    /// line has fired by the time a cue written on it is read.
+    #[test]
+    fn a_script_switches_what_a_track_plays() {
+        let rig = format!(
+            "# set: bars=8\n{RIG}pattern hi {{ C4:0.9 - - -  C4:0.9 - - -  C4:0.9 - - -  C4:0.9 - - - }}\n\
+             pattern tick {{ C6:0.9 - - - }}\ntrack tick {{ play tick using low level 0.5 out > master }}\n\
+             midi {{\n  pad 41 > hold bass play hi\n  pad 42 > latch bass play hi\n  pad 43 > latch bass octave 1\n  pad 44 > latch tick q=bar\n}}\n"
+        );
+        let script = parse_script(
+            "0.9 pad 41 100\n1.9 pad 41 0\n2.9 pad 42 100\n2.95 pad 42 0\n4.9 pad 42 100\n4.95 pad 42 0\n\
+             5.9 pad 43 100\n5.95 pad 43 0\n6.5 pad 44 100\n6.6 pad 44 0\n",
+        )
+        .unwrap()
+        .cues;
+        let (dir, loaded) = set_of(&[rig.clone()]);
+        let played = render_set(loaded, &Walk::default(), &script).expect("renders");
+        let (dir2, loaded) = set_of(&[rig.replace("play line using", "play hi using")]);
+        let written = render_set(loaded, &Walk::default(), &[]).expect("renders");
+        let _ = (fs::remove_dir_all(&dir), fs::remove_dir_all(&dir2));
+        // The top of each bar: `hi` is two octaves up, with far more of it.
+        let top: Vec<f32> = (0..8).map(|b| top_db(bar(&played.l, b))).collect();
+        let low = top[0];
+        for (b, hi) in [(1, true), (2, false), (3, true), (4, true), (5, false)] {
+            assert_eq!(top[b] > low + 6.0, hi, "bar {b}: {top:?}");
+            assert!(hi || (top[b] - low).abs() < 0.5, "bar {b} is not the written line again: {top:?}");
+        }
+        // Held or latched, it is the track playing that pattern: as bright
+        // against its own level as the file that writes it (the two files
+        // are levelled apart, so not sample for sample).
+        let tilt = |x: &[f32]| top_db(x) - rms_db(x);
+        let (on, as_written) = (tilt(bar(&played.l, 4)), tilt(bar(&written.l, 4)));
+        assert!((on - as_written).abs() < 0.3, "latched {on:.2} dB, the pattern written {as_written:.2}");
+        // An octave up on the written line, then the tick in on bar 7.
+        assert!(top[6] > low + 3.0 && top[7] > top[6] + 6.0, "{top:?}");
+        let said: Vec<&str> = played.log.iter().map(|(_, s)| s.as_str()).collect();
+        for want in ["bass plays hi", "bass plays as written", "bass plays octave 1", "tick in"] {
+            assert!(said.iter().any(|s| s.contains(want)), "`{want}` is not in {said:?}");
+        }
+    }
+
     /// The set's gain and the gate's probe hear a step as it plays: a track a
     /// `hold` pad keeps out is not in them, whatever its level.
     #[test]

@@ -1082,6 +1082,33 @@ impl LivePlanner {
         plans
     }
 
+    /// What the `latch` lines of a pad (or, with `key`, of a trigger key)
+    /// have left after a hit, for a status line: `fig plays cel5 octave 1`,
+    /// `fig plays as written`, `floor in`, `floor out`. Empty for any other
+    /// pad.
+    pub fn latch_reading(&self, note: u8, key: bool) -> Vec<String> {
+        let Some(latest) = self.pending.as_ref().or(self.running.as_ref()) else { return Vec::new() };
+        let bank = if key { Bank::Keys } else { Bank::Pads };
+        let varied = self.varied();
+        let mut out: Vec<String> = Vec::new();
+        for p in bank.of(&latest.controls).iter().filter(|p| p.note == note) {
+            let said = match p.action {
+                midi::PadAction::Latch { track } => latest.tracks.get(track).map(|name| {
+                    alloc::format!("{} {}", name, if self.latched.contains(name) { "in" } else { "out" })
+                }),
+                midi::PadAction::Vary { track, latch: true, .. } => latest.tracks.get(track).map(|name| {
+                    let what = varied.iter().find(|v| v.0 == *name).map_or("as written", |v| v.1.as_str());
+                    alloc::format!("{} plays {}", name, what)
+                }),
+                _ => None,
+            };
+            if let Some(said) = said.filter(|s| !out.contains(s)) {
+                out.push(said);
+            }
+        }
+        out
+    }
+
     /// The grid a pad waits for, if it is quantized: for a status line.
     pub fn pad_quantize(&self, note: u8) -> Option<Quantize> {
         let latest = self.pending.as_ref().or(self.running.as_ref())?;

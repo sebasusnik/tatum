@@ -600,6 +600,10 @@ pub fn run(
                                     readings.push(format!("pad {}{} → {}", note, way, q.word()));
                                 }
                             }
+                            // A latch says what it left: `fig plays cel5`.
+                            if velocity > 0 {
+                                readings.extend(planner.latch_reading(note, !pad));
+                            }
                         }
                         None if velocity > 0 => {
                             readings.push(format!("{} {} (not mapped)", if pad { "pad" } else { "key" }, note));

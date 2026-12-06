@@ -148,7 +148,13 @@ impl Stage {
                 // A set move is only that, as in `set play`.
                 if said.is_empty() && plans.is_empty() && self.planner.pad_navigation(note).is_none() {
                     match self.planner.pad(note, v, g) {
-                        Some(p) => plans = p,
+                        Some(p) => {
+                            plans = p;
+                            // A latch says what it left: `fig plays cel5`.
+                            if v > 0 {
+                                said = self.planner.latch_reading(note, false).join(", ");
+                            }
+                        }
                         None if v > 0 => said = format!("pad {} (not mapped)", note),
                         None => {}
                     }
@@ -164,7 +170,12 @@ impl Stage {
                     }
                 } else {
                     match self.planner.key(note, v, g) {
-                        Some(p) => plans = p,
+                        Some(p) => {
+                            plans = p;
+                            if v > 0 {
+                                said = self.planner.latch_reading(note, true).join(", ");
+                            }
+                        }
                         None if v > 0 => said = format!("key {} (not mapped)", note),
                         None => {}
                     }
