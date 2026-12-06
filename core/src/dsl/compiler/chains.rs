@@ -82,6 +82,7 @@ pub(super) fn compile_fx_chain(
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn compile_scene(
+    song: &Song,
     scene: &SceneDef,
     inst_names: &[String],
     patterns: &mut Vec<CompiledPattern>,
@@ -146,11 +147,8 @@ pub(super) fn compile_scene(
     }
 
     // Compile automation definitions
-    let automations: Vec<CompiledAutomation> = scene
-        .automations
-        .iter()
-        .map(|a| CompiledAutomation { target: a.target.clone(), keyframes: a.keyframes.clone(), over: None })
-        .collect();
+    let automations: Vec<CompiledAutomation> =
+        scene.automations.iter().map(|a| super::compile_automation(song, a, None)).collect();
 
     Ok(CompiledScene {
         name: scene.name.clone(),

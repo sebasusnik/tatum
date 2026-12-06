@@ -1,5 +1,6 @@
 pub mod drums;
 pub mod node;
+pub mod reach;
 pub mod voice;
 
 use node::{port, NodeKind, NodeSpec, MAX_NODE_INPUTS};

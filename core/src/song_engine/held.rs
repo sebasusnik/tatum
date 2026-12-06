@@ -30,6 +30,9 @@ fn same_target(a: &FastOp, b: &FastOp) -> bool {
         (NodeParam { track: t, node: n, param: p, .. }, NodeParam { track: u, node: m, param: q, .. }) => {
             t == u && n == m && p == q
         }
+        (NodeArg { place: t, node: n, arg: p, .. }, NodeArg { place: u, node: m, arg: q, .. }) => {
+            t == u && n == m && p == q
+        }
         (ModuleParam { instrument: i, id: p, .. }, ModuleParam { instrument: j, id: q, .. }) => i == j && p == q,
         _ => false,
     }
@@ -94,6 +97,9 @@ impl SongEngine {
                 AutoTarget::MasterNodeParam { node_idx, param_name },
                 FastOp::NodeParam { track: None, node, param, .. },
             ) => node_idx == node && param_name.as_str() == *param,
+            (AutoTarget::NodeArg { place, node, arg }, FastOp::NodeArg { place: p, node: n, arg: a, .. }) => {
+                place == p && node == n && arg == a
+            }
             (AutoTarget::DelayMix, FastOp::DelayMix(_)) => true,
             (AutoTarget::ReverbFreeze, FastOp::ReverbFreeze(_)) => true,
             (

@@ -303,6 +303,11 @@ impl ParamEq {
         self.update();
     }
 
+    pub fn set_q(&mut self, q: f32) {
+        self.q = q;
+        self.update();
+    }
+
     fn update(&mut self) {
         // Under Nyquist with room to spare: the cookbook's bilinear warp
         // folds a band asked for at 21 kHz back down into the audible range.

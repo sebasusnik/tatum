@@ -127,6 +127,15 @@ pub enum FastOp {
         param: &'static str,
         value: f32,
     },
+    /// An argument of one node, wherever it stands, named as the node table
+    /// names it (`feedback`, `resonance`), in the node's own units: see
+    /// [`SongEngine::set_node_arg`].
+    NodeArg {
+        place: crate::song_engine::Place,
+        node: usize,
+        arg: &'static str,
+        value: f32,
+    },
     /// A note from the keyboard or a pad, on the instrument a track plays.
     /// Only ever sent as [`Plan::Play`].
     NoteOn {
@@ -426,7 +435,8 @@ impl Known {
                 | midi::Move::TrackPan { track }
                 | midi::Move::NodeWet { track, .. }
                 | midi::Move::TrackSend { track, .. }
-                | midi::Move::NodeParam { track: Some(track), .. } => self.track_alive(track),
+                | midi::Move::NodeParam { track: Some(track), .. }
+                | midi::Move::NodeArg { place: crate::song_engine::Place::Track(track), .. } => self.track_alive(track),
                 _ => true,
             })
     }
@@ -2808,6 +2818,9 @@ pub(crate) fn apply_op(engine: &mut SongEngine, op: FastOp) {
         FastOp::FreezeHold(on) => engine.set_freeze_pad(on),
         FastOp::NodeParam { track, node, param, value } => {
             engine.set_node_param(track, node, param, value);
+        }
+        FastOp::NodeArg { place, node, arg, value } => {
+            engine.set_node_arg(place, node, arg, value);
         }
         FastOp::NoteOn { track, note, velocity } => engine.live_note_on(track, note, velocity),
         FastOp::NoteOff { track, note } => engine.live_note_off(track, note),

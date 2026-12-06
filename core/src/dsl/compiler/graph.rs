@@ -35,27 +35,8 @@ pub(super) fn compile_instrument(inst: &InstrumentDef, samples_per_bar: f32) -> 
     ))
     };
 
-    // First pass: ensure built-in nodes exist
     // "out" and "mix" are always available as implicit nodes
-    let mut has_out = false;
-    let mut has_mix = false;
-
-    for node_def in &inst.nodes {
-        if node_def.alias.as_deref() == Some("out") || node_def.kind == "out" {
-            has_out = true;
-        }
-        if node_def.alias.as_deref() == Some("mix") || node_def.kind == "mix" {
-            has_mix = true;
-        }
-    }
-    for conn in &inst.connections {
-        if conn.to == "out" && !has_out {
-            has_out = true;
-        }
-        if (conn.to == "mix" || conn.from == "mix") && !has_mix {
-            has_mix = true;
-        }
-    }
+    let has_mix = has_implicit_mix(inst);
 
     // Create implicit "mix" node if referenced
     // Which nodes make their own signal and read nothing wired into them.
@@ -227,6 +208,28 @@ pub(super) fn compile_instrument(inst: &InstrumentDef, samples_per_bar: f32) -> 
         .fold(0.0f32, f32::max);
     template.glide_samples = (glide_ms * 0.001 * crate::SAMPLE_RATE) as u32;
     Ok(template)
+}
+
+/// Whether the instrument gets a `mix` node nobody declared, which then
+/// stands first among its nodes.
+fn has_implicit_mix(inst: &InstrumentDef) -> bool {
+    inst.nodes.iter().any(|n| n.alias.as_deref() == Some("mix") || n.kind == "mix")
+        || inst.connections.iter().any(|c| c.to == "mix" || c.from == "mix")
+}
+
+/// Where the node named `alias` stands among the nodes `compile_instrument`
+/// makes, counted as it counts them: an implicit `mix` first, and an
+/// envelope taking two places, itself and then its VCA. For an envelope this
+/// is the envelope, not the VCA its name is wired by.
+pub(super) fn instrument_node_index(inst: &InstrumentDef, alias: &str) -> Option<usize> {
+    let mut at = has_implicit_mix(inst) as usize;
+    for node in &inst.nodes {
+        if node.alias.as_deref() == Some(alias) {
+            return Some(at);
+        }
+        at += if matches!(node.kind.as_str(), "adsr" | "perc") { 2 } else { 1 };
+    }
+    None
 }
 
 /// The waveform word of a source node, with its `width=` for a pulse. A width

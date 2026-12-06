@@ -1,6 +1,7 @@
 //! Changes made while the song plays, without recompiling it: levels, pan,
 //! tempo, patterns, sends, module parameters, notes from outside, groove.
 
+use super::Place;
 use crate::params::ParamId;
 use crate::rng::Rng;
 use crate::SAMPLE_RATE;
@@ -405,6 +406,51 @@ impl SongEngine {
 
     /// A named parameter (`cutoff`, `tilt`, `drive`...) of one node of a
     /// track's insert chain, or of the master chain when `track` is `None`.
+    /// Take an argument of one node, named as the node table names it, to
+    /// `value` over a few milliseconds: a node of a track's chain, a bus's,
+    /// the master's, or of an instrument's graph (every copy of that
+    /// instrument). `wet` is the chain node's own dry/wet. This is where an
+    /// `auto` lane on a node and a knob on one meet. False when there is no
+    /// such node or it has no such argument; nothing is touched then.
+    pub fn set_node_arg(&mut self, place: Place, node: usize, arg: &'static str, value: f32) -> bool {
+        if !value.is_finite() {
+            return false;
+        }
+        let chain = match place {
+            Place::Track(t) => self.tracks.get_mut(t).map(|t| &mut t.insert_fx),
+            Place::Bus(b) => self.buses.get_mut(b).map(|b| &mut b.fx_chain),
+            Place::Master => Some(&mut self.master_fx),
+            Place::Instrument(i) => {
+                let Some(name) = self.instrument_names.get(i) else { return false };
+                let mut moved = false;
+                for (inst, n) in self.instruments.iter_mut().zip(self.instrument_names.iter()) {
+                    if n == name {
+                        moved |= inst.move_arg(node, arg, value);
+                    }
+                }
+                return moved;
+            }
+        };
+        chain.is_some_and(
+            |c| if arg == crate::nodes::WET { c.set_wet(node, value) } else { c.move_arg(node, arg, value) },
+        )
+    }
+
+    /// Every argument a lane or a knob moved, back on its way to what the
+    /// text gives it.
+    pub(super) fn home_node_args(&mut self) {
+        for t in self.tracks.iter_mut() {
+            t.insert_fx.home_args();
+        }
+        for b in self.buses.iter_mut() {
+            b.fx_chain.home_args();
+        }
+        self.master_fx.home_args();
+        for i in self.instruments.iter_mut() {
+            i.home_args();
+        }
+    }
+
     pub fn set_node_param(&mut self, track: Option<usize>, node: usize, param: &str, value: f32) -> bool {
         if !value.is_finite() {
             return false;

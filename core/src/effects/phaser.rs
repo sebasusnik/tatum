@@ -69,6 +69,20 @@ impl Phaser {
         self.phase_inc = hz / SAMPLE_RATE;
     }
 
+    /// How much the notches resonate, 0 to 0.9.
+    pub fn set_feedback(&mut self, feedback: f32) {
+        self.feedback = math::clamp(feedback, 0.0, 0.9);
+    }
+
+    /// How far the sweep goes, 0 to 1.
+    pub fn set_depth(&mut self, depth: f32) {
+        self.depth = math::clamp(depth, 0.0, 1.0);
+    }
+
+    pub fn set_mix(&mut self, mix: f32) {
+        self.mix = math::clamp(mix, 0.0, 1.0);
+    }
+
     pub fn set_bpm(&mut self, bpm: f32) {
         if self.bars > 0.0 {
             self.set_rate(bpm / 60.0 / 4.0 / self.bars);

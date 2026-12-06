@@ -51,7 +51,39 @@ pub enum Move {
         node: usize,
         param: &'static str,
     },
+    /// `bass echo feedback`, `drums comp ratio`, `lead filt resonance`: an
+    /// argument of one named node, in a track's chain, a bus's, the
+    /// master's or an instrument's graph (`dsl::compiler::reach`). `arg` is
+    /// its row of the node table: its name, its range and its unit.
+    NodeArg {
+        place: crate::song_engine::Place,
+        node: usize,
+        arg: &'static crate::nodes::Arg,
+        /// What the text gives it: where the knob rests.
+        written: f32,
+    },
     Tempo,
+}
+
+/// The travel of a knob on a node's argument, written with no range: all
+/// the argument takes, geometrically for a frequency.
+fn arg_span(arg: &crate::nodes::Arg) -> Span {
+    Span::two(arg.min, arg.max, arg.doc.starts_with("Hz") && arg.min > 0.0)
+}
+
+/// A node's argument, as [`crate::dsl::compiler::reach`] finds it, in the
+/// engine `names` describes.
+fn resolve_arg(song: &Song, names: &Names, target: &str) -> Option<Move> {
+    use crate::dsl::compiler::ReachPlace;
+    use crate::song_engine::Place;
+    let r = crate::dsl::compiler::reach::reach(song, target).ok()??;
+    let place = match r.reach.place {
+        ReachPlace::Master => Place::Master,
+        ReachPlace::Bus(b) => Place::Bus(b),
+        ReachPlace::Track => Place::Track(names.tracks.iter().position(|t| *t == r.reach.owner)?),
+        ReachPlace::Instrument => Place::Instrument(names.instruments.iter().position(|i| *i == r.reach.owner)?),
+    };
+    Some(Move::NodeArg { place, node: r.reach.node, arg: r.arg, written: r.written })
 }
 
 /// The parameters a knob can reach on a chain node: the ones `auto master`
@@ -208,6 +240,10 @@ impl Knob {
                     let &(_, lo, hi, log) = node_param(param)?;
                     inverse(lo, hi, log)
                 }
+                Move::NodeArg { arg, .. } => {
+                    let span = arg_span(arg);
+                    inverse(span.points[0], span.points[1], span.log)
+                }
                 _ => None,
             },
         }?;
@@ -250,6 +286,7 @@ fn rest_value(m: &Move, written: Option<f32>) -> Option<f32> {
         Move::ReverbMix | Move::DelayMix => written.unwrap_or(1.0),
         Move::ReverbFreeze => 0.0,
         Move::NodeParam { .. } => written?,
+        Move::NodeArg { written: w, .. } => written.unwrap_or(*w),
         Move::Tempo => return None,
     })
 }
@@ -851,6 +888,10 @@ fn sibling_home(names: &Names, t: usize) -> Option<u8> {
 pub fn resolve(song: &Song, names: &Names, target: &str) -> Vec<Move> {
     let words: Vec<&str> = target.split('.').collect();
     let mut out = Vec::new();
+    if let Some(m) = resolve_arg(song, names, target) {
+        out.push(m);
+        return out;
+    }
     let track = |name: &str| names.tracks.iter().position(|t| t == name);
     match words.as_slice() {
         ["reverb_mix"] => out.push(Move::ReverbMix),
@@ -1007,6 +1048,9 @@ fn node_text_value(params: &[Param], param: &str) -> Option<f32> {
 /// forgets what it was turned to when this changes: the text was edited on
 /// purpose, and the edit should be what plays.
 pub fn text_value(song: &Song, target: &str) -> Option<f32> {
+    if let Ok(Some(r)) = crate::dsl::compiler::reach::reach(song, target) {
+        return Some(r.written);
+    }
     let words: Vec<&str> = target.split('.').collect();
     match words.as_slice() {
         [t, "level"] => song.tracks.iter().find(|d| &d.name == t)?.level,
@@ -1046,6 +1090,18 @@ pub fn text_value(song: &Song, target: &str) -> Option<f32> {
 pub fn knob_span(song: &Song, target: &str, range: &[RangeEnd]) -> Result<Span, String> {
     if !(2..=3).contains(&range.len()) {
         return Err(String::from("a knob's range has two ends, or three with the middle at half travel"));
+    }
+    // An argument of a node: each end in the argument's own unit, inside
+    // what the node takes.
+    if let Ok(Some(r)) = crate::dsl::compiler::reach::reach(song, target) {
+        let mut points = [0.0f32; 3];
+        for (i, e) in range.iter().enumerate() {
+            points[i] = crate::dsl::compiler::reach::value_of(&r.kind, r.arg, e.value, e.unit.as_deref())?;
+        }
+        if range.len() == 2 {
+            points[2] = points[1];
+        }
+        return Ok(Span { points, len: range.len(), log: arg_span(r.arg).log });
     }
     let words: Vec<&str> = target.split('.').collect();
     let spec = match words.as_slice() {
@@ -1181,6 +1237,7 @@ fn scaled(m: &Move, value: u8, span: Option<Span>) -> f32 {
             let &(_, lo, hi, log) = node_param(param).expect("a known node parameter");
             Span::two(lo, hi, log).at(x)
         }
+        Move::NodeArg { arg, .. } => arg_span(arg).at(x),
         // `tatum check` wants a range on a tempo knob; with none it spans
         // the tempos music is usually played at.
         Move::Tempo => Span::two(60.0, 180.0, false).at(x),
@@ -1206,6 +1263,7 @@ fn op(m: &Move, v: f32) -> FastOp {
         Move::ReverbFreeze => FastOp::ReverbFreeze(v >= 0.5),
         Move::TrackSend { track, reverb } => FastOp::TrackSend { track, reverb, amount: v },
         Move::NodeParam { track, node, param } => FastOp::NodeParam { track, node, param, value: v },
+        Move::NodeArg { place, node, arg, .. } => FastOp::NodeArg { place, node, arg: arg.name, value: v },
         Move::Tempo => FastOp::Tempo(v),
     }
 }
@@ -1249,6 +1307,13 @@ fn reading(m: &Move, v: f32) -> String {
             format!("{} ({:.0}%)", near, v * 100.0)
         }
         Move::NodeParam { .. } => format!("{:.2}", v),
+        Move::NodeArg { arg, .. } => match crate::dsl::compiler::reach::unit_of(arg) {
+            Some("Hz") => params::write_amount(v, params::Unit::Hz),
+            Some("dB") => format!("{:+.1} dB", v),
+            Some(unit) => format!("{:.3} {}", v, unit),
+            None if arg.min >= -1.0 && arg.max <= 1.0 => percent(v),
+            None => format!("{:.2}", v),
+        },
         Move::Tempo => format!("{:.1} bpm", v),
         Move::ReverbFreeze => String::from(if v >= 0.5 { "frozen" } else { "off" }),
     }

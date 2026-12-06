@@ -50,6 +50,7 @@ impl Parser {
             let continues = matches!(
                 self.peek(),
                 Token::Number(_)
+                    | Token::Quantity(_, _)
                     | Token::Rest
                     | Token::Ident(_)
                     | Token::Level
@@ -62,13 +63,16 @@ impl Parser {
                 break;
             }
             target = alloc::format!("{}.{}", target, part);
-            if matches!(self.peek(), Token::Number(_) | Token::Rest) {
+            if matches!(self.peek(), Token::Number(_) | Token::Quantity(_, _) | Token::Rest) {
                 break;
             }
         }
 
-        // Parse keyframes: val > val [> val]
+        // Parse keyframes: val > val [> val], each with its unit if it has
+        // one (`800hz`, `60%`, `-6db`): what it is a unit of is the
+        // compiler's to say, which knows what the lane moves.
         let mut keyframes = Vec::new();
+        let mut units = Vec::new();
 
         // Handle negative first value
         let negative = if matches!(self.peek(), Token::Rest) {
@@ -77,8 +81,9 @@ impl Parser {
         } else {
             false
         };
-        if let Some(v) = self.expect_number() {
+        if let Some((v, unit)) = self.keyframe() {
             keyframes.push(if negative { -v } else { v });
+            units.push(unit);
         }
 
         // Parse additional keyframes: > val
@@ -95,8 +100,9 @@ impl Parser {
             } else {
                 false
             };
-            if let Some(v) = self.expect_number() {
+            if let Some((v, unit)) = self.keyframe() {
                 keyframes.push(if negative { -v } else { v });
+                units.push(unit);
             } else {
                 break;
             }
@@ -149,8 +155,17 @@ impl Parser {
         }
 
         if !keyframes.is_empty() {
-            automations.push(AutomationDef { target, keyframes, over });
+            automations.push(AutomationDef { target, keyframes, units, line: Line(line), over });
         }
+    }
+
+    /// A keyframe: a number, with the unit written against it if any.
+    fn keyframe(&mut self) -> Option<(f32, Option<String>)> {
+        if let Token::Quantity(n, unit) = self.peek().clone() {
+            self.advance();
+            return Some((n, Some(unit)));
+        }
+        self.expect_number().map(|n| (n, None))
     }
 
     // ── Arrange ──

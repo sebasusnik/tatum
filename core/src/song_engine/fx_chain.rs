@@ -4,6 +4,7 @@
 use alloc::vec::Vec;
 
 use crate::graph::node::{ChainStep, NodeKind, NodeSpec};
+use crate::graph::reach::{ArgMoves, ARG_STEP};
 
 /// How far a wet moves in a sample: across its whole travel in 10 ms.
 const WET_STEP: f32 = 1.0 / (0.010 * crate::SAMPLE_RATE);
@@ -66,6 +67,13 @@ pub(super) struct FxChain {
     /// a line still empty, and the sound arrived in it as a step.
     /// 0 for every other kind of node, always.
     arming: Vec<u32>,
+    /// Each node's spec with its arguments where a lane or a knob has them
+    /// now. `steps` stays what was written: that is what `keep` compares.
+    live: Vec<NodeSpec>,
+    /// The arguments on their way somewhere: see `move_arg`.
+    moves: ArgMoves,
+    /// Samples since the moves last stepped.
+    since: usize,
 }
 
 impl FxChain {
@@ -82,7 +90,58 @@ impl FxChain {
         let late = nodes.iter().zip(&wet).map(|(n, w)| if n.is_late() && *w > 0.0 { 1.0 } else { 0.0 }).collect();
         let rested = alloc::vec![0; nodes.len()];
         let arming = alloc::vec![0; nodes.len()];
-        Self { nodes, steps: steps.to_vec(), target: wet.clone(), wet, bypassed, late, rested, arming }
+        let live = steps.iter().map(|s| s.spec).collect();
+        let moves = ArgMoves::for_nodes(steps.len());
+        Self {
+            nodes,
+            steps: steps.to_vec(),
+            target: wet.clone(),
+            wet,
+            bypassed,
+            late,
+            rested,
+            arming,
+            live,
+            moves,
+            since: 0,
+        }
+    }
+
+    /// Take `arg` of the node at `idx` to `value`, over a few milliseconds
+    /// (`graph::reach`): what an `auto` lane and a knob both do to an
+    /// argument of a chain node. False if there is no such node, or it has
+    /// no such argument: nothing is touched then.
+    pub(super) fn move_arg(&mut self, idx: usize, arg: &'static str, value: f32) -> bool {
+        let (Some(spec), Some(node)) = (self.live.get_mut(idx), self.nodes.get_mut(idx)) else { return false };
+        let Some(from) = spec.arg(arg) else { return false };
+        // With no room left to keep a move in (there always is: see
+        // `MAX_NODE_ARGS`), the value is set as it comes.
+        if !self.moves.aim(idx, arg, value, || from) {
+            if let Some(slot) = spec.arg_slot(arg) {
+                *slot = value;
+            }
+            node.set_arg(spec, arg);
+        }
+        true
+    }
+
+    /// Every argument that was moved, back on its way to what is written.
+    pub(super) fn home_args(&mut self) {
+        self.moves.home();
+    }
+
+    /// One step of every argument on its way, onto its node.
+    #[inline(never)]
+    fn step_args(&mut self) {
+        let (live, nodes) = (&mut self.live, &mut self.nodes);
+        self.moves.step(|idx, arg, value| {
+            if let (Some(spec), Some(node)) = (live.get_mut(idx), nodes.get_mut(idx)) {
+                if let Some(slot) = spec.arg_slot(arg) {
+                    *slot = value;
+                }
+                node.set_arg(spec, arg);
+            }
+        });
     }
 
     /// Set one node's dry/wet by position. Returns false if there is no such
@@ -108,6 +167,13 @@ impl FxChain {
     pub(super) fn process_stereo(&mut self, l: f32, r: f32) -> (f32, f32) {
         let mut vl = l;
         let mut vr = r;
+        if self.moves.any() {
+            self.since += 1;
+            if self.since >= ARG_STEP {
+                self.since = 0;
+                self.step_args();
+            }
+        }
         for (i, node) in self.nodes.iter_mut().enumerate() {
             let target = self.target[i];
             if target <= 0.0 {

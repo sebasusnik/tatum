@@ -110,6 +110,10 @@ impl Formant {
         self.phase_inc = hz / SAMPLE_RATE;
     }
 
+    pub fn set_mix(&mut self, mix: f32) {
+        self.mix = math::clamp(mix, 0.0, 1.0);
+    }
+
     pub fn set_bpm(&mut self, bpm: f32) {
         if self.bars > 0.0 {
             self.set_rate(bpm / 60.0 / 4.0 / self.bars);

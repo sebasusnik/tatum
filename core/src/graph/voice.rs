@@ -1,4 +1,5 @@
 extern crate alloc;
+use crate::graph::reach::{ArgMoves, ARG_STEP};
 use alloc::boxed::Box;
 
 use crate::graph::{GraphTemplate, MAX_GRAPH_NODES};
@@ -523,6 +524,10 @@ pub struct Instrument {
     /// The song's tempo, for the nodes whose sweep is written in bars; 0
     /// until somebody says, and they keep the rate they were built with.
     bpm: f32,
+    /// Arguments of its nodes on their way somewhere: see [`Self::move_arg`].
+    moves: ArgMoves,
+    /// Samples rendered since the moves last stepped.
+    since: usize,
 }
 
 impl Instrument {
@@ -540,6 +545,7 @@ impl Instrument {
             v.allocate(&template);
         }
         let node_bufs_r = template.runs_stereo().then(|| Box::new([[0.0; BLOCK_SIZE]; MAX_GRAPH_NODES]));
+        let moves = ArgMoves::for_nodes(template.node_count as usize);
         Self {
             template,
             voices,
@@ -555,7 +561,43 @@ impl Instrument {
             clock: 0,
             beat: BarClock::new(),
             bpm: 0.0,
+            moves,
+            since: 0,
         }
+    }
+
+    /// Take `arg` of node `node` to `value` over a few milliseconds
+    /// ([`crate::graph::reach`]), in the template every note from here on
+    /// is made from and in the voices sounding now. False if there is no
+    /// such node or it has no such argument: nothing is touched then.
+    pub fn move_arg(&mut self, node: usize, arg: &'static str, value: f32) -> bool {
+        if node >= self.template.node_count as usize {
+            return false;
+        }
+        let Some(from) = self.template.specs[node].arg(arg) else { return false };
+        if !self.moves.aim(node, arg, value, || from) {
+            self.put_arg(node, arg, value);
+        }
+        true
+    }
+
+    /// `arg` of `node` at `value` now: in the template, and in every voice.
+    fn put_arg(&mut self, node: usize, arg: &'static str, value: f32) {
+        let Some(spec) = self.template.specs.get_mut(node) else { return };
+        if let Some(slot) = spec.arg_slot(arg) {
+            *slot = value;
+        }
+        let spec = *spec;
+        for voice in self.voices.iter_mut().filter(|v| v.active) {
+            if let Some(n) = voice.nodes.get_mut(node).and_then(|n| n.as_deref_mut()) {
+                n.set_arg(&spec, arg);
+            }
+        }
+    }
+
+    /// Every argument that was moved, back on its way to what is written.
+    pub fn home_args(&mut self) {
+        self.moves.home();
     }
 
     /// True once for every sample a note was struck on, a slide not counted.
@@ -897,6 +939,16 @@ impl Instrument {
             self.side[..len].fill(0.0);
         }
 
+        // Arguments on their way move a step every `ARG_STEP` samples,
+        // counted across blocks. Each voice is run through the block alone,
+        // so each is handed the values at those samples as it gets there
+        // (`at_step`), and the moves themselves step once the voices are done.
+        let moving = self.moves.any();
+        let first_step = (ARG_STEP - self.since % ARG_STEP) % ARG_STEP;
+        if moving {
+            self.since = (self.since + len) % ARG_STEP;
+        }
+
         let template = &self.template;
         let now = self.clock;
         let beat = self.beat;
@@ -927,6 +979,18 @@ impl Instrument {
             for s in 0..len {
                 if voice.glide_left > 0 {
                     voice.glide(template);
+                }
+                if moving && s >= first_step && (s - first_step).is_multiple_of(ARG_STEP) {
+                    self.moves.at_step((s - first_step) / ARG_STEP, |node, arg, value| {
+                        let (Some(spec), Some(n)) = (template.specs.get(node), voice.nodes.get_mut(node)) else {
+                            return;
+                        };
+                        let mut spec = *spec;
+                        if let (Some(slot), Some(n)) = (spec.arg_slot(arg), n.as_deref_mut()) {
+                            *slot = value;
+                            n.set_arg(&spec, arg);
+                        }
+                    });
                 }
                 match right.as_deref_mut() {
                     Some(right) => {
@@ -1025,6 +1089,19 @@ impl Instrument {
             if voice.all_envelopes_idle(template) {
                 voice.active = false;
                 voice.held = false;
+            }
+        }
+
+        // The steps the voices were handed, taken: the template is where
+        // the next note starts from.
+        if moving && first_step < len {
+            let specs = &mut self.template.specs;
+            for _ in 0..(len - first_step).div_ceil(ARG_STEP) {
+                self.moves.step(|node, arg, value| {
+                    if let Some(slot) = specs.get_mut(node).and_then(|s| s.arg_slot(arg)) {
+                        *slot = value;
+                    }
+                });
             }
         }
     }
