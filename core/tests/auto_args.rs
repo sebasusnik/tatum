@@ -323,6 +323,19 @@ fn a_target_that_is_not_there_is_refused_not_a_panic() {
             }
         }
     }
+    // Far outside what the node takes, from a caller the compiler never saw.
+    for value in [-1.0e9, 1.0e9, -1.0, 1000.0] {
+        for (place, node, arg) in [
+            (Place::Track(0), 0, "feedback"),
+            (Place::Bus(0), 0, "damp"),
+            (Place::Master, 0, "amount"),
+            (Place::Instrument(0), 1, "decay"),
+        ] {
+            assert!(e.set_node_arg(place, node, arg, value), "{place:?} {node} {arg}");
+        }
+        let (out, _) = e.render(1);
+        assert!(out.iter().all(|s| s.is_finite() && s.abs() <= 1.0), "{value}: not a sound");
+    }
     assert!(!e.set_node_arg(Place::Track(0), 0, "resonance", 0.5), "a delay has no resonance");
     assert!(!e.set_node_arg(Place::Track(0), 7, "feedback", 0.5), "there is no eighth node");
     assert!(e.set_node_arg(Place::Track(0), 0, "feedback", 0.5));

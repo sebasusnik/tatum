@@ -254,6 +254,49 @@ impl NodeSpec {
         })
     }
 
+    /// The row of the node table this kind of node reads its arguments by:
+    /// only for the kinds [`Self::arg_slot`] knows.
+    fn table_name(&self) -> Option<&'static str> {
+        Some(match self {
+            NodeSpec::Biquad { .. } => "lowpass",
+            NodeSpec::Ladder { .. } => "ladder",
+            NodeSpec::Svf { .. } => "svf",
+            NodeSpec::Lfo { .. } => "lfo",
+            NodeSpec::Env { .. } => "adsr",
+            NodeSpec::Gain { .. } => "gain",
+            NodeSpec::Pan { .. } => "pan",
+            NodeSpec::Saturator { .. } => "saturate",
+            NodeSpec::Clip { .. } => "clip",
+            NodeSpec::TiltEq { .. } => "tilt",
+            NodeSpec::ThreeBandEq { .. } => "eq",
+            NodeSpec::ParamEq { .. } => "bell",
+            NodeSpec::Compressor { .. } => "compressor",
+            NodeSpec::Glue { .. } => "glue",
+            NodeSpec::Bitcrusher { .. } => "bitcrush",
+            NodeSpec::Chorus { .. } => "chorus",
+            NodeSpec::Delay { .. } => "delay",
+            NodeSpec::Reverb { .. } => "reverb",
+            NodeSpec::Hall { .. } => "hall",
+            NodeSpec::Phaser { .. } => "phaser",
+            NodeSpec::Vowel { .. } => "vowel",
+            NodeSpec::AutoPan { .. } => "autopan",
+            NodeSpec::PanEnv { .. } => "panenv",
+            NodeSpec::AutoWah { .. } => "autowah",
+            _ => return None,
+        })
+    }
+
+    /// `value` held inside what the node table lets `arg` be. A lane's
+    /// keyframes and a knob's range are checked when the song is compiled;
+    /// this is for a value that comes from anywhere else, so that nothing
+    /// asked of a node while it plays is outside what it was built for.
+    pub fn arg_within(&self, arg: &str, value: f32) -> f32 {
+        match self.table_name().and_then(|kind| crate::nodes::arg_at(kind, Some(arg), 0)) {
+            Some(row) => crate::math::clamp(value, row.min, row.max),
+            None => value,
+        }
+    }
+
     /// `arg` as this node has it now.
     pub fn arg(&self, arg: &str) -> Option<f32> {
         let mut spec = *self;

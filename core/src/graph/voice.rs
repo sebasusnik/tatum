@@ -575,6 +575,7 @@ impl Instrument {
             return false;
         }
         let Some(from) = self.template.specs[node].arg(arg) else { return false };
+        let value = self.template.specs[node].arg_within(arg, value);
         if !self.moves.aim(node, arg, value, || from) {
             self.put_arg(node, arg, value);
         }

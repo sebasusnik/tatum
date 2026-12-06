@@ -95,6 +95,29 @@ pub fn targets(song: &Song, track: &str) -> Vec<Target> {
             if !out.iter().any(|t| t.words == words) {
                 out.push(Target { words, doc: format!("the {} in and out", node.kind) });
             }
+            // Every other argument of the node that moves while it plays.
+            for arg in tatum_core::dsl::compiler::reach::movable(&node.kind, &node.params) {
+                let words = format!("{} {} {}", track, label, arg);
+                if !out.iter().any(|t| t.words == words) {
+                    out.push(Target { words, doc: format!("{} of the {} in its chain", arg, node.kind) });
+                }
+            }
+        }
+    }
+    // The named nodes of the instrument it plays: `svf(900hz) as filt`.
+    if let Some(inst) = song.instruments.iter().find(|i| i.name == def.using_instrument) {
+        for node in &inst.nodes {
+            let Some(alias) = &node.alias else { continue };
+            for arg in tatum_core::dsl::compiler::reach::movable(&node.kind, &node.params) {
+                let words = format!("{} {} {}", inst.name, alias, arg);
+                // A track of the instrument's own name with a node of that
+                // name in its chain is what those words reach.
+                let reached = tatum_core::dsl::compiler::reach::reach(song, &words.replace(' ', "."), true);
+                let inside = matches!(reached, Ok(Some(r)) if r.reach.place == tatum_core::dsl::compiler::ReachPlace::Instrument);
+                if inside && !out.iter().any(|t| t.words == words) {
+                    out.push(Target { words, doc: format!("{} of the {} inside {}", arg, node.kind, inst.name) });
+                }
+            }
         }
     }
     out.extend(rest.into_iter().map(|(_, t)| t));

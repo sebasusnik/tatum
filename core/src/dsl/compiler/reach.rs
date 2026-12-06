@@ -42,8 +42,9 @@ struct Found<'a> {
     params: &'a [Param],
 }
 
-/// The arguments of `kind` that can be moved, as the error lists them.
-fn movable(kind: &str, params: &[Param]) -> Vec<&'static str> {
+/// The arguments of a `kind` of node written with `params` that can be
+/// moved, in the table's order: what the error lists and the TUI offers.
+pub fn movable(kind: &str, params: &[Param]) -> Vec<&'static str> {
     let Some(def) = nodes::lookup(kind) else { return Vec::new() };
     let Some(spec) = spec_of(kind, params) else { return Vec::new() };
     let mut names: Vec<&'static str> = Vec::new();

@@ -114,6 +114,7 @@ impl FxChain {
     pub(super) fn move_arg(&mut self, idx: usize, arg: &'static str, value: f32) -> bool {
         let (Some(spec), Some(node)) = (self.live.get_mut(idx), self.nodes.get_mut(idx)) else { return false };
         let Some(from) = spec.arg(arg) else { return false };
+        let value = spec.arg_within(arg, value);
         // With no room left to keep a move in (there always is: see
         // `MAX_NODE_ARGS`), the value is set as it comes.
         if !self.moves.aim(idx, arg, value, || from) {
