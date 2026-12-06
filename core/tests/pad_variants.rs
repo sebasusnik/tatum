@@ -665,3 +665,29 @@ fn a_pattern_a_pad_plays_is_not_unused() {
     let bare = format!("{bare}pattern five {{ E2 - - - }}\n");
     assert!(warned(&bare).iter().any(|m| m.contains("five")), "{:?}", warned(&bare));
 }
+
+/// A loop of bars goes back in time, not back to what the track played when
+/// the loop began: a variant put in, or taken off, while it loops stays so.
+#[test]
+fn a_loop_of_bars_keeps_what_the_pad_chose() {
+    let mut s = Session::new(SONG);
+    s.run(1.2 * BAR, |_, _| {});
+    let g = s.player.generation();
+    s.player.apply(tatum_core::live::Plan::Control { base: g, op: FastOp::LoopIn });
+    s.run(1.6 * BAR, |_, _| {});
+    s.tap(39);
+    assert_eq!(s.plays(), "octave 1");
+    s.player.apply(tatum_core::live::Plan::Control { base: g, op: FastOp::LoopOut { bars: 1 } });
+    // Through three passes of the loop: still the variant, on the loop's steps.
+    let mut seen = Vec::new();
+    s.run(4.5 * BAR, |_, e| {
+        if !seen.contains(&plays(e)) {
+            seen.push(plays(e));
+        }
+    });
+    assert_eq!(seen, ["octave 1"]);
+    assert_eq!(s.engine().track_note(0), Some(48));
+    s.tap(39);
+    s.run(6.5 * BAR, |_, _| {});
+    assert_eq!((s.plays().as_str(), s.engine().track_note(0)), ("low", Some(36)));
+}
