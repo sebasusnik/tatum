@@ -120,11 +120,12 @@ fn sound_json(state: &State) -> String {
                         continue;
                     }
                     seen.push(a.name);
+                    let (min, max) = sound::arg_range(n, a);
                     args.push(format!(
                         "{{\"name\":{},\"min\":{},\"max\":{},\"default\":{},\"whole\":{},\"unit\":{},\"doc\":{},\"value\":{}}}",
                         json_str(a.name),
-                        json_num(a.min),
-                        json_num(a.max),
+                        json_num(min),
+                        json_num(max),
                         json_num(a.default),
                         a.whole,
                         json_str(sound::arg_unit(a)),

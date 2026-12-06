@@ -75,7 +75,16 @@ pub struct Envelope {
     /// What the attack, the decay and the release are each multiplied by on
     /// their way to a rate: 1, unless [`Self::stretch`] said otherwise.
     stretch: [f32; 3],
+    /// The time ports have had their say for this note: see [`Self::swing`].
+    swung: bool,
+    /// What is left to the top of an attack too slow for the level itself
+    /// to be stepped; 0 for any other.
+    attack_rest: f32,
 }
+
+/// How far a time port can take a stage, in octaves either way: 16 times as
+/// long or a sixteenth.
+pub const TIME_PORT_OCTAVES: f32 = 4.0;
 
 impl Envelope {
     pub fn new(sample_rate: f32) -> Self {
@@ -91,6 +100,8 @@ impl Envelope {
             decay_coeff: 0.0,
             release_coeff: 0.0,
             stretch: [1.0; 3],
+            swung: false,
+            attack_rest: 0.0,
         };
         env.recalc_rates();
         env
@@ -142,6 +153,24 @@ impl Envelope {
         self.recalc_rates();
     }
 
+    /// What the `attack`, `decay` and `release` ports read as the note
+    /// starts, in octaves of time: 1 makes that stage twice as long, -1 half,
+    /// within [`TIME_PORT_OCTAVES`], on top of whatever the times are set to
+    /// now or later. Only the first call of an envelope's life counts, so
+    /// the note keeps the times it started with.
+    pub fn swing(&mut self, octaves: [f32; 3]) {
+        if self.swung {
+            return;
+        }
+        self.swung = true;
+        for (k, o) in self.stretch.iter_mut().zip(octaves) {
+            if o.is_finite() {
+                *k *= math::pow2(math::clamp(o, -TIME_PORT_OCTAVES, TIME_PORT_OCTAVES));
+            }
+        }
+        self.recalc_rates();
+    }
+
     fn recalc_rates(&mut self) {
         self.attack_coeff = stage_coeff(self.attack * self.stretch[0], self.sample_rate);
         self.decay_coeff = stage_coeff(self.decay * self.stretch[1], self.sample_rate);
@@ -149,6 +178,7 @@ impl Envelope {
     }
 
     pub fn gate_on(&mut self) {
+        self.attack_rest = 0.0;
         self.stage = EnvStage::Attack;
     }
 
@@ -164,10 +194,28 @@ impl Envelope {
                 self.level = 0.0;
             }
             EnvStage::Attack => {
-                // Exponential approach to 1.0
-                self.level = 1.0 - (1.0 - self.level) * self.attack_coeff;
-                if self.level >= 0.999 {
+                // Exponential approach to 1.0. Near the top a float moves
+                // in steps of 6e-8, and an attack slow enough (over some
+                // 33,000 samples of time constant: 5.2 s written at
+                // 44.1 kHz) takes steps smaller than that before it is at
+                // 0.999: the level then stood still under it and the stage
+                // never ended. From where a step moves nothing, what is
+                // left to the top is counted down instead, which has no
+                // floor; an attack that never stands still is the samples
+                // it always was.
+                if self.attack_rest > 0.0 {
+                    self.attack_rest *= self.attack_coeff;
+                    self.level = 1.0 - self.attack_rest;
+                } else {
+                    let next = 1.0 - (1.0 - self.level) * self.attack_coeff;
+                    if next == self.level && next < 0.999 {
+                        self.attack_rest = 1.0 - next;
+                    }
+                    self.level = next;
+                }
+                if self.level >= 0.999 || (self.attack_rest > 0.0 && self.attack_rest <= 0.001) {
                     self.level = 1.0;
+                    self.attack_rest = 0.0;
                     self.stage = EnvStage::Decay;
                 }
             }

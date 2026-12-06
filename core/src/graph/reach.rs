@@ -372,12 +372,9 @@ impl NodeKind {
             (NodeKind::Ladder(m), NodeSpec::Ladder { lfo, .. }, "lfo_depth") => m.lfo_depth = lfo.depth,
             (NodeKind::Svf(m), NodeSpec::Svf { lfo, .. }, "lfo_depth") => m.lfo_depth = lfo.depth,
             (NodeKind::Svf(m), NodeSpec::Svf { morph, bandpass: false, .. }, "morph") => m.morph = morph,
-            (NodeKind::Svf(m), NodeSpec::Svf { ring, .. }, "ring") => {
-                m.filter.set_ring(ring * 0.001);
-                m.filter_r.set_ring(ring * 0.001);
-            }
+            (NodeKind::Svf(m), NodeSpec::Svf { ring, .. }, "ring") => m.set_ring(ring * 0.001),
             (NodeKind::Lfo(l), NodeSpec::Lfo { rate, .. }, "rate") => l.set_rate(rate),
-            (NodeKind::Lfo(l), NodeSpec::Lfo { depth, .. }, "depth") => l.set_depth(depth),
+            (NodeKind::Lfo(l), NodeSpec::Lfo { depth, .. }, "depth") => l.set_swing(depth),
             (NodeKind::BarLfo(l), NodeSpec::Lfo { depth, .. }, "depth") => l.set_depth(depth),
             (NodeKind::Env(e), NodeSpec::Env { a, d, s, r }, "attack" | "decay" | "sustain" | "release") => {
                 e.set_adsr_long(a, d, s, r)

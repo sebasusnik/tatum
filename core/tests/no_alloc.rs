@@ -385,6 +385,91 @@ fn analog_never_allocates() {
     assert!(heard, "rendered silence, so the test proved nothing");
 }
 
+/// The note as a control, an lfo of every shape, depths and a `gain` under
+/// zero, and the ports that are read as a note starts (an envelope's times,
+/// a drum's decay and pitch) or all through it (the `svf`'s ring), a slide
+/// among the notes.
+const SOURCES: &str = r#"
+tempo 128
+instrument acid {
+  osc saw(55, glide=60ms) as a
+  key(1, from=F#2) as note
+  vel(-0.6) as hard
+  rand(0.5) as luck
+  lfo(3, 0.3, shape=tri) as tri
+  lfo(1, -0.5, bars=0.25, shape=saw) as ramp
+  lfo(6, 0.2, shape=square) as gate
+  lfo(9, 0.4, shape=sh) as steps
+  lfo(1, 0.4, bars=0.5, shape=sh) as bars
+  a > svf(700hz, bandpass, ring=30ms) as filt
+  note > filt.cutoff
+  hard > filt.cutoff
+  tri > gain(-1) > filt.cutoff
+  ramp > filt.cutoff
+  steps > filt.cutoff
+  bars > filt.ring
+  luck > filt.ring
+  filt > gain(1) as vol
+  gate > vol.amount
+  vol > adsr(0.005, 0.1, 0.4, 0.1) as amp
+  hard > amp.attack
+  luck > amp.decay
+  note > amp.release
+  amp > out
+}
+instrument kit {
+  kick(F#1) as k
+  hat(decay=60ms) as h
+  snare(F#3) as s
+  clap() as c
+  tom(A2) as t
+  vel(1) as hard
+  rand(0.3) as luck
+  hard > k.decay
+  luck > k.pitch
+  hard > h.decay
+  luck > h.pitch
+  luck > s.decay
+  hard > s.pitch
+  luck > c.decay
+  hard > t.decay
+  luck > t.pitch
+  k > mix
+  h > mix
+  s > mix
+  c > mix
+  t > mix
+  mix > out
+}
+pattern line { F#2 - ~A2 F#2  - C#3 - F#3  F#2:0.4 - - A2  [F#2 C#3] - E2 - }
+pattern hits { C2 - C2:0.5 - C2 - C2:0.3 C2 }
+track bass { play line using acid out > master }
+track drums { play hits using kit out > master }
+"#;
+
+#[test]
+fn control_sources_and_the_ports_read_per_note_never_allocate() {
+    let mut engine = SongEngine::from_source(SOURCES).expect("compiles");
+    engine.start();
+    let mut l = [0.0f32; BLOCK_SIZE];
+    let mut r = [0.0f32; BLOCK_SIZE];
+    for _ in 0..64 {
+        engine.process_block_stereo(&mut l, &mut r);
+    }
+    reset();
+    counting(true);
+    let mut heard = false;
+    for _ in 0..4000 {
+        engine.process_block_stereo(&mut l, &mut r);
+        heard |= l.iter().any(|v| *v != 0.0);
+        assert!(l.iter().chain(r.iter()).all(|v| v.is_finite()));
+    }
+    counting(false);
+    let n = allocs();
+    assert_eq!(n, 0, "the control sources allocated {} times over 4000 blocks", n);
+    assert!(heard, "rendered silence, so the test proved nothing");
+}
+
 /// A voice dropped for a NaN is renewed where it is, and so is the note
 /// after it: neither the guard nor what follows touches the allocator.
 #[test]

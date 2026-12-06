@@ -5,7 +5,7 @@
 //! engine's rate here, and everything is set when the hit starts, the noise's
 //! seed included, so the same hit is always the same samples.
 
-use super::node::{fall_per_sample, NodeSpec};
+use super::node::{drum_port, fall_per_sample, NodeSpec, DRUM_PITCH_FLOOR};
 use crate::primitives::filter::{BiquadFilter, FilterType};
 use crate::rng::Rng;
 use crate::{math, SAMPLE_RATE};
@@ -268,9 +268,29 @@ pub struct HatState {
     mul: f32,
     rng: Rng,
     pub(super) done: bool,
+    swung: bool,
 }
 
 impl HatState {
+    /// What the `decay` and `pitch` ports read as the hit starts, each in
+    /// octaves: the decay that many times as long, the six partials that far
+    /// up or down, still under [`TOP`] of the rate. The level it was
+    /// compiled with stays. Only the first call of a hit counts.
+    pub fn swing(&mut self, decay: f32, pitch: f32) {
+        if core::mem::replace(&mut self.swung, true) {
+            return;
+        }
+        let (k, p) = (drum_port(decay), drum_port(pitch));
+        if k != 1.0 {
+            self.mul = math::pow(self.mul, 1.0 / k);
+        }
+        if p != 1.0 {
+            for inc in self.inc.iter_mut() {
+                *inc = (*inc * p).min(TOP);
+            }
+        }
+    }
+
     pub fn new(spec: &NodeSpec) -> Self {
         Self::build(spec, None)
     }
@@ -315,6 +335,7 @@ impl HatState {
             mul: fall_per_sample(-60.0, decay_ms),
             rng: Rng::new(HAT_SEED),
             done: false,
+            swung: false,
         }
     }
 
@@ -396,9 +417,25 @@ pub struct SnareState {
     drive_norm: f32,
     rng: Rng,
     pub(super) done: bool,
+    swung: bool,
 }
 
 impl SnareState {
+    /// What the `decay` and `pitch` ports read as the hit starts, each in
+    /// octaves: the body and the wires that many times as long, the note
+    /// that far up or down. Only the first call of a hit counts.
+    pub fn swing(&mut self, decay: f32, pitch: f32) {
+        if core::mem::replace(&mut self.swung, true) {
+            return;
+        }
+        let k = drum_port(decay);
+        if k != 1.0 {
+            self.body_mul = math::pow(self.body_mul, 1.0 / k);
+            self.wires_mul = math::pow(self.wires_mul, 1.0 / k);
+        }
+        self.note *= drum_port(pitch).max((DRUM_PITCH_FLOOR / self.note.max(1.0)).min(1.0));
+    }
+
     pub fn new(spec: &NodeSpec) -> Self {
         Self::build(spec, None)
     }
@@ -438,6 +475,7 @@ impl SnareState {
             drive_norm: 1.0 / math::tanh(drive_gain),
             rng: Rng::new(SNARE_SEED),
             done: false,
+            swung: false,
         }
     }
 
@@ -513,9 +551,22 @@ pub struct ClapState {
     band: BiquadFilter,
     rng: Rng,
     pub(super) done: bool,
+    swung: bool,
 }
 
 impl ClapState {
+    /// What the `decay` port reads as the hit starts, in octaves: the tail
+    /// that many times as long. Only the first call of a hit counts.
+    pub fn swing(&mut self, decay: f32) {
+        if core::mem::replace(&mut self.swung, true) {
+            return;
+        }
+        let k = drum_port(decay);
+        if k != 1.0 {
+            self.tail_mul = math::pow(self.tail_mul, 1.0 / k);
+        }
+    }
+
     pub fn new(spec: &NodeSpec) -> Self {
         Self::build(spec, None)
     }
@@ -551,6 +602,7 @@ impl ClapState {
             band: bandpass(band, CLAP_BAND_RES),
             rng: Rng::new(CLAP_SEED),
             done: false,
+            swung: false,
         }
     }
 

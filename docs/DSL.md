@@ -1750,6 +1750,10 @@ the node has, never a plain connection.
 | `rate` | `lfo`, `dust` | octaves on top of its rate: 1.0 twice as fast. One modulator moving another |
 | `draw` | `rand` | a new value each time what comes in rises through zero: a `dust` here gives every impulse its own |
 | `amount` | `gain` | a share on top of the amount: 0.1 is 10% more, -1 silence. Tremolo, or a level that differs per note |
+| `attack`, `decay`, `release` | `adsr` (`perc`: the first two) | octaves of time on top of that stage, read once as the note starts: 1.0 twice as long, -1.0 half |
+| `ring` | `svf` written with `ring=` | octaves of time on top of the ring: 1.0 rings twice as long |
+| `decay` | `kick`, `tom`, `hat`, `snare`, `clap` | octaves of time on top of how long the hit rings, read once as the hit starts |
+| `pitch` | `kick`, `tom`, `hat`, `snare` | octaves on top of the hit's pitch, read once as the hit starts |
 
 An envelope that nothing flows into, wired towards a port, is a control source rather
 than a VCA, so `fenv > gain(2.5) > filt.cutoff` sweeps the filter two and a half octaves
@@ -2005,6 +2009,80 @@ hard > filt.cutoff                       # full velocity opens the filter two oc
 
 A voice's level follows the velocity by itself; `vel()` is for everything else (a
 filter, a pitch, a `gain`'s `amount`). Write it with its parentheses.
+
+**A control that takes its port down.** The depth of `vel`, `lfo`, `wander` and `rand`
+may be under zero, and what comes out is the same curve upside down: `vel(-0.6) >
+filt.cutoff` makes the loudest notes 0.6 of an octave darker, `lfo(2, -0.5)` falls where
+`lfo(2, 0.5)` rises. For anything else, a `gain` under zero on the way to the port turns
+it over: `fenv > gain(-1) > filt.cutoff` closes the filter as the envelope rises. Under
+zero is only for a `gain` all of whose wires head for a port and from which nothing
+gets to `out` along plain wires; on sound, in an instrument or in a chain, it stays an
+error. A `gain` takes no decibels, and a minus on sound nearly always meant some: in an
+instrument the error says what the gain of that many dB is (`gain(0.5)` for -6). A lane or a knob does not reach such a
+`gain`'s `amount` (it runs from 0 up and would turn the signal back); to move the depth,
+put a second `gain` after it and move that one.
+
+**The note as a control: `key()`.** `key(depth, from=note)` puts out the octaves the
+note sits over `from` (negative under it) times `depth`; unset, `from` is middle C (C4).
+
+```
+key(1, from=F#2) > filt.cutoff           # the filter follows the note, octave for octave
+key(0.5, from=F#2) > filt.cutoff         # half as far: higher notes a little duller against their pitch
+key(-1, from=C3) > amp.decay             # each octave up, half the decay
+```
+
+A `cutoff` port counts in octaves, so at depth 1 the cutoff written is what `from` plays
+through and every other note has its filter as far over its own pitch: the same
+brightness up and down the keyboard. It reads the pitch the voice is at, so a `~note`
+slide (`glide=`) carries it along with the oscillators; an oscillator's own `pitch=`,
+what goes into its `pitch` port, and `analog`'s detune are not in it. Into a port that
+is read once (an envelope's times, a drum's), it is the note the voice started on.
+Write it with its parentheses.
+
+**The shapes of an `lfo`.** `shape=` after the rate and the depth, or the word alone:
+
+```
+lfo(2, 0.5)                              # a sine, as it always was
+lfo(2, 0.5, shape=tri)                   # triangle: rises from the middle, like the sine
+lfo(2, 0.5, shape=saw)                   # rises from -depth to depth, then drops
+lfo(2, -0.5, shape=saw)                  # the saw falling: a depth under zero
+lfo(8, 1, shape=square)                  # depth for the first half of the cycle, -depth for the second
+lfo(8, 0.5, shape=sh)                    # sample and hold: one random value a cycle, -depth..depth
+```
+
+They work with `bars=` and `phase=` too (`lfo(1, 1, bars=0.25, shape=saw)` is a ramp a
+beat long, on the beat). A free `sh` draws other values on every note, the same on every
+render; with `bars=` it is one value a cycle of the song, the same for every voice. The
+steps of a `saw`, a `square` and an `sh` are steps: into a `cutoff` they click on a
+resonant filter the way a real one does, and into a `gain`'s `amount` they are a gate
+with a hard edge.
+
+**Times that differ per note: the ports of an envelope.** `adsr` has an `attack`, a
+`decay` and a `release` port, `perc` the first two. Each counts in octaves of time on
+top of what is written, 1.0 twice as long and -1.0 half, held within 4 either way (a
+sixteenth to sixteen times), and is read once, on the first sample of the note:
+
+```
+vel(1) > amp.decay                       # the hardest notes ring twice as long as written, the softest as written
+vel(-1) > amp.attack                     # and come in twice as fast
+rand(0.5) > amp.release                  # each note lets go in its own time, 0.7 to 1.4 times the written one
+key(-0.5, from=C3) > amp.decay           # higher notes shorter, as on a string
+```
+
+Read once means what the source is on that first sample: a `vel`, a `rand`, a `key`, a
+`wander`, an `lfo` with `bars=`, a `square` or an `sh` have a value there; a free sine,
+triangle or an envelope start on zero and move nothing. An `auto` lane or a knob on the
+same time (`auto lead amp decay 80ms > 1s`) sets the written time, for every note; the
+port multiplies it for this one. It is the time written that is multiplied: under
+100 ms, where a stage already lasts longer than written (10 ms plays as 69), the change
+heard is smaller than the octaves say. What `vel()` reads is the note's velocity times
+the track's `velocity` (0.8 unless written), so `:1.0` on a default track is 0.8 of an
+octave through `vel(1)`. A filter's own `ea=`/`ed=` envelope has no ports.
+
+The `svf`'s `ring` port does the same to a ring written with `ring=`, but all through
+the note: a `rand(1)` wired into `ping.ring` gives each ping a ring between half and
+twice the one written, never under 0.5 ms or over 500 ms. Without a `ring=` to set out from it is an
+error.
 
 **Eight voices, not one voice eight times: `analog`.** Two voices struck
 together on one note in this engine are the same samples, and a chord held is eight
@@ -2357,8 +2435,15 @@ rate, and a hat is as loud there as at 44.1 kHz. Each is written with its parent
 is an error that says so. `sounds/node_kit.synth` plays one of each with
 the kick.
 
-A drum node, the kick among them, has no ports: `lfo(4, 0.5) > h.pitch` is an error at
-its line, "'h' is a hat, which has no ports to modulate". It can drive one, at audio
+A drum node has the two ports of a hit, each read once as the hit starts and counted in
+octaves, within 4 either way: `decay`, on how long it rings (a kick's or a tom's hold
+and release together, a hat's decay, a snare's body and wires, a clap's tail), and
+`pitch` (a kick's or a tom's whole sweep, a hat's partials, a snare's note; a clap has
+none). `vel(1) > k.decay` makes the accents of a kick line ring twice as long,
+`rand(0.1) > h.pitch` gives every hat a slightly different metal, `rand(0.6, bias=-1) >
+h.decay` cuts some hats short. A hat keeps the level it was compiled with, so one made
+much longer through the port is as loud at its start and carries more in all. Any other
+port is an error at its line that names these. A drum node can drive a port too, at audio
 rate like any other sound: `hat(decay=300ms) > filt.cutoff`, `snare() > gain(0.5) > a.fm`.
 It is sound and never a control signal, so the same node may go into a port and into
 the mix. It is also its own envelope: a graph that is only `snare() as s`, `s > out`

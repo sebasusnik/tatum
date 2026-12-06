@@ -568,11 +568,12 @@ fn a_dropped_voice_leaves_the_kicks_hit_count_alone() {
     }
 }
 
-/// The kick has no ports, and says so; it can still drive one.
+/// The kick has the ports of a hit and no others, and says so; it can still
+/// drive one.
 #[test]
-fn a_kick_has_no_ports_and_can_feed_one() {
-    let e = error("  kick(A1) as k\n  osc sine(55) as a\n  a > k.pitch\n  k > out");
-    assert!(e.contains("'k' is a kick, which has no ports to modulate"), "{e}");
+fn a_kick_has_only_a_hits_ports_and_can_feed_one() {
+    let e = error("  kick(A1) as k\n  osc sine(55) as a\n  a > k.fm\n  k > out");
+    assert!(e.contains("'k' is a kick, which has no `fm` port (it has decay, pitch)"), "{e}");
     let plain = play(
         graph("  kick(A1) as k\n  osc sine(220) as a\n  a > mix\n  mix > perc(0.001, 0.2) as amp\n  amp > out"),
         57,
@@ -598,11 +599,11 @@ fn a_port_that_does_not_exist_is_an_error_at_its_line() {
     for wire in ["lfo(4, 0.5) > f.resonance", "lfo(4, 0.5) > f resonance"] {
         let e = svf(wire);
         assert!(e.contains("line: 5"), "{wire}: {e}");
-        assert!(e.contains("'f' is a svf, which has no `resonance` port (it has cutoff, morph)"), "{wire}: {e}");
+        assert!(e.contains("'f' is a svf, which has no `resonance` port (it has cutoff, morph, ring)"), "{wire}: {e}");
     }
     // The same line before anything flows into `f`: the order changes nothing.
     let e = error("  osc saw(55) as a\n  svf(800, 0.5) as f\n  lfo(4, 0.5) > f.resonance\n  a > f\n  f > out");
-    assert!(e.contains("line: 5") && e.contains("no `resonance` port (it has cutoff, morph)"), "{e}");
+    assert!(e.contains("line: 5") && e.contains("no `resonance` port (it has cutoff, morph, ring)"), "{e}");
 
     for (wire, node) in [("lfo(4, 0.5) > out.fm", "out"), ("lfo(4, 0.5) > mix.cutoff", "mix")] {
         let e = error(&format!("  osc saw(55) as a\n  a > mix\n  mix > out\n  {wire}"));
