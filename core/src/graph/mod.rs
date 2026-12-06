@@ -606,10 +606,13 @@ impl GraphBuilder {
             }
         });
 
-        let key_mask = self.specs[..node_count as usize]
-            .iter()
-            .enumerate()
-            .fold(0u32, |m, (i, spec)| if matches!(spec, NodeSpec::Key { .. }) { m | 1 << i } else { m });
+        let key_mask = self.specs[..node_count as usize].iter().enumerate().fold(0u32, |m, (i, spec)| {
+            if matches!(spec, NodeSpec::Key { .. }) {
+                m | 1 << i
+            } else {
+                m
+            }
+        });
 
         let tempo_mask = self.specs[..node_count as usize].iter().enumerate().fold(0u32, |m, (i, spec)| {
             if spec.follows_tempo() {

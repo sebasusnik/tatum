@@ -223,7 +223,8 @@ fn a_gain_under_zero_on_sound_is_an_error_that_offers_decibels() {
 
 #[test]
 fn an_lfo_a_wander_and_a_rand_under_zero_are_the_same_curve_upside_down() {
-    for (up, down) in [("lfo(5, 0.5)", "lfo(5, -0.5)"), ("wander(8, 0.5)", "wander(8, -0.5)"), ("rand(0.5)", "rand(-0.5)")]
+    for (up, down) in
+        [("lfo(5, 0.5)", "lfo(5, -0.5)"), ("wander(8, 0.5)", "wander(8, -0.5)"), ("rand(0.5)", "rand(-0.5)")]
     {
         let (a, b) = (control(up, 48, 1.0, 0.5), control(down, 48, 1.0, 0.5));
         assert!(rms(&a) > 0.05, "{up} does not move: {}", rms(&a));
@@ -429,7 +430,8 @@ fn the_shapes_keep_the_songs_bars_too() {
 #[test]
 fn a_shape_that_is_not_one_is_an_error_that_lists_them() {
     for wrong in ["shape=wobble", "shape=pulse", "pulse"] {
-        let e = error(&format!("  osc saw(55) as a\n  a > svf(800) as f\n  lfo(2, 0.5, {wrong}) > f.cutoff\n  f > out"));
+        let e =
+            error(&format!("  osc saw(55) as a\n  a > svf(800) as f\n  lfo(2, 0.5, {wrong}) > f.cutoff\n  f > out"));
         assert!(e.contains("line: 5"), "{wrong}: {e}");
         assert!(e.contains("is not a shape; `shape=` takes sine, tri, saw, square, sh"), "{wrong}: {e}");
     }
@@ -515,7 +517,10 @@ fn a_port_that_reads_zero_leaves_the_node_as_written() {
     same(&decaying(""), &decaying("  vel(0) > amp.decay\n  vel(0) > amp.attack\n"));
     for drum in ["kick(F#1)", "tom(A2)", "hat()", "snare(F#3)", "clap()"] {
         let pitch = if drum == "clap()" { "" } else { "  vel(0) > drum.pitch\n" };
-        same(&format!("  {drum} as drum\n  drum > out"), &format!("  {drum} as drum\n  vel(0) > drum.decay\n{pitch}  drum > out"));
+        same(
+            &format!("  {drum} as drum\n  drum > out"),
+            &format!("  {drum} as drum\n  vel(0) > drum.decay\n{pitch}  drum > out"),
+        );
     }
     let ring = |wire: &str| {
         format!("  noise > svf(1000hz, bandpass, ring=40ms) as f\n{wire}  f > adsr(0.001, 0.1, 1.0, 0.1) as amp\n  amp > out")
@@ -541,7 +546,12 @@ fn the_ports_stay_finite_at_their_ends() {
         }
         for drum in ["kick(F#1)", "tom(A2)", "hat()", "snare(F#3)", "clap()"] {
             let pitch = if drum == "clap()" { "" } else { "  v > drum.pitch\n" };
-            let y = play(&format!("  {drum} as drum\n  vel({depth}) as v\n  v > drum.decay\n{pitch}  drum > out"), 60, 1.0, 0.2);
+            let y = play(
+                &format!("  {drum} as drum\n  vel({depth}) as v\n  v > drum.decay\n{pitch}  drum > out"),
+                60,
+                1.0,
+                0.2,
+            );
             assert!(y.iter().any(|x| *x != 0.0) && y.iter().all(|x| x.abs() <= 1.5), "{drum} at {depth}");
         }
     }
@@ -549,7 +559,11 @@ fn the_ports_stay_finite_at_their_ends() {
 
 #[test]
 fn the_envelope_ports_are_checked_against_the_node() {
-    let adsr = |port: &str| error(&format!("  osc saw(55) as a\n  a > adsr(0.01, 0.1, 0.5, 0.1) as amp\n  vel(1) > amp.{port}\n  amp > out"));
+    let adsr = |port: &str| {
+        error(&format!(
+            "  osc saw(55) as a\n  a > adsr(0.01, 0.1, 0.5, 0.1) as amp\n  vel(1) > amp.{port}\n  amp > out"
+        ))
+    };
     let e = adsr("sustain");
     assert!(e.contains("line: 5") && e.contains("no `sustain` port (it has attack, decay, release)"), "{e}");
     let e = adsr("relase");

@@ -152,7 +152,10 @@ pub(super) fn compile_instrument(inst: &InstrumentDef, samples_per_bar: f32) -> 
         // An envelope's name is its VCA's; its time ports are on the
         // envelope itself, the node made just before.
         let on_envelope = matches!(port, port::ATTACK | port::DECAY | port::RELEASE)
-            && inst.nodes.iter().any(|n| n.alias.as_deref() == Some(&conn.to) && matches!(n.kind.as_str(), "adsr" | "perc"));
+            && inst
+                .nodes
+                .iter()
+                .any(|n| n.alias.as_deref() == Some(&conn.to) && matches!(n.kind.as_str(), "adsr" | "perc"));
         let to_idx = if on_envelope { to_idx - 1 } else { to_idx };
         builder.try_connect_port(from_idx, to_idx, port).map_err(|_| {
             CompileError::at(
@@ -233,11 +236,7 @@ pub(super) fn compile_instrument(inst: &InstrumentDef, samples_per_bar: f32) -> 
 /// was most likely decibels (`gain(-6)` for `gain(-6db)`), and what it would
 /// do instead is flip the polarity, which nobody hears until it cancels
 /// against something.
-fn upside_down_gain(
-    inst: &InstrumentDef,
-    node: &NodeDef,
-    to_port: &[bool],
-) -> Result<Option<NodeDef>, CompileError> {
+fn upside_down_gain(inst: &InstrumentDef, node: &NodeDef, to_port: &[bool]) -> Result<Option<NodeDef>, CompileError> {
     let amount = match (node.kind.as_str(), first_float_param(&node.params)) {
         ("gain", Some(a)) if a < 0.0 => a,
         _ => return Ok(None),
