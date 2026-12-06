@@ -112,12 +112,26 @@ pub enum FastOp {
         on: bool,
     },
     FreezeHold(bool),
-    /// From a variant pad: the track plays this pattern of the engine's (and
-    /// the plan that picks its loops), or with `None` what the text gives
-    /// it again. See [`SongEngine::set_track_variant`].
-    TrackPlay {
+    /// From a `latch` variant pad: what it leaves on the track, the `play`
+    /// put in (`put`) or the transforms added, by its number among the
+    /// track's; `None` takes that kind off. What the track then plays is
+    /// put together on the audio thread when this lands, from everything
+    /// the pads have on it by then. See [`SongEngine::latch_track_variant`].
+    TrackLatch {
         track: usize,
-        variant: Option<(usize, Option<usize>)>,
+        put: bool,
+        id: Option<u16>,
+    },
+    /// From a `hold` variant pad going down (`on`) or coming up: the pad (a
+    /// trigger key with the top bit set), what it puts on the track, and
+    /// the count of its press. See [`SongEngine::hold_track_variant`].
+    TrackHeld {
+        track: usize,
+        pad: u8,
+        put: bool,
+        id: u16,
+        seq: u32,
+        on: bool,
     },
     /// A track's send into the global reverb or delay, 0..1.
     TrackSend {
@@ -560,6 +574,11 @@ pub struct LivePlanner {
     /// then the `play` put in (true) or the transforms added (false) as the
     /// line reads. One of each a track; a pad's own shape again takes it off.
     varied: Vec<(String, bool, String)>,
+    /// The `hold` variant pads down (a trigger key with the top bit set),
+    /// each with the count of its press: the newest wins, here and on the
+    /// engine, whatever order their lines come in.
+    vary_down: Vec<(u8, u32)>,
+    vary_seq: u32,
     /// The tracks soloed from the keyboard, and what was muted before, to put
     /// back when the solo comes off.
     solo: Option<(Vec<String>, Vec<String>)>,
@@ -630,6 +649,8 @@ impl LivePlanner {
             muted: Vec::new(),
             latched: Vec::new(),
             varied: Vec::new(),
+            vary_down: Vec::new(),
+            vary_seq: 0,
             solo: None,
             pads_down: Vec::new(),
             keys_down: Vec::new(),
@@ -826,6 +847,22 @@ impl LivePlanner {
                 }
             }
         }
+        // A `hold` variant pad's press is counted, and its release carries
+        // the count of the press it ends.
+        let holds_variant = latest.is_some_and(|k| {
+            bank.of(&k.controls)
+                .iter()
+                .any(|p| p.note == note && matches!(p.action, midi::PadAction::Vary { latch: false, .. }))
+        });
+        let mut vary_seq = self.vary_down.iter().find(|v| v.0 == line_id).map_or(self.vary_seq, |v| v.1);
+        if holds_variant || !down {
+            self.vary_down.retain(|v| v.0 != line_id);
+        }
+        if holds_variant && down {
+            self.vary_seq += 1;
+            vary_seq = self.vary_seq;
+            self.vary_down.push((line_id, vary_seq));
+        }
         let mut plans = Vec::new();
         // A repeat is the player's, not an engine's: one plan, from the
         // latest mapping.
@@ -886,10 +923,14 @@ impl LivePlanner {
                     midi::PadAction::Toggle { track } | midi::PadAction::Latch { track } if down => {
                         Plan::Control { base, op: FastOp::TrackMute { track, muted: self.muted_now(known, track) } }
                     }
-                    // What the track plays with every pad on it counted, so
-                    // letting go of one falls back to what another latched.
-                    midi::PadAction::Vary { track, latch, .. } if down || !latch => {
-                        Plan::Control { base, op: FastOp::TrackPlay { track, variant: self.variant_now(known, track) } }
+                    // What this pad puts on the track or takes off it, and
+                    // no more: what the track plays is put together where
+                    // it lands, with whatever else has landed by then.
+                    midi::PadAction::Vary { track, shape, latch } if down || !latch => {
+                        let Some(op) = self.vary_op(known, track, shape, latch, line_id, vary_seq, down) else {
+                            continue;
+                        };
+                        Plan::Control { base, op }
                     }
                     _ => continue,
                 };
@@ -947,42 +988,73 @@ impl LivePlanner {
         })
     }
 
-    /// What the variant pads have `track` play right now on `known`'s
-    /// engine: the `play` put in and the transforms added, each from the
-    /// newest pad held down that has one, else from what a `latch` pad
-    /// left. `None`: what the text gives it. Something this engine was not
-    /// compiled with (a line the text has dropped) counts as not there.
-    fn variant_now(&self, known: &Known, track: usize) -> Option<(usize, Option<usize>)> {
+    /// The number `known`'s engine has for what a variant pad puts on a
+    /// track: `None` when it was not compiled with it.
+    fn variant_id(known: &Known, name: &str, put: bool, key: &str) -> Option<u16> {
+        known
+            .variants
+            .iter()
+            .find(|v| v.track == name && (if put { v.play.as_deref() } else { v.with.as_deref() }) == Some(key))
+            .and_then(|v| if put { v.put } else { v.add })
+    }
+
+    /// What one variant pad line asks of `known`'s engine. A `latch`: what
+    /// is latched of its kind on the track now, which is its own shape or,
+    /// hit a second time, nothing. A `hold`: this pad down or up.
+    #[allow(clippy::too_many_arguments)]
+    fn vary_op(
+        &self,
+        known: &Known,
+        track: usize,
+        shape: usize,
+        latch: bool,
+        pad: u8,
+        seq: u32,
+        down: bool,
+    ) -> Option<FastOp> {
         let name = known.tracks.get(track)?;
-        let has = |put: bool, key: &str| {
-            known
-                .variants
-                .iter()
-                .any(|v| v.track == *name && (if put { v.play.as_deref() } else { v.with.as_deref() }) == Some(key))
+        let sh = known.controls.shapes.get(shape)?;
+        let (put, key) = match (&sh.play, &sh.with) {
+            (Some(p), _) => (true, p.as_str()),
+            (None, Some(w)) => (false, w.as_str()),
+            _ => return None,
         };
+        if latch {
+            let on = self.varied.iter().find(|v| v.0 == *name && v.1 == put).map(|v| v.2.as_str());
+            let id = on.and_then(|k| Self::variant_id(known, name, put, k));
+            Some(FastOp::TrackLatch { track, put, id })
+        } else {
+            let id = Self::variant_id(known, name, put, key)?;
+            Some(FastOp::TrackHeld { track, pad, put, id, seq, on: down })
+        }
+    }
+
+    /// What the variant pads have a track play right now, as the planner
+    /// has it: the `play` put in and the transforms added, as the lines
+    /// read, each from the newest `hold` pad down that has one, else from
+    /// what a `latch` pad left. `(None, None)`: what the text gives it.
+    /// Something the latest text has dropped counts as not there.
+    pub fn track_plays(&self, track: &str) -> (Option<String>, Option<String>) {
+        let Some(known) = self.pending.as_ref().or(self.running.as_ref()) else { return (None, None) };
+        let Some(t) = known.tracks.iter().position(|n| n == track) else { return (None, None) };
+        let has = |put: bool, key: &str| Self::variant_id(known, track, put, key).is_some();
         let latched = |put: bool| {
-            self.varied.iter().find(|v| v.0 == *name && v.1 == put).map(|v| v.2.as_str()).filter(|k| has(put, k))
+            self.varied.iter().find(|v| v.0 == track && v.1 == put).map(|v| v.2.as_str()).filter(|k| has(put, k))
         };
         let (mut play, mut with) = (latched(true), latched(false));
         let c = &known.controls;
-        for (list, down) in [(&c.pads, &self.pads_down), (&c.triggers, &self.keys_down)] {
-            for &n in down.iter() {
-                for p in list.iter().filter(|p| p.note == n) {
-                    let midi::PadAction::Vary { track: t, shape, latch: false } = p.action else { continue };
-                    let Some(sh) = c.shapes.get(shape).filter(|_| t == track) else { continue };
-                    play = sh.play.as_deref().or(play);
-                    with = sh.with.as_deref().or(with);
-                }
+        let mut down = self.vary_down.clone();
+        down.sort_by_key(|d| d.1);
+        for (line, _) in down {
+            let list = if line & 0x80 != 0 { &c.triggers } else { &c.pads };
+            for p in list.iter().filter(|p| p.note == line & 0x7f) {
+                let midi::PadAction::Vary { track: on, shape, latch: false } = p.action else { continue };
+                let Some(sh) = c.shapes.get(shape).filter(|_| on == t) else { continue };
+                play = sh.play.as_deref().or(play);
+                with = sh.with.as_deref().or(with);
             }
         }
-        if play.is_none() && with.is_none() {
-            return None;
-        }
-        let v = known
-            .variants
-            .iter()
-            .find(|v| v.track == *name && v.play.as_deref() == play && v.with.as_deref() == with)?;
-        Some((v.pattern_idx, v.plan))
+        (play.map(String::from), with.map(String::from))
     }
 
     /// What the `latch` variant pads have on each track, for the screen:
@@ -1063,11 +1135,19 @@ impl LivePlanner {
         let name = known.tracks.get(track);
         let toggled = name.is_some_and(|n| self.muted.contains(n));
         let latched = name.is_some_and(|n| self.latched.contains(n));
+        // A `hold` pad of the track that is down lets it in past a `latch`
+        // that has it out, as the latch lets it in past the `hold`.
+        let held_in = |list: &[midi::Pad], down: &[u8]| {
+            list.iter()
+                .any(|p| matches!(p.action, midi::PadAction::Hold { track: t } if t == track && down.contains(&p.note)))
+        };
+        let held_in =
+            held_in(&known.controls.pads, &self.pads_down) || held_in(&known.controls.triggers, &self.keys_down);
         let out = |list: &[midi::Pad], down: &[u8]| {
             list.iter().any(|p| match p.action {
                 midi::PadAction::Mute { track: t } => t == track && down.contains(&p.note),
                 midi::PadAction::Hold { track: t } => t == track && !down.contains(&p.note) && !latched,
-                midi::PadAction::Latch { track: t } => t == track && !latched,
+                midi::PadAction::Latch { track: t } => t == track && !latched && !held_in,
                 _ => false,
             })
         };
@@ -1152,9 +1232,20 @@ impl LivePlanner {
                 ops.push(FastOp::TrackMute { track, muted: true });
             }
         }
-        for track in 0..known.tracks.len() {
-            if let Some(variant) = self.variant_now(known, track) {
-                ops.push(FastOp::TrackPlay { track, variant: Some(variant) });
+        // What the variant pads have on each track: what is latched, then
+        // every `hold` pad still down, with the count of its press.
+        for (name, put, key) in &self.varied {
+            let Some(track) = known.tracks.iter().position(|t| t == name) else { continue };
+            if let Some(id) = Self::variant_id(known, name, *put, key) {
+                ops.push(FastOp::TrackLatch { track, put: *put, id: Some(id) });
+            }
+        }
+        for &(line, seq) in &self.vary_down {
+            let list = if line & 0x80 != 0 { &known.controls.triggers } else { &known.controls.pads };
+            for p in list.iter().filter(|p| p.note == line & 0x7f) {
+                if let midi::PadAction::Vary { track, shape, latch: false } = p.action {
+                    ops.extend(self.vary_op(known, track, shape, false, line, seq, true));
+                }
             }
         }
         let down =
@@ -2605,18 +2696,9 @@ impl LivePlayer {
                 applied
             }
             Plan::Control { base, op } => {
-                let target = if self.generation == base {
-                    self.engine.as_deref_mut()
-                } else {
-                    match self.pending.as_mut() {
-                        Some((e, g, _)) if *g == base => Some(e.as_mut()),
-                        _ => None,
-                    }
-                };
-                // A knob: held, so a scene or a restart does not move it back.
-                if let Some(engine) = target {
-                    engine.hold(op);
-                }
+                // Acting now, it is the last word on what it sets.
+                self.supersede(base, &op, 0);
+                self.control(base, op);
                 Applied::Control
             }
             Plan::Play { base, op } => {
@@ -2710,20 +2792,49 @@ impl LivePlayer {
             self.apply_deferred(inner);
             return;
         }
-        // What a track plays, asked twice for one line: the later word takes
-        // the earlier one's place rather than race it there, so two variant
-        // pads hit before a line leave the track on the second.
-        if let Deferred::Control { base, op: FastOp::TrackPlay { track, .. } } = inner {
-            let same = |w: &Deferred| matches!(w, Deferred::Control { base: b, op: FastOp::TrackPlay { track: t, .. } } if *b == base && *t == track);
-            if let Some(slot) = self.waiting.iter_mut().flatten().find(|(when, w)| *when == at && same(w)) {
-                slot.1 = inner;
-                return;
-            }
+        if let Deferred::Control { base, op } = inner {
+            self.supersede(base, &op, at);
         }
         match self.waiting.iter_mut().find(|w| w.is_none()) {
             Some(free) => *free = Some((at, inner)),
             // Full: it acts now rather than not at all.
             None => self.apply_deferred(inner),
+        }
+    }
+
+    /// A value for the engine of generation `base`, the one playing or the
+    /// one queued: applied, and held where a scene or a restart would move
+    /// it back.
+    fn control(&mut self, base: Generation, op: FastOp) {
+        let target = if self.generation == base {
+            self.engine.as_deref_mut()
+        } else {
+            match self.pending.as_mut() {
+                Some((e, g, _)) if *g == base => Some(e.as_mut()),
+                _ => None,
+            }
+        };
+        if let Some(engine) = target {
+            engine.hold(op);
+        }
+    }
+
+    /// A `latch` variant pad is the latest word on what is latched of its
+    /// kind on its track: whatever an earlier hit left waiting for a line
+    /// at or after sample `from` is dropped, so the older hit cannot land
+    /// after the newer one and undo it. One waiting for an earlier line
+    /// stays: it lands first and this one replaces it, as the hand did.
+    fn supersede(&mut self, base: Generation, op: &FastOp, from: u64) {
+        let FastOp::TrackLatch { track, put, .. } = *op else { return };
+        for slot in self.waiting.iter_mut() {
+            let older = matches!(
+                slot,
+                Some((when, Deferred::Control { base: b, op: FastOp::TrackLatch { track: t, put: p, .. } }))
+                    if *when >= from && *b == base && *t == track && *p == put
+            );
+            if older {
+                *slot = None;
+            }
         }
     }
 
@@ -2788,7 +2899,12 @@ impl LivePlayer {
             if let Some((at, inner)) = self.waiting[i] {
                 if at <= self.clock {
                     self.waiting[i] = None;
-                    self.apply_deferred(inner);
+                    // Its line has come: it lands as it is, and what was
+                    // hit after it and waits for a later line stays.
+                    match inner {
+                        Deferred::Control { base, op } => self.control(base, op),
+                        other => self.apply_deferred(other),
+                    }
                 }
             }
         }
@@ -3008,7 +3124,8 @@ pub(crate) fn apply_op(engine: &mut SongEngine, op: FastOp) {
         FastOp::TrackSend { track, reverb, amount } => engine.set_track_send(track, reverb, amount),
         FastOp::TrackMute { track, muted } => engine.set_track_muted(track, muted),
         FastOp::TrackThrow { track, on } => engine.set_track_thrown(track, on),
-        FastOp::TrackPlay { track, variant } => engine.set_track_variant(track, variant),
+        FastOp::TrackLatch { track, put, id } => engine.latch_track_variant(track, put, id),
+        FastOp::TrackHeld { track, pad, put, id, seq, on } => engine.hold_track_variant(track, pad, put, id, seq, on),
         FastOp::FreezeHold(on) => engine.set_freeze_pad(on),
         FastOp::NodeParam { track, node, param, value } => {
             engine.set_node_param(track, node, param, value);

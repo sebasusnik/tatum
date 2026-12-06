@@ -43,6 +43,8 @@ struct Session {
     player: LivePlayer,
     at: usize,
     out: Vec<f32>,
+    /// Samples a turn of `run`; `CHUNK` unless a test only wants the end.
+    chunk: usize,
 }
 
 impl Session {
@@ -52,7 +54,7 @@ impl Session {
         let mut player = LivePlayer::new();
         player.apply(planner.plan(src, player.generation()).unwrap_or_else(|e| panic!("{e:?}")));
         player.start();
-        Self { planner, player, at: 0, out: Vec::new() }
+        Self { planner, player, at: 0, out: Vec::new(), chunk: CHUNK }
     }
 
     fn engine(&self) -> &SongEngine {
@@ -61,11 +63,12 @@ impl Session {
 
     /// Run to sample `to`, a chunk at a time, calling `watch` after each.
     fn run(&mut self, to: f64, mut watch: impl FnMut(usize, &SongEngine)) {
-        let (mut l, mut r) = ([0.0f32; CHUNK], [0.0f32; CHUNK]);
+        let (mut l, mut r) = ([0.0f32; 256], [0.0f32; 256]);
+        let n = self.chunk.min(256);
         while (self.at as f64) < to {
-            self.player.process(&mut l, &mut r);
-            self.out.extend_from_slice(&l);
-            self.at += CHUNK;
+            self.player.process(&mut l[..n], &mut r[..n]);
+            self.out.extend_from_slice(&l[..n]);
+            self.at += n;
             watch(self.at, self.player.engine().unwrap());
             while self.player.take_retired().is_some() {}
         }
@@ -196,6 +199,18 @@ fn the_lines_parse_and_say_what_is_wrong() {
         ("pad 50 > latch fig play five slwo 2", at("track 'fig': unknown transform 'slwo'. Did you mean 'slow'?")),
         ("pad 50 > latch fig plays five", at("midi: `latch fig plays`: unknown word 'plays'. Did you mean 'play'?")),
         ("pad 50 > latch fig five", String::from("hold|latch <track> play <pattern> [<transforms>]")),
+        ("pad 50 > latch fig plya five", at("midi: `latch fig plya`: unknown word 'plya'. Did you mean 'play'?")),
+        (
+            "pad 50 > hold fig play\n  pad 51 > mute fig",
+            at("midi: `hold fig play` needs a pattern after it, like `hold fig play cel5`"),
+        ),
+        ("pad 50 > hold fig play five,\n  pad 51 > mute fig", at("midi: `hold fig play` needs a pattern after it")),
+        (
+            "pad 50 > latch fig ply 2 q=bar\n}\npattern none { }\nmidi {\n  pad 51 > latch fig play none",
+            String::from(
+                "midi: pad 51 > latch fig play none: pattern 'none' has no steps; for silence write rests, like `-*16`",
+            ),
+        ),
         ("pad 50 > latch fig slow 9", String::from("`slow 9`: takes 2 to 4")),
         ("pad 50 > latch fig play five q=1/3", String::from("bar, beat, 1/8, 1/16 or off")),
     ] {
@@ -476,12 +491,29 @@ fn an_index_that_is_not_there_is_refused() {
     let mut e = SongEngine::from_source(SONG).unwrap();
     e.start();
     let written = e.track_pattern(0);
-    for variant in [Some((usize::MAX, None)), Some((9999, None)), Some((0, Some(0))), Some((0, Some(usize::MAX)))] {
-        e.hold(FastOp::TrackPlay { track: 0, variant });
-        assert_eq!((e.track_pattern(0), e.track_variant(0)), (written, None), "{variant:?}");
+    for id in [u16::MAX, 9999, 2] {
+        for put in [true, false] {
+            e.hold(FastOp::TrackLatch { track: 0, put, id: Some(id) });
+            assert_eq!((e.track_pattern(0), e.track_variant(0)), (written, None), "{put} {id}");
+            e.hold(FastOp::TrackHeld { track: 0, pad: 200, put, id, seq: 7, on: true });
+            assert_eq!((e.track_pattern(0), e.track_variant(0)), (written, None), "{put} {id}");
+        }
     }
-    e.hold(FastOp::TrackPlay { track: 99, variant: Some((0, None)) });
-    e.hold(FastOp::TrackPlay { track: usize::MAX, variant: None });
+    // More pads down than the track keeps count of, and tracks that are not there.
+    for pad in 0..40u8 {
+        e.hold(FastOp::TrackHeld {
+            track: 0,
+            pad,
+            put: pad % 2 == 0,
+            id: 9000 + pad as u16,
+            seq: pad as u32,
+            on: true,
+        });
+    }
+    assert_eq!((e.track_pattern(0), e.track_variant(0)), (written, None));
+    e.hold(FastOp::TrackLatch { track: 99, put: true, id: Some(0) });
+    e.hold(FastOp::TrackLatch { track: usize::MAX, put: false, id: None });
+    e.hold(FastOp::TrackHeld { track: usize::MAX, pad: 0, put: true, id: 0, seq: 0, on: false });
     let (mut l, mut r) = ([0.0f32; 512], [0.0f32; 512]);
     for _ in 0..200 {
         e.process_block_stereo(&mut l, &mut r);
@@ -560,7 +592,12 @@ midi {
 fn a_variant_stays_on_across_a_scene_line() {
     let mut e = SongEngine::from_source(SCENES).unwrap();
     e.start();
-    let five = e.variants().iter().find(|v| v.play.as_deref() == Some("five")).map(|v| (v.pattern_idx, v.plan));
+    let (five, id) = e
+        .variants()
+        .iter()
+        .find(|v| v.play.as_deref() == Some("five"))
+        .map(|v| (Some((v.pattern_idx, v.plan)), v.put))
+        .expect("compiled");
     let (mut l, mut r) = ([0.0f32; CHUNK], [0.0f32; CHUNK]);
     let mut run = |e: &mut SongEngine, bars: f64| {
         for _ in 0..(bars * BAR / CHUNK as f64) as usize {
@@ -569,10 +606,10 @@ fn a_variant_stays_on_across_a_scene_line() {
     };
     run(&mut e, 0.5);
     let scene_a = e.track_pattern(0);
-    e.hold(FastOp::TrackPlay { track: 0, variant: five });
+    e.hold(FastOp::TrackLatch { track: 0, put: true, id });
     run(&mut e, 2.0);
     assert_eq!(Some(e.track_pattern(0)), five.map(|f| f.0), "scene b took the variant off");
-    e.hold(FastOp::TrackPlay { track: 0, variant: None });
+    e.hold(FastOp::TrackLatch { track: 0, put: true, id: None });
     let scene_b = e.track_pattern(0);
     assert_ne!(scene_b, scene_a, "let go in scene b, the track plays scene a's pattern");
     run(&mut e, 2.0);
@@ -690,4 +727,288 @@ fn a_loop_of_bars_keeps_what_the_pad_chose() {
     s.tap(39);
     s.run(6.5 * BAR, |_, _| {});
     assert_eq!((s.plays().as_str(), s.engine().track_note(0)), ("low", Some(36)));
+}
+
+/// The planner's and the engine's word on what `fig` plays, in one form.
+fn agree(s: &Session) -> (String, String) {
+    let (play, with) = s.planner.track_plays("fig");
+    let said: Vec<String> = [play, with].into_iter().flatten().collect();
+    (if said.is_empty() { String::from("low") } else { said.join(" + ") }, s.plays())
+}
+
+const GRIDS: &str = r#"
+tempo 120
+module bass voice { cutoff 0.9 sustain 1.0 attack 2ms release 20ms }
+pattern low   { C2 - C2 - C2 - C2 - C2 - C2 - C2 - C2 - }
+pattern five  { E2 - E2 - - E2 - E2 - - E2 - E2 - - E2 - E2 - - }
+pattern three { G2 G2 - G2 G2 - G2 G2 - G2 G2 - }
+track fig   { play low using voice level 0.6 out > master }
+midi {
+    pad 36 > hold fig play five q=1/16
+    pad 37 > latch fig play five q=1/16
+    pad 38 > latch fig play three q=1/16
+    pad 39 > latch fig octave 1
+    pad 40 > latch fig slow 2 q=beat
+    pad 43 > latch fig play three q=bar
+    pad 46 > hold fig play five q=bar
+    pad 47 > latch fig octave 1 q=1/16
+    pad 48 > hold fig slow 2
+    pad 49 > hold fig play three q=beat
+}
+"#;
+
+/// Two pads of one track on different grids. Each lands on its own line with
+/// what that pad asks for, and what the track plays is put together there:
+/// a pad hit earlier for a later line does not undo one hit after it, and
+/// the screen and the engine say the same thing. (Each press used to carry
+/// the track's whole state as it was when hit, and the last to land won.)
+#[test]
+fn pads_on_different_grids_land_as_the_hand_left_them() {
+    let at = |s: &mut Session, bars: f64| s.run(bars * BAR, |_, _| {});
+    // `three` for the bar line, then `five` for the next sixteenth: `five`,
+    // and the bar line does not bring `three` back.
+    let mut s = Session::new(GRIDS);
+    at(&mut s, 1.3);
+    s.tap(43);
+    at(&mut s, 1.52);
+    s.tap(37);
+    let c = s.changes(4.0 * BAR);
+    assert_eq!(c.iter().map(|c| c.1.as_str()).collect::<Vec<_>>(), ["five"], "{c:?}");
+    assert!(on(c[0].0, 1.5 * BAR + STEP), "{c:?}");
+    assert_eq!(agree(&s), (String::from("five"), String::from("five")));
+
+    // `three` for the bar line, an octave for the next sixteenth: the octave
+    // on what plays then, `three` under it from its own line, both to stay.
+    let mut s = Session::new(GRIDS);
+    at(&mut s, 1.3);
+    s.tap(43);
+    at(&mut s, 1.52);
+    s.tap(47);
+    let c = s.changes(4.0 * BAR);
+    assert_eq!(c.iter().map(|c| c.1.as_str()).collect::<Vec<_>>(), ["octave 1", "three + octave 1"], "{c:?}");
+    assert!(on(c[0].0, 1.5 * BAR + STEP) && on(c[1].0, 2.0 * BAR), "{c:?}");
+    assert_eq!(agree(&s).0, "three + octave 1");
+
+    // A `hold` tapped, then a `latch` hit in the same sixteenth: the tap's
+    // release, a division later, lets go of the tap and of nothing else.
+    let mut s = Session::new(GRIDS);
+    at(&mut s, 1.52);
+    s.pad(36, 100);
+    at(&mut s, 1.53);
+    s.pad(36, 0);
+    at(&mut s, 1.54);
+    s.tap(38);
+    at(&mut s, 4.0);
+    assert_eq!(agree(&s), (String::from("three"), String::from("three")));
+
+    // A `hold` for the bar line let go before it (so on for bar 2), and an
+    // unquantized octave latched in bar 2: `five` until bar 3, the octave
+    // through it and after.
+    let mut s = Session::new(GRIDS);
+    at(&mut s, 1.4);
+    s.pad(46, 100);
+    at(&mut s, 1.5);
+    s.pad(46, 0);
+    at(&mut s, 2.5);
+    s.tap(39);
+    assert_eq!(s.plays(), "five + octave 1", "the octave took the held `five` off");
+    let c = s.changes(5.0 * BAR);
+    assert_eq!(c.iter().map(|c| c.1.as_str()).collect::<Vec<_>>(), ["octave 1"], "{c:?}");
+    assert!(on(c[0].0, 3.0 * BAR), "`five` was let go at {c:?}, its line is bar 3");
+
+    // The same `hold` still down, the octave hit before its line: the octave
+    // at once on what plays, `five` from bar 2, the octave still there.
+    let mut s = Session::new(GRIDS);
+    at(&mut s, 1.3);
+    s.pad(46, 100);
+    at(&mut s, 1.5);
+    s.tap(39);
+    assert_eq!(s.plays(), "octave 1", "`five` came in before its bar line");
+    let c = s.changes(3.5 * BAR);
+    assert_eq!(c.iter().map(|c| c.1.as_str()).collect::<Vec<_>>(), ["five + octave 1"], "{c:?}");
+    assert!(on(c[0].0, 2.0 * BAR), "{c:?}");
+    assert_eq!(agree(&s).0, "five + octave 1");
+    s.pad(46, 0);
+    at(&mut s, 5.0);
+    assert_eq!(agree(&s), (String::from("octave 1"), String::from("octave 1")));
+
+    // Two `hold` pads of one kind on different grids: the one pressed last,
+    // whichever line comes first, and the other again when it is let go.
+    let mut s = Session::new(GRIDS);
+    at(&mut s, 1.3);
+    s.pad(46, 100);
+    at(&mut s, 1.6);
+    s.pad(49, 100);
+    at(&mut s, 2.5);
+    assert_eq!(agree(&s), (String::from("three"), String::from("three")));
+    s.pad(49, 0);
+    at(&mut s, 3.5);
+    assert_eq!(agree(&s), (String::from("five"), String::from("five")));
+}
+
+/// Random sessions on pads of every grid: presses, releases, taps, saves
+/// that rebuild the engine, loops of bars. After three quiet bars the
+/// engine plays what the planner (and so the screen) says, every time.
+#[test]
+fn the_planner_and_the_engine_agree_after_any_session() {
+    const PADS: [u8; 10] = [36, 37, 38, 39, 40, 43, 46, 47, 48, 49];
+    let mut disagreed = Vec::new();
+    for round in 0..60u32 {
+        let mut seed = 0x9e37_79b9u32.wrapping_mul(round + 1) | 1;
+        let mut rand = |n: u32| {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            seed % n
+        };
+        let mut s = Session::new(GRIDS);
+        s.chunk = 256;
+        let mut down: Vec<u8> = Vec::new();
+        let mut text = String::from(GRIDS);
+        let mut now = 0.0;
+        for _ in 0..(12 + rand(30)) {
+            // Close together as often as not: within a sixteenth, a beat, a bar.
+            now += [0.004, 0.02, 0.06, 0.25, 0.7, 1.3][rand(6) as usize] * (0.3 + rand(100) as f64 / 100.0);
+            s.run(now * BAR, |_, _| {});
+            let g = s.player.generation();
+            match rand(20) {
+                0 => {
+                    // A save that rebuilds the engine, on the next bar line.
+                    text = if text.contains("unused") {
+                        String::from(GRIDS)
+                    } else {
+                        format!("{GRIDS}pattern unused {{ C3 - - - }}\n")
+                    };
+                    s.save(&text);
+                }
+                1 => s.player.apply(tatum_core::live::Plan::Control { base: g, op: FastOp::LoopIn }).pipe(),
+                2 => {
+                    s.player.apply(tatum_core::live::Plan::Control { base: g, op: FastOp::LoopOut { bars: 1 } }).pipe()
+                }
+                3 => s.player.apply(tatum_core::live::Plan::Control { base: g, op: FastOp::LoopExit }).pipe(),
+                k => {
+                    let pad = PADS[rand(PADS.len() as u32) as usize];
+                    match (k % 3, down.iter().position(|d| *d == pad)) {
+                        (_, Some(i)) => {
+                            down.remove(i);
+                            s.pad(pad, 0);
+                        }
+                        (0, None) => s.tap(pad),
+                        (_, None) => {
+                            down.push(pad);
+                            s.pad(pad, 100);
+                        }
+                    }
+                }
+            }
+        }
+        // Half the rounds end with whatever is held still held.
+        if round % 2 == 0 {
+            for pad in down.drain(..) {
+                s.pad(pad, 0);
+            }
+        }
+        let g = s.player.generation();
+        s.player.apply(tatum_core::live::Plan::Control { base: g, op: FastOp::LoopExit });
+        s.run((now + 3.2) * BAR, |_, _| {});
+        let (planner, engine) = agree(&s);
+        if planner != engine {
+            disagreed.push(format!("round {round}: the planner says {planner}, the engine plays {engine}"));
+        }
+        assert_eq!(s.player.waiting_pads(), 0, "round {round}: something still waits for a line");
+    }
+    assert!(disagreed.is_empty(), "{} of 60 sessions:\n{}", disagreed.len(), disagreed.join("\n"));
+}
+
+/// So a match arm can be a statement.
+trait Pipe {
+    fn pipe(self);
+}
+impl<T> Pipe for T {
+    fn pipe(self) {}
+}
+
+const UNEQUAL: &str = r#"
+tempo 120
+module bass voice { cutoff 0.9 sustain 1.0 attack 2ms release 20ms }
+pattern a    { C2 - C2 - C2 - C2 - C2 - C2 - C2 - C2 - }
+pattern b    { E2 E2 - - G2 G2 - - }
+pattern five { A2 - A2 - - A2 - A2 - - }
+track fig { play a, b using voice level 0.6 out > master }
+midi {
+    pad 36 > hold fig play five
+    pad 37 > latch fig octave 1
+}
+"#;
+
+/// A track whose `play` takes patterns of different lengths in turn goes on
+/// counting its loops while a pad has it play something else, and comes back
+/// where it would be: the same samples as the session nobody touched. (It
+/// used to come back with its loops counted as if all were as long as the
+/// first, 8 steps out for good.) A loop of bars keeps that count too.
+#[test]
+fn a_line_of_unequal_patterns_comes_back_where_it_would_be() {
+    let mut plain = Session::new(UNEQUAL);
+    plain.run(8.0 * BAR, |_, _| {});
+    let mut s = Session::new(UNEQUAL);
+    s.run(2.4 * BAR, |_, _| {});
+    s.pad(36, 100);
+    s.run(2.6 * BAR, |_, _| {});
+    assert_eq!(s.plays(), "five");
+    s.pad(36, 0);
+    s.run(8.0 * BAR, |_, _| {});
+    let from = (4.0 * BAR) as usize;
+    assert!(s.out[from..] == plain.out[from..], "the track came back out of step with itself");
+    // The same through a transform latched over two loops and taken off.
+    let mut s = Session::new(UNEQUAL);
+    s.run(1.1 * BAR, |_, _| {});
+    s.tap(37);
+    s.run(3.9 * BAR, |_, _| {});
+    s.tap(37);
+    s.run(8.0 * BAR, |_, _| {});
+    let from = (5.5 * BAR) as usize;
+    assert!(s.out[from..] == plain.out[from..], "after a transform, out of step");
+
+    // A loop of bars, a pad pressed and let go inside it: every pass of the
+    // loop after that is the pass of the loop nobody touched.
+    let looped = |pad: bool| {
+        let mut s = Session::new(UNEQUAL);
+        // From bar 2, where the line is half way through an `a` it began
+        // on step 24: nothing a division by one length would find.
+        s.run(2.2 * BAR, |_, _| {});
+        let g = s.player.generation();
+        s.player.apply(tatum_core::live::Plan::Control { base: g, op: FastOp::LoopIn });
+        s.run(3.2 * BAR, |_, _| {});
+        s.player.apply(tatum_core::live::Plan::Control { base: g, op: FastOp::LoopOut { bars: 2 } });
+        s.run(4.3 * BAR, |_, _| {});
+        if pad {
+            s.pad(36, 100);
+            s.run(4.6 * BAR, |_, _| {});
+            s.pad(36, 0);
+        }
+        s.run(12.0 * BAR, |_, _| {});
+        s.out
+    };
+    let (touched, untouched) = (looped(true), looped(false));
+    let from = (8.0 * BAR) as usize;
+    assert!(touched[from..] == untouched[from..], "the loop's passes differ after a pad inside it");
+}
+
+/// `hold <track>` and `latch <track>` on one track: either lets it in.
+#[test]
+fn a_hold_lets_a_track_in_past_its_latch() {
+    let rig = SONG.replace("pad 45 > mute floor q=1/16", "pad 45 > hold floor");
+    let mut s = Session::new(&rig);
+    let muted = |s: &Session| s.engine().track_muted(1);
+    assert!(muted(&s));
+    s.pad(45, 100);
+    assert!(!muted(&s), "the `hold` pad is down and the track is still out");
+    s.pad(45, 0);
+    assert!(muted(&s));
+    // Latched in, the `hold` pad coming up does not take it out.
+    s.tap(41);
+    s.run(1.1 * BAR, |_, _| {});
+    s.pad(45, 100);
+    s.pad(45, 0);
+    assert!(!muted(&s));
 }

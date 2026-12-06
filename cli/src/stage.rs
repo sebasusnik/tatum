@@ -127,15 +127,6 @@ impl Stage {
                 }
                 plans = turn.plans;
             }
-            // `pad 47 > perform drop`: the scene, as its key would call it.
-            Act::Pad(note, v) if v > 0 && self.planner.pad_scene(note, false).is_some() => {
-                let scene = self.planner.pad_scene(note, false).unwrap_or_default();
-                return self.act(&Act::Perform(scene));
-            }
-            Act::Key(note, v) if v > 0 && self.planner.pad_scene(note, true).is_some() => {
-                let scene = self.planner.pad_scene(note, true).unwrap_or_default();
-                return self.act(&Act::Perform(scene));
-            }
             Act::Pad(note, v) => {
                 // A `loop` pad: the bars it is held over loop.
                 if self.planner.pad_navigation(note) == Some(PadAction::Loop) {
@@ -163,6 +154,12 @@ impl Stage {
                             if v > 0 {
                                 said = self.planner.latch_reading(note, false).join(", ");
                             }
+                            // `pad 47 > perform drop`: the scene, as its key
+                            // would call it, beside the pad's other lines.
+                            if let Some(scene) = self.planner.pad_scene(note, false).filter(|_| v > 0) {
+                                let scene = self.act(&Act::Perform(scene));
+                                said = if said.is_empty() { scene } else { format!("{}, {}", scene, said) };
+                            }
                         }
                         None if v > 0 => said = format!("pad {} (not mapped)", note),
                         None => {}
@@ -183,6 +180,10 @@ impl Stage {
                             plans = p;
                             if v > 0 {
                                 said = self.planner.latch_reading(note, true).join(", ");
+                            }
+                            if let Some(scene) = self.planner.pad_scene(note, true).filter(|_| v > 0) {
+                                let scene = self.act(&Act::Perform(scene));
+                                said = if said.is_empty() { scene } else { format!("{}, {}", scene, said) };
                             }
                         }
                         None if v > 0 => said = format!("key {} (not mapped)", note),

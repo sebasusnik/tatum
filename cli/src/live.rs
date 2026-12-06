@@ -591,7 +591,7 @@ pub fn run(
                             ui.say(now_s(), &format!("scene {} on bar {}", scene, target + 1), crate::tui::Tone::Info);
                             pending_scene = Some((scene, target));
                         }
-                        continue;
+                        // The pad's other lines, if it has any, act below.
                     }
                     let plans = if pad {
                         planner.pad(note, velocity, generation)

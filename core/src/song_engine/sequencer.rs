@@ -209,6 +209,9 @@ impl SongEngine {
                 continue;
             }
             self.advance_play(ti);
+            if self.tracks[ti].home_live {
+                self.advance_home(ti);
+            }
 
             let pat_idx = self.tracks[ti].pattern_idx;
             if pat_idx >= self.patterns.len() {
@@ -647,6 +650,29 @@ impl SongEngine {
             return;
         }
         t.pattern_idx = pick(plan, t.loop_index, &mut t.rng);
+    }
+
+    /// The same count for the written `play` line of a track a variant pad
+    /// has playing something else: its loops go on, unheard, so the track
+    /// is where it would have been when the pad lets go.
+    fn advance_home(&mut self, ti: usize) {
+        let Some(plan) = self.tracks[ti].written.1.and_then(|pi| self.plays.get(pi)) else { return };
+        let t = &mut self.tracks[ti];
+        let len = |idx: usize| self.patterns.get(idx).map_or(1, |p| p.len().max(1));
+        let (mut start, mut index, mut pattern) = t.home;
+        if t.current_step == 0 || t.current_step < start {
+            start = t.current_step;
+            index = 0;
+        } else if t.current_step - start >= len(pattern) {
+            while t.current_step - start >= len(pattern) {
+                start += len(pattern);
+                index += 1;
+            }
+        } else {
+            return;
+        }
+        pattern = pick(plan, index, &mut t.rng);
+        t.home = (start, index, pattern);
     }
 
     /// Step handler for arp tracks: update the held notes, (re)start the arp,

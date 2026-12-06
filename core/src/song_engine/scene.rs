@@ -91,8 +91,10 @@ impl SongEngine {
                 tp.instrument_idx = inst_idx;
                 tp.pattern_idx = st.pattern_idx;
                 tp.play = st.play;
-                // A variant a pad holds is put back over this by `reassert_held`.
+                // What the variant pads have on the track is put back over
+                // this below.
                 tp.written = (st.pattern_idx, st.play);
+                tp.home_live = false;
                 tp.velocity = st.velocity;
                 tp.level = st.level;
                 tp.gate = st.gate;
@@ -115,6 +117,12 @@ impl SongEngine {
                     tp.heard = tp.target();
                     tp.heard_duck = tp.sidechain_amount.unwrap_or(global_duck);
                 }
+            }
+        }
+
+        for ti in 0..self.tracks.len() {
+            if self.tracks[ti].variant.is_some() {
+                self.retake_play(ti, true);
             }
         }
 

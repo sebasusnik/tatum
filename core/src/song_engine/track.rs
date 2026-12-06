@@ -24,6 +24,20 @@ use super::fx_chain::FxChain;
 /// disagreed was the one nobody had written a file against.
 pub const MAX_TRACK_LEVEL: f32 = 4.0;
 
+/// How many `hold` variant pads one track keeps count of at once.
+pub(super) const MAX_HELD_VARIANTS: usize = 8;
+
+/// A `hold` variant pad that is down: which pad (a trigger key has the top
+/// bit set), whether it puts a `play` in or adds transforms, which one, and
+/// the count of its press, so the newest is known whatever order they land.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct HeldVariant {
+    pub(super) pad: u8,
+    pub(super) put: bool,
+    pub(super) id: u16,
+    pub(super) seq: u32,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct LiveRoll {
     pub(super) note: u8,
@@ -78,8 +92,19 @@ pub(super) struct TrackPlayback {
     /// gives it: a pattern, and the plan that picks its loops if it has one.
     /// `pattern_idx` and `play` are this until a pad says otherwise.
     pub(super) written: (usize, Option<usize>),
-    /// What a variant pad has it play instead, the same pair.
+    /// What the variant pads have it play instead, the same pair: what
+    /// `latch` and `held` below come to, worked out whenever one changes.
     pub(super) variant: Option<(usize, Option<usize>)>,
+    /// What the `latch` pads left on it: the `play` put in, the transforms
+    /// added, each by its number among the track's (`CompiledVariant`).
+    pub(super) latch: [Option<u16>; 2],
+    /// The `hold` variant pads down on it. The newest of each kind wins.
+    pub(super) held: [Option<HeldVariant>; MAX_HELD_VARIANTS],
+    /// Where the written `play` line's loops have got to while a variant
+    /// plays in its place (their start, their count, the pattern of this
+    /// one), kept counting so the track comes back where it would be.
+    pub(super) home: (usize, u64, usize),
+    pub(super) home_live: bool,
     /// A pad has changed what this track plays at least once.
     pub(super) varied: bool,
     /// What it plays has just changed and nothing of the new pattern has

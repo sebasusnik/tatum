@@ -1613,6 +1613,45 @@ master { in > out }
         assert!(by_pad.log.iter().any(|(_, s)| s.contains("scene quiet")), "{:?}", by_pad.log);
     }
 
+    /// A pad with a `perform` line and another line does both: the scene on
+    /// its bar and the latch at once.
+    #[test]
+    fn a_pad_calls_a_scene_and_does_its_other_lines() {
+        let rig = format!(
+            "# set: bars=6\n{RIG}perform loud {{\n  set bass level 0.5\n}}\nperform quiet {{\n  set bass level 0.1\n}}\n\
+             midi {{\n  pad 47 > perform quiet\n  pad 47 > latch bass octave 2\n}}\n"
+        );
+        let (dir, loaded) = set_of(&[rig]);
+        let out = render_set(loaded, &Walk::default(), &parse_script("1.5 pad 47 100\n1.6 pad 47 0\n").unwrap().cues)
+            .expect("renders");
+        let _ = fs::remove_dir_all(&dir);
+        let said: Vec<&str> = out.log.iter().map(|(_, s)| s.as_str()).collect();
+        assert!(said.iter().any(|s| s.contains("scene quiet") && s.contains("bass plays octave 2")), "{said:?}");
+        // Two octaves up from the pad on (far more top against its level), the
+        // scene's level from the bar after.
+        let tilt = |b: usize| top_db(bar(&out.l, b)) - rms_db(bar(&out.l, b));
+        assert!(tilt(3) > tilt(0) + 6.0, "the pad's latch did not land: {:.1} then {:.1}", tilt(0), tilt(3));
+        assert!(rms_db(bar(&out.l, 3)) < rms_db(bar(&out.l, 0)) - 10.0, "the scene did not land");
+    }
+
+    /// `set controls` hears a knob on a track that is out until its `latch`
+    /// pad is hit, with the pad hit.
+    #[test]
+    fn the_controls_audit_hears_a_latched_track() {
+        let rig = format!(
+            "# set: bars=2\n{RIG}pattern hit {{ C3:0.9 - C3:0.9 - }}\n\
+             track zap {{ play hit using low level 0.6 out > master }}\n\
+             midi {{\n  pad 42 > latch zap\n  cc 20 > zap level\n}}\n"
+        );
+        let (dir, loaded) = set_of(&[rig]);
+        let verdicts = crate::controls::audit_step(&loaded[0], 2.0).expect("audits");
+        let _ = fs::remove_dir_all(&dir);
+        let knob = verdicts.iter().find(|v| v.control == "cc 20").expect("the knob is tried");
+        let heard =
+            knob.heard.as_ref().unwrap_or_else(|| panic!("`zap level` changes nothing: the track was never let in"));
+        assert!(heard.1.contains("pad 42"), "{heard:?}");
+    }
+
     /// The set's gain and the gate's probe hear a step as it plays: a track a
     /// `hold` pad keeps out is not in them, whatever its level.
     #[test]

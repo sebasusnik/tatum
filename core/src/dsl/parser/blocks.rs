@@ -1001,7 +1001,14 @@ impl Parser {
         };
         match self.peek_ahead(2) {
             Token::Play => {}
-            Token::Ident(w) if crate::params::levenshtein(w, "play") <= 1 => {
+            // A slip of `play` (`plays`, `plya`), unless it is a transform's
+            // own word (`ply`) or the next mapping on the line (`pad`).
+            Token::Ident(w)
+                if crate::params::levenshtein(w, "play") <= 2
+                    && w != "palindrome"
+                    && !crate::dsl::transform_words::WORDS.contains(&w.as_str())
+                    && !matches!(w.as_str(), "cc" | "pad" | "key" | "keys" | "q") =>
+            {
                 let message = format!("midi: `{} {} {}`: unknown word '{}'. Did you mean 'play'?", verb, track, w, w);
                 self.pos += 2;
                 let at = self.span();
@@ -1017,12 +1024,28 @@ impl Parser {
         let mut variant = PlayVariant { play: None, play_also: Vec::new(), transforms: Vec::new() };
         if matches!(self.peek(), Token::Play) {
             self.advance();
-            variant.play = Some(self.expect_ident().unwrap_or_default());
+            // The pattern is on this line: the next line's first word is
+            // not it.
+            let named = |p: &mut Self| -> Option<String> {
+                if matches!(p.peek(), Token::Ident(_)) {
+                    return p.expect_ident();
+                }
+                let at = p.span();
+                let (line, col) = (at.line, at.col);
+                let message = format!(
+                    "midi: `{} {} play` needs a pattern after it, like `{} {} play cel5`",
+                    verb, track, verb, track
+                );
+                p.errors.push(ParseError { line, col, message });
+                p.recover_to_line_end();
+                None
+            };
+            let Some(first) = named(self) else { return Some(None) };
+            variant.play = Some(first);
             while matches!(self.peek(), Token::Comma) {
                 self.advance();
-                if let Some(pat) = self.expect_ident() {
-                    variant.play_also.push(pat);
-                }
+                let Some(pat) = named(self) else { return Some(None) };
+                variant.play_also.push(pat);
             }
         }
         // `q=1/16` and another mapping on the same line end the transforms.

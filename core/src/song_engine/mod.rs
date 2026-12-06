@@ -80,6 +80,9 @@ pub struct SongEngine {
     /// What the variant pads can have a track play, for whoever resolves a
     /// pad against this engine; the audio thread only takes indices.
     variants: Vec<crate::dsl::compiler::CompiledVariant>,
+    /// The same, as the audio thread reads it: the track, the `play` put in
+    /// and the transforms added by number, the pattern and the plan.
+    variant_at: Vec<(usize, Option<u16>, Option<u16>, usize, Option<usize>)>,
 
     // Playback tracks
     tracks: Vec<TrackPlayback>,

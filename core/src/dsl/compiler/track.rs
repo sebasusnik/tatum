@@ -220,6 +220,20 @@ pub(super) fn compile_variants(
                     .push(CompileError::at(m.line, format!("{}: no pattern named '{}'{}", head(m), p, near(p, known))));
                 continue;
             }
+            // A pattern with no steps has nothing to count the track's place
+            // by: the track would stand still while it is on.
+            let empty = v
+                .play
+                .iter()
+                .chain(v.play_also.iter())
+                .find(|p| patterns.iter().any(|c| &c.name == *p && c.is_empty()));
+            if let Some(p) = empty {
+                errors.push(CompileError::at(
+                    m.line,
+                    format!("{}: pattern '{}' has no steps; for silence write rests, like `-*16`", head(m), p),
+                ));
+                continue;
+            }
             match variant_key(v) {
                 (Some(key), _) if !puts.iter().any(|p| p.1 == key) => puts.push((v, key)),
                 (None, Some(key)) if !adds.iter().any(|a| a.1 == key) => adds.push((v, key)),
@@ -237,8 +251,10 @@ pub(super) fn compile_variants(
             )));
             continue;
         }
-        for put in core::iter::once(None).chain(puts.iter().map(Some)) {
-            for add in core::iter::once(None).chain(adds.iter().map(Some)) {
+        for put in core::iter::once(None).chain(puts.iter().enumerate().map(Some)) {
+            for add in core::iter::once(None).chain(adds.iter().enumerate().map(Some)) {
+                let (put_id, add_id) = (put.map(|p| p.0 as u16), add.map(|a| a.0 as u16));
+                let (put, add) = (put.map(|p| p.1), add.map(|a| a.1));
                 if put.is_none() && add.is_none() {
                     continue;
                 }
@@ -275,6 +291,8 @@ pub(super) fn compile_variants(
                     track: String::from(name),
                     play: put.map(|p| p.1.clone()),
                     with: add.map(|a| a.1.clone()),
+                    put: put_id,
+                    add: add_id,
                     pattern_idx,
                     plan,
                 });

@@ -136,7 +136,8 @@ fn contexts(song: &Song) -> Vec<(String, Vec<Touch>)> {
     }
     for m in &song.midi {
         if let MidiSource::Pad(n) = m.source {
-            if m.target.starts_with("play.") || m.target.starts_with("hold.") {
+            // A voice that is out until its pad is held, or hit: `latch`.
+            if m.target.starts_with("play.") || m.target.starts_with("hold.") || m.target.starts_with("latch.") {
                 out.push((format!("pad {} held", n), vec![Touch::Pad(n)]));
             }
         }

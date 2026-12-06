@@ -139,6 +139,11 @@ pub struct CompiledVariant {
     pub play: Option<String>,
     /// The transforms a pad adds on top, as they read (`slow 2`).
     pub with: Option<String>,
+    /// The same two as numbers, counted per track: what the audio thread is
+    /// told, so that it can put together what the pads have on the track
+    /// when each of them lands rather than when it was hit.
+    pub put: Option<u16>,
+    pub add: Option<u16>,
     pub pattern_idx: usize,
     /// Index into `CompiledSong::plays` when its loops differ.
     pub plan: Option<usize>,
