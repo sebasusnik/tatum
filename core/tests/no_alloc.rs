@@ -1115,3 +1115,82 @@ arrange { a x1 b x1 a x1 b x1 a x1 b x1 }
     assert_eq!(n, 0, "moving arguments allocated {} times over 4000 blocks", n);
     assert!(heard, "rendered silence, so the test proved nothing");
 }
+
+/// A pad that changes what a track plays, and one that latches a track in:
+/// the planner makes the plans on its own thread, and the player applies
+/// them, waits for their lines and plays the other pattern without touching
+/// the allocator. Scene lines and a loop of bars put the variant back.
+#[test]
+fn switching_what_a_track_plays_never_allocates() {
+    use tatum_core::live::{FastOp, LivePlanner, LivePlayer, Plan};
+    let src = r#"
+tempo 140
+module bass voice { cutoff 0.8 sustain 0.8 }
+module beats kit { kick_level 1.0 }
+pattern low   { C2 - C2 - C2 - C2 .. C2 - C2 - C2 - C2 - }
+pattern five  { E2 - E2 - - E2 .. E2 - - E2 - E2 - - E2 - E2 - - }
+pattern beat  { kick: X - - - X - - - X - - - X - - - }
+track fig   { play low every 2 rev using voice level 0.6 out > delay(3/16, 0.4) as echo > master }
+track floor { play beat using kit level 0.8 out > master }
+scene a { track fig { play low using voice } track floor { play beat using kit } }
+scene b { track fig { play five using voice } track floor { play beat using kit } }
+arrange { a x1 b x1 a x1 b x1 a x1 b x1 a x1 b x1 }
+midi {
+    pad 36 > hold fig play five q=1/16
+    pad 37 > latch fig play five, low sometimes 50% rev q=beat
+    pad 38 > latch fig slow 2
+    pad 39 > hold fig octave 1 q=bar
+    pad 40 > latch floor q=bar
+}
+"#;
+    let mut planner = LivePlanner::new();
+    let mut player = LivePlayer::new();
+    player.apply(planner.plan(src, player.generation()).expect("compiles"));
+    player.start();
+    let mut l = [0.0f32; BLOCK_SIZE];
+    let mut r = [0.0f32; BLOCK_SIZE];
+    for _ in 0..64 {
+        player.process(&mut l, &mut r);
+    }
+    // Every press and release there is, planned ahead and kept until the
+    // count is over: a plan owns nothing, but the list of them does.
+    let mut plans: Vec<Vec<Plan>> = Vec::new();
+    for round in 0..6 {
+        for pad in [36u8, 37, 38, 39, 40] {
+            if round % 2 == 0 || pad != 38 {
+                plans.push(planner.pad(pad, 100, player.generation()).expect("mapped"));
+                plans.push(planner.pad(pad, 0, player.generation()).expect("mapped"));
+            }
+        }
+    }
+    plans.reverse();
+    let mut spent: Vec<Vec<Plan>> = Vec::with_capacity(plans.len());
+    let mut varied = 0;
+    let mut heard = false;
+    reset();
+    counting(true);
+    for i in 0..3000 {
+        if i % 37 == 0 {
+            if let Some(mut next) = plans.pop() {
+                for p in next.drain(..) {
+                    player.apply(p);
+                }
+                spent.push(next);
+            }
+        }
+        if i == 900 {
+            player.apply(Plan::Control { base: player.generation(), op: FastOp::LoopIn });
+        }
+        if i == 1100 {
+            player.apply(Plan::Control { base: player.generation(), op: FastOp::LoopOut { bars: 1 } });
+        }
+        player.process(&mut l, &mut r);
+        varied += player.engine().is_some_and(|e| e.track_variant(0).is_some()) as usize;
+        heard |= l.iter().any(|v| *v != 0.0);
+    }
+    counting(false);
+    let n = allocs();
+    assert_eq!(n, 0, "switching what a track plays allocated {} times over 3000 blocks", n);
+    assert!(heard && varied > 300, "no variant was on for long ({varied} blocks), so the test proved nothing");
+    assert!(plans.is_empty(), "not every pad was played");
+}

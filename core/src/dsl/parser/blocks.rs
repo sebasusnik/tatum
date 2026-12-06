@@ -221,7 +221,9 @@ impl Parser {
                 self.recover_to_line_end();
                 continue;
             }
-            if let Some((words, variant)) = self.parse_pad_variant(source) {
+            if let Some(read) = self.parse_pad_variant(source) {
+                // `None`: one that is wrong, and has said how.
+                let Some((words, variant)) = read else { continue };
                 let quantize = self.parse_pad_quantize(source, &words);
                 block.push(MidiMapDef {
                     source,
@@ -972,8 +974,9 @@ impl Parser {
     /// changes what a track plays, in the words of a track's `play` line.
     /// `None`, with nothing read, when the line is not one: `hold riser` and
     /// `latch riser` alone are the track in and out. The words come back as
-    /// the line reads, for the screen.
-    fn parse_pad_variant(&mut self, source: MidiSource) -> Option<(Vec<String>, PlayVariant)> {
+    /// the line reads, for the screen; `Some(None)` is a line that was meant
+    /// as one and is wrong, with the error already said.
+    fn parse_pad_variant(&mut self, source: MidiSource) -> Option<Option<(Vec<String>, PlayVariant)>> {
         if !matches!(source, MidiSource::Pad(_) | MidiSource::Key(_)) {
             return None;
         }
@@ -982,9 +985,24 @@ impl Parser {
             _ => return None,
         };
         let Token::Ident(track) = self.peek_ahead(1).clone() else { return None };
-        let transform = |w: &str| w == "palindrome" || crate::dsl::transform_words::WORDS.contains(&w);
+        // A transform, or a word near enough to one to be a typo of it,
+        // which `parse_transform` names.
+        let transform = |w: &str| {
+            w == "palindrome"
+                || crate::dsl::transform_words::WORDS.contains(&w)
+                || crate::dsl::transform_words::closest(w).is_some()
+        };
         match self.peek_ahead(2) {
             Token::Play => {}
+            Token::Ident(w) if crate::params::levenshtein(w, "play") <= 1 => {
+                let message = format!("midi: `{} {} {}`: unknown word '{}'. Did you mean 'play'?", verb, track, w, w);
+                self.pos += 2;
+                let at = self.span();
+                let (line, col) = (at.line, at.col);
+                self.errors.push(ParseError { line, col, message });
+                self.recover_to_line_end();
+                return Some(None);
+            }
             Token::Ident(w) if transform(w) => {}
             _ => return None,
         }
@@ -1008,6 +1026,9 @@ impl Parser {
                 None => break,
             }
         }
+        if variant.play.is_none() && variant.transforms.is_empty() {
+            return Some(None);
+        }
         let said = crate::dsl::compiler::transform::describe(
             variant.play.as_deref().unwrap_or(""),
             &variant.play_also,
@@ -1018,7 +1039,7 @@ impl Parser {
             words.push(String::from("play"));
         }
         words.extend(said.split_whitespace().map(String::from));
-        Some((words, variant))
+        Some(Some((words, variant)))
     }
 
     /// `guard` after a knob's target and range.
