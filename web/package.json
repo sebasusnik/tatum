@@ -6,10 +6,13 @@
   "scripts": {
     "engine": "node scripts/copy-engine.mjs",
     "dev": "npm run engine && vite",
+    "designer": "npm run engine && vite --open /designer.html",
     "build": "npm run engine && tsc --noEmit && vite build",
+    "test": "node --experimental-strip-types --test test/*.test.mjs",
     "preview": "vite preview"
   },
   "dependencies": {
+    "@fontsource-variable/archivo": "^6.0.0",
     "@tatum/engine": "file:../wasm/js",
     "solid-js": "^1.9.17"
   },
