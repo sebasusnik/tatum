@@ -71,12 +71,15 @@ bar, and kept as a rig that `tatum watch` plays by itself. The page is in Spanis
   own kick in a comment, `# @bombo kick(...)`. A build puts it in `dist/`, so do
   not publish one made with a loop you want to keep.
 - `texto.ts` writes the source the engine gets, and the one that is saved;
-  `conexiones.ts` is what can move what, as wires in that source; `perillas.ts` is names, words, variants, and
+  `conexiones.ts` is what can move what, as wires in that source; `pedidos.ts`
+  reads a change asked for in words; `perillas.ts` is names, words, variants, and
   how a knob of the keyboard moves the screen without a jump. `motor.ts` is the
   state over the engine. `npm test` covers all but the last with the real engine.
 - `servidor.ts` is part of the dev server only, and answers only its own page:
   it saves a rig in a new numbered file (`local/guardados`, or `TATUM_GUARDADOS`
-  in `.env.local`).
+  in `.env.local`), and sends a request in words that is not a simple one to
+  Claude Code on this machine, with its own login, no tools and a fixed shape of
+  answer. Without Claude Code the simple ones still work.
 
 The knobs are controllers 74 71 76 77 93 18 19 16, the first eight of a KeyLab
 Essential mk3; the ninth and the faders hold the amount of a connection. Pads 1

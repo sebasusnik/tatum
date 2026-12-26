@@ -4,6 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { CC_CONEXION, DESTINOS, FUENTES } from "../src/designer/conexiones.ts";
+import { aplicar, leerSolo, revisar } from "../src/designer/pedidos.ts";
 import { IDS, MAX, PERILLAS, enEscala, enPalabras, iguales, seguir, variantes } from "../src/designer/perillas.ts";
 import { CC_NIVEL, PAD_ENTRA, PAD_VOZ, estadoDe, textoGuardado, textoVivo } from "../src/designer/texto.ts";
 import { EDITABLES, VOCES, voz } from "../src/designer/voces.ts";
@@ -149,6 +150,36 @@ test("the variants differ from the sound they start at", () => {
       for (const v of vs) assert.ok(!iguales(v.sonido, base), v.nombre);
     }
   }
+});
+
+test("plain words are read here; anything else is left for who understands it", () => {
+  const r = leerSolo("Más oscuro y un poco más sucio");
+  assert.ok(r.propuestas[1].cambios.brillo < 0 && r.propuestas[1].cambios.suciedad > 0);
+  assert.ok(leerSolo("menos eco").propuestas[1].cambios.espacio < 0);
+  assert.equal(leerSolo("más oscuro, pero que no pierda golpe"), null);
+  assert.equal(leerSolo("que la velocity abra el filtro"), null);
+});
+
+test("an answer is kept to what the page can do, and put on the sound", () => {
+  const r = revisar({
+    resumen: "x",
+    propuestas: [
+      {
+        nombre: "Claro",
+        cambios: [{ perilla: "brillo", cuanto: 9999 }, { perilla: "volar", cuanto: 5 }],
+        conexiones: [
+          { fuente: "golpe", destino: "suciedad", cuanto: 50, control: true },
+          { fuente: "golpe", destino: "luna", cuanto: 50, control: true },
+        ],
+      },
+      { nombre: "Nada", cambios: [], conexiones: [] },
+    ],
+  });
+  assert.equal(r.propuestas.length, 1);
+  const { sonido, conexiones } = aplicar(voz("bajo").original, voz("bajo").conexiones, r.propuestas[0], [17, 73]);
+  assert.equal(sonido.brillo, MAX);
+  assert.deepEqual(conexiones[1], { id: 1, fuente: "golpe", destino: "suciedad", cuanto: 64, control: 73 });
+  assert.throws(() => revisar({ otra: "cosa" }));
 });
 
 test("a position reads as words", () => {
