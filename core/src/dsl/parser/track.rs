@@ -43,13 +43,14 @@ impl Parser {
             sidechain: new.sidechain.or(old.sidechain),
             sidechain_source: new.sidechain_source.or_else(|| old.sidechain_source.clone()),
             arp: new.arp.or_else(|| old.arp.clone()),
+            choke: new.choke.or_else(|| old.choke.clone()),
         }
     }
 
     /// One transform after `play <pattern>`, or `None` at the first word that
     /// is not one -- the track's next option. A word that looks like a
     /// misspelt transform is an error that says which one.
-    fn parse_transform(&mut self, track: &str) -> Option<Transform> {
+    pub(super) fn parse_transform(&mut self, track: &str) -> Option<Transform> {
         let Token::Ident(word) = self.peek().clone() else { return None };
         let (line, col) = {
             let at = self.span();
@@ -209,6 +210,7 @@ impl Parser {
             sidechain_source: None,
             sidechain: None,
             arp: None,
+            choke: None,
         };
 
         loop {
@@ -302,13 +304,17 @@ impl Parser {
                     self.advance();
                     track.arp = self.parse_arp_clause();
                 }
+                Token::Ident(ref word) if word == "choke" => {
+                    self.advance();
+                    track.choke = self.expect_ident();
+                }
                 other => {
                     let sp = self.span();
                     let (l, c) = (sp.line, sp.col);
                     self.errors.push(ParseError {
                         line: l, col: c,
                         message: format!(
-                            "track '{}': unexpected {} (a track takes play, using, level, pan, gate, velocity, delay_send, reverb_send, sidechain, arp or `out > ...`)",
+                            "track '{}': unexpected {} (a track takes play, using, level, pan, gate, velocity, delay_send, reverb_send, sidechain, arp, choke or `out > ...`)",
                             track.name, describe_token(&other)
                         ),
                     });

@@ -88,6 +88,10 @@ impl Parser {
     //     pad 36 > kick kick       a pad hits one drum of a track
     //     pad 40 > play drone C2   a pad plays a note on a track while held
     //     pad 41 > hold riser      a track sounds only while the pad is held
+    //     pad 42 > latch riser     in on one hit, out on the next
+    //     pad 37 > latch fig play cel3    a track plays another pattern, or
+    //     pad 39 > hold fig slow 2        its own transformed, held or latched
+    //     pad 47 > perform drop    a performance scene, as its key calls it
     //     pad 38 > repeat 1/16     a beat repeat on the output while held
     // }
 
@@ -221,6 +225,21 @@ impl Parser {
                 self.recover_to_line_end();
                 continue;
             }
+            if let Some(read) = self.parse_pad_variant(source) {
+                // `None`: one that is wrong, and has said how.
+                let Some((words, variant)) = read else { continue };
+                let quantize = self.parse_pad_quantize(source, &words);
+                block.push(MidiMapDef {
+                    source,
+                    target: words.join("."),
+                    range: None,
+                    quantize,
+                    guard: false,
+                    variant: Some(variant),
+                    line,
+                });
+                continue;
+            }
             // The target runs to the end of the line, in the words `auto`
             // takes. The start of another mapping ends it, so several can
             // share a line.
@@ -285,7 +304,7 @@ impl Parser {
             let range = if matches!(source, MidiSource::Cc(_)) { self.parse_knob_range() } else { None };
             let guard = matches!(source, MidiSource::Cc(_)) && self.parse_guard();
             let quantize = self.parse_pad_quantize(source, &words);
-            block.push(MidiMapDef { source, target: words.join("."), range, quantize, guard, line });
+            block.push(MidiMapDef { source, target: words.join("."), range, quantize, guard, variant: None, line });
         }
         self.expect(&Token::RBrace);
         maps.retain(|m| !block.iter().any(|b| b.source == m.source));
@@ -471,8 +490,15 @@ impl Parser {
         }
         let range = self.parse_knob_range();
         let guard = self.parse_guard();
-        let map =
-            MidiMapDef { source: MidiSource::Cc(cc), target: words.join("."), range, quantize: None, guard, line };
+        let map = MidiMapDef {
+            source: MidiSource::Cc(cc),
+            target: words.join("."),
+            range,
+            quantize: None,
+            guard,
+            variant: None,
+            line,
+        };
         Some(SceneKnob { hands, map })
     }
 
@@ -947,6 +973,105 @@ impl Parser {
         self.expect(&Token::RBrace);
     }
 
+    /// `hold fig play cel5`, `latch fig slow 2`: a pad or a trigger key that
+    /// changes what a track plays, in the words of a track's `play` line.
+    /// `None`, with nothing read, when the line is not one: `hold riser` and
+    /// `latch riser` alone are the track in and out. The words come back as
+    /// the line reads, for the screen; `Some(None)` is a line that was meant
+    /// as one and is wrong, with the error already said.
+    fn parse_pad_variant(&mut self, source: MidiSource) -> Option<Option<(Vec<String>, PlayVariant)>> {
+        if !matches!(source, MidiSource::Pad(_) | MidiSource::Key(_)) {
+            return None;
+        }
+        let verb = match self.peek() {
+            Token::Ident(w) if w == "hold" || w == "latch" => w.clone(),
+            _ => return None,
+        };
+        let Token::Ident(track) = self.peek_ahead(1).clone() else { return None };
+        // A transform, or a word near enough to one to be a typo of it,
+        // which `parse_transform` names.
+        // The start of another mapping on the same line is neither.
+        let transform = |w: &str| {
+            if matches!(w, "cc" | "pad" | "key" | "keys" | "q") {
+                return false;
+            }
+            w == "palindrome"
+                || crate::dsl::transform_words::WORDS.contains(&w)
+                || crate::dsl::transform_words::closest(w).is_some()
+        };
+        match self.peek_ahead(2) {
+            Token::Play => {}
+            // A slip of `play` (`plays`, `plya`), unless it is a transform's
+            // own word (`ply`) or the next mapping on the line (`pad`).
+            Token::Ident(w)
+                if crate::params::levenshtein(w, "play") <= 2
+                    && w != "palindrome"
+                    && !crate::dsl::transform_words::WORDS.contains(&w.as_str())
+                    && !matches!(w.as_str(), "cc" | "pad" | "key" | "keys" | "q") =>
+            {
+                let message = format!("midi: `{} {} {}`: unknown word '{}'. Did you mean 'play'?", verb, track, w, w);
+                self.pos += 2;
+                let at = self.span();
+                let (line, col) = (at.line, at.col);
+                self.errors.push(ParseError { line, col, message });
+                self.recover_to_line_end();
+                return Some(None);
+            }
+            Token::Ident(w) if transform(w) => {}
+            _ => return None,
+        }
+        self.pos += 2;
+        let mut variant = PlayVariant { play: None, play_also: Vec::new(), transforms: Vec::new() };
+        if matches!(self.peek(), Token::Play) {
+            self.advance();
+            // The pattern is on this line: the next line's first word is
+            // not it.
+            let named = |p: &mut Self| -> Option<String> {
+                if matches!(p.peek(), Token::Ident(_)) {
+                    return p.expect_ident();
+                }
+                let at = p.span();
+                let (line, col) = (at.line, at.col);
+                let message = format!(
+                    "midi: `{} {} play` needs a pattern after it, like `{} {} play cel5`",
+                    verb, track, verb, track
+                );
+                p.errors.push(ParseError { line, col, message });
+                p.recover_to_line_end();
+                None
+            };
+            let Some(first) = named(self) else { return Some(None) };
+            variant.play = Some(first);
+            while matches!(self.peek(), Token::Comma) {
+                self.advance();
+                let Some(pat) = named(self) else { return Some(None) };
+                variant.play_also.push(pat);
+            }
+        }
+        // `q=1/16` and another mapping on the same line end the transforms.
+        while !matches!((self.peek(), self.peek_ahead(1)), (Token::Ident(w), Token::Eq | Token::Number(_)) if w == "q" || w == "cc" || w == "pad" || w == "key")
+        {
+            match self.parse_transform(&track) {
+                Some(t) => variant.transforms.push(t),
+                None => break,
+            }
+        }
+        if variant.play.is_none() && variant.transforms.is_empty() {
+            return Some(None);
+        }
+        let said = crate::dsl::compiler::transform::describe(
+            variant.play.as_deref().unwrap_or(""),
+            &variant.play_also,
+            &variant.transforms,
+        );
+        let mut words = Vec::from([verb, track]);
+        if variant.play.is_some() {
+            words.push(String::from("play"));
+        }
+        words.extend(said.split_whitespace().map(String::from));
+        Some(Some((words, variant)))
+    }
+
     /// `guard` after a knob's target and range.
     fn parse_guard(&mut self) -> bool {
         let guard = matches!(self.peek(), Token::Ident(w) if w == "guard");
@@ -984,10 +1109,22 @@ impl Parser {
             err(self, String::from("midi: q= quantizes a pad or a trigger key; a knob or the keys act at once"));
         } else if matches!(
             first,
-            Some("repeat" | "next" | "prev" | "step" | "tapestop" | "gate" | "crush" | "scream" | "cut" | "sweep")
+            Some(
+                "repeat"
+                    | "next"
+                    | "prev"
+                    | "step"
+                    | "tapestop"
+                    | "gate"
+                    | "crush"
+                    | "scream"
+                    | "cut"
+                    | "sweep"
+                    | "perform"
+            )
         ) {
             err(self, format!(
-                "midi: `{}` keeps its own time (a repeat waits for its division, a set move for the phrase, an effect acts at once); it takes no q=",
+                "midi: `{}` keeps its own time (a repeat waits for its division, a set move for the phrase, a scene for the bar `keyboard {{ quantize }}` gives, an effect acts at once); it takes no q=",
                 first.unwrap_or_default()
             ));
         }

@@ -496,7 +496,7 @@ pub const BASS_PARAMS: &[ParamSpec] = &[
         Range::Unit,
         0.433677,
         BASS_CUTOFF,
-        "Ladder filter cutoff, exponential 20Hz..20kHz (0.25 ≈ 110Hz, 0.5 ≈ 630Hz, 0.75 ≈ 3.5kHz)"
+        "Ladder filter cutoff, exponential 20Hz..20kHz (0.25 ≈ 110Hz, 0.5 ≈ 630Hz, 0.75 ≈ 3.5kHz); from 10kHz (0.9) up it opens faster than written, wide open at the top"
     ),
     spec!(
         "cutoff_env",
@@ -584,6 +584,13 @@ pub const BASS_PARAMS: &[ParamSpec] = &[
         "Vibrato depth, up to half a semitone"
     ),
     spec!("vel_env", ParamId::Bass(BassParam::VelEnv), Range::Unit, 0.0, "Velocity scales filter envelope depth"),
+    spec!(
+        "analog",
+        ParamId::Bass(BassParam::Analog),
+        Range::Unit,
+        0.0,
+        "Analog looseness, 0 none: each of the three oscillators up to 4 cents off the note (so two of them up to 8 apart), their drift reaching up to 6 cents, the cutoff wandering up to 3% and the level 0.5 dB, each note's attack, decay (5%) and level (0.4 dB) its own -- all at 100%, in proportion below. 25% is a well-kept instrument"
+    ),
 ];
 
 // ── FM ──
@@ -710,6 +717,20 @@ pub const FM_PARAMS: &[ParamSpec] = &[
         OP_RATIO,
         "Frequency ratio, linear 0.5..16.0 (ratio = 0.5 + v*15.5: 0.032 = 1.0, 0.097 = 2.0, 0.161 = 3.0)"
     ),
+    spec!(
+        "analog",
+        ParamId::Fm(FmParam::Analog),
+        Range::Unit,
+        0.0,
+        "Analog looseness, 0 none, and small on an FM voice: each of the eight voices up to 5 cents off, each operator 1.5 cents off its ratio and 0.3 dB off its level, envelope times 10% apart voice to voice and 5% note to note, level 0.8 dB apart and wandering 0.5 dB -- all at 100%, in proportion below"
+    ),
+    spec!(
+        "spread",
+        ParamId::Fm(FmParam::Spread),
+        Range::Unit,
+        0.0,
+        "How far across the field a chord's notes sit, 0 all in the middle: always as far left as right, two notes a pair, a third in the middle, each further pair further out (at 100%: 40%, 70%, all the way); one note alone is in the middle, and a chord sits the same way every time it is struck. The mono sum of the voices is what it is without it, and under 120 Hz the side falls away and never puts a note on the other side. Changed while notes sound, it is for the notes to come: the change moves no note that sounds. (A note joining a chord can: the one the new count leaves no place for, the middle note of three when a fourth comes, moves to its place over 50 ms)"
+    ),
 ];
 
 // ── Keys ──
@@ -782,6 +803,20 @@ pub const KEYS_PARAMS: &[ParamSpec] = &[
         Range::Unit,
         0.0,
         "Vibrato depth, up to half a semitone"
+    ),
+    spec!(
+        "analog",
+        ParamId::Keys(KeysParam::Analog),
+        Range::Unit,
+        0.0,
+        "Analog looseness, 0 none: the eight voices up to 18 cents off the note and each other, their cutoff 8% and resonance 0.04 apart, envelope times 10%, level 0.8 dB; oscillators start anywhere in their cycle and drift up to 6 cents; cutoff (3%) and level (0.5 dB) wander; each note's attack, decay (5%) and level (0.4 dB) its own -- all at 100%, in proportion below. 25% is a well-kept polysynth, 60% a tired one"
+    ),
+    spec!(
+        "spread",
+        ParamId::Keys(KeysParam::Spread),
+        Range::Unit,
+        0.0,
+        "How far across the field a chord's notes sit, 0 all in the middle: always as far left as right, two notes a pair, a third in the middle, each further pair further out (at 100%: 40%, 70%, all the way); one note alone is in the middle, and a chord sits the same way every time it is struck. The mono sum of the voices is what it is without it, and under 120 Hz the side falls away and never puts a note on the other side. Changed while notes sound, it is for the notes to come: the change moves no note that sounds. (A note joining a chord can: the one the new count leaves no place for, the middle note of three when a fourth comes, moves to its place over 50 ms). Not in `voice_mode unison`, which pans its eight voices by itself"
     ),
 ];
 
@@ -955,6 +990,12 @@ pub const TRACK_OPTIONS: &[TrackOption] = &[
         range: "up | down | updown | off, rate=4|8|16|32, gate=0.1..1, octaves=1..4",
         default: "none",
         doc: "Arpeggiate the held notes; a scene can add, change or turn it off",
+    },
+    TrackOption {
+        name: "choke",
+        range: "the name of a track that plays an `instrument`",
+        default: "none",
+        doc: "Every note of this track fades out, in 4 ms, what that track is sounding: a closed hat cutting an open one. Both play an `instrument`; top-level tracks only",
     },
     TrackOption {
         name: "out",

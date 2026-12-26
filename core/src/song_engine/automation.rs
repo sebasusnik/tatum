@@ -9,7 +9,8 @@
 //! holds its last value for as long as the text keeps looping.
 
 use super::track::MAX_TRACK_LEVEL;
-use super::SongEngine;
+use super::{Place, SongEngine};
+use crate::dsl::compiler::{Reach, ReachPlace};
 
 /// The longest name in the parameter registry is 13 bytes; this leaves room.
 /// `inline_name_holds_every_registry_param` keeps that true as params are added.
@@ -79,14 +80,38 @@ pub(super) enum AutoTarget {
         track_idx: usize,
         node_idx: usize,
     },
+    /// An argument of one node, anywhere: `<owner> <node> <argument>`,
+    /// found against the text when the song was compiled.
+    NodeArg {
+        place: Place,
+        node: usize,
+        arg: &'static str,
+    },
     ReverbMix,
     DelayMix,
     ReverbFreeze,
 }
 
 impl SongEngine {
+    /// Where a lane on an argument of a node lands in this engine. The node
+    /// and the argument were found when the song was compiled; only the
+    /// track or the instrument is still a name, looked up here, once, when
+    /// the lane starts.
+    fn resolve_reach(&self, reach: &Reach) -> Option<AutoTarget> {
+        let place = match reach.place {
+            ReachPlace::Master => Place::Master,
+            ReachPlace::Bus(b) => Place::Bus(b),
+            ReachPlace::Track => Place::Track(self.track_names.iter().position(|n| *n == reach.owner)?),
+            ReachPlace::Instrument => Place::Instrument(self.instrument_names.iter().position(|n| *n == reach.owner)?),
+        };
+        Some(AutoTarget::NodeArg { place, node: reach.node, arg: reach.arg })
+    }
+
     /// Resolve an automation target string to an AutoTarget.
-    pub(super) fn resolve_auto_target(&self, target: &str) -> Option<AutoTarget> {
+    pub(super) fn resolve_auto_target(&self, target: &str, reach: Option<&Reach>) -> Option<AutoTarget> {
+        if let Some(reach) = reach {
+            return self.resolve_reach(reach);
+        }
         match target {
             "reverb_mix" => Some(AutoTarget::ReverbMix),
             "reverb_freeze" => Some(AutoTarget::ReverbFreeze),
@@ -153,17 +178,34 @@ impl SongEngine {
         let mut active = core::mem::take(&mut self.active_automations);
         active.clear();
         for lane in 0..self.lanes.len() {
-            if let Some(target) = self.resolve_auto_target(&self.lanes[lane].target) {
+            let l = &self.lanes[lane];
+            if let Some(target) = self.resolve_auto_target(&l.target, l.reach.as_ref()) {
                 active.push(ActiveAutomation { target, source: LaneSource::Top { lane } });
             }
         }
         self.active_automations = active;
+        self.put_node_lanes();
+    }
+
+    /// Every lane on an argument of a node, at the value it has where the
+    /// song is, with no slide: called where lanes start (a scene, the top
+    /// of the song, a jump to a bar). The block that follows is played by
+    /// the tracks before the lanes are next read, so without this it played
+    /// the node as written, or on its way there, and the lane's value came
+    /// some 70 ms late: a burst under a gain held at nothing.
+    pub(super) fn put_node_lanes(&mut self) {
+        self.run_lanes(true);
     }
 
     /// Automation, evaluated once per block. It used to run in `advance_step`,
     /// which meant a sweep moved in sixteenth-note stairs: eight jumps a second
     /// on a resonant filter, which is heard as steps rather than a sweep.
     pub(super) fn apply_automation(&mut self) {
+        self.run_lanes(false);
+    }
+
+    /// `starting`: only the lanes on node arguments, set at once.
+    fn run_lanes(&mut self, starting: bool) {
         if self.active_automations.is_empty() {
             return;
         }
@@ -188,6 +230,9 @@ impl SongEngine {
         let lanes = core::mem::take(&mut self.active_automations);
         for auto_lane in &lanes {
             if self.holds_auto(&auto_lane.target) {
+                continue;
+            }
+            if starting && !matches!(auto_lane.target, AutoTarget::NodeArg { .. }) {
                 continue;
             }
             let (keyframes, progress) = match auto_lane.source {
@@ -234,6 +279,12 @@ impl SongEngine {
                     if *track_idx < self.tracks.len() {
                         self.tracks[*track_idx].level = value.clamp(0.0, MAX_TRACK_LEVEL);
                     }
+                }
+                AutoTarget::NodeArg { place, node, arg } if starting => {
+                    self.put_node_arg(*place, *node, arg, value);
+                }
+                AutoTarget::NodeArg { place, node, arg } => {
+                    self.set_node_arg(*place, *node, arg, value);
                 }
                 AutoTarget::ReverbMix => self.reverb_wet_level = value,
                 AutoTarget::ReverbFreeze => {

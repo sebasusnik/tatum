@@ -10,6 +10,10 @@ use alloc::format;
 
 use super::ast::{Song, Step, TrackDef, ModuleDef, NoteRef};
 
+/// `ring=` on a filter that is not the bandpass: the peak gain, in dB, from
+/// which `check` says so.
+const SVF_RING_WARN_DB: f32 = 24.0;
+
 /// One design warning with a stable code, what was found and what to do.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Lint {
@@ -145,9 +149,14 @@ fn midi_name(m: u8) -> String {
     format!("{}{}", N[(m % 12) as usize], m as i16 / 12 - 1)
 }
 
-/// How much chorus reaches a track: the module's own, plus any `chorus()` in
-/// its chain. `keys` in a non-poly voice mode is exempt — its chorus is inert.
-fn chorus_amount(song: &Song, track: &TrackDef, m: &ModuleDef) -> f32 {
+/// The chorus that reaches a track: the module's own, and any `chorus()` in
+/// its chain, each as its mix and how far it detunes its copy (the node's
+/// `rate=` and `depth=` set that; the module's is the default). Of those with
+/// enough mix to be heard, the one that detunes most, and of equals the one
+/// with most mix. `keys` in a non-poly voice mode is exempt — its chorus is
+/// inert.
+fn chorus_amount(song: &Song, track: &TrackDef, m: &ModuleDef) -> Option<(f32, f32, bool)> {
+    use crate::effects::chorus::{depth_samples, detune_ratio, DELAY_MS, DEPTH_MS, LFO_HZ};
     let mode = m.params.iter().find(|p| p.name == "voice_mode");
     let inert = m.module_type == "keys" && mode.is_some_and(|p| p.value > 0.01);
     let own = if inert { 0.0 } else { param(m, "chorus_mix").unwrap_or(0.0) };
@@ -158,13 +167,32 @@ fn chorus_amount(song: &Song, track: &TrackDef, m: &ModuleDef) -> f32 {
         .into_iter()
         .flat_map(|t| t.routing.iter())
         .filter(|r| r.kind == "chorus")
-        .filter_map(|r| match r.params.first() {
-            Some(super::ast::Param::Float(v)) => Some(*v),
-            Some(super::ast::Param::Named(n, v)) if n == "mix" => Some(*v),
-            _ => None,
+        .map(|r| {
+            // The mix is the first argument when it is positional; written
+            // only with named ones (`chorus(rate=8hz)`) the node plays at
+            // the table's default.
+            let mix = match r.params.first() {
+                Some(super::ast::Param::Float(v)) => *v,
+                _ => crate::nodes::arg_at("chorus", None, 0).map_or(0.3, |a| a.default),
+            };
+            let rate = chain_arg(&r.params, "rate").unwrap_or(LFO_HZ);
+            let asked = chain_arg(&r.params, "depth").unwrap_or(DEPTH_MS);
+            let delay = chain_arg(&r.params, "delay").unwrap_or(DELAY_MS);
+            // The engine holds the sweep two samples short of the delay (the
+            // node's ms are 1/44 of the old sample counts: 5 ms is
+            // `depth_samples()`, 25 ms is five times that).
+            let held =
+                (asked * depth_samples() / DEPTH_MS).min(delay / DELAY_MS * 5.0 * depth_samples() - 2.0).max(0.0);
+            let depth = held * DEPTH_MS / depth_samples();
+            (mix, detune_ratio(rate, depth), true)
+        });
+    core::iter::once((own, detune_ratio(LFO_HZ, DEPTH_MS), false))
+        .chain(in_chain)
+        .filter(|(mix, _, _)| *mix >= 0.08)
+        .fold(None, |best: Option<(f32, f32, bool)>, c| match best {
+            Some(b) if b.1 > c.1 || (b.1 == c.1 && b.0 >= c.0) => Some(b),
+            _ => Some(c),
         })
-        .fold(0.0f32, f32::max);
-    own.max(in_chain)
 }
 
 /// A named argument of a chain node, after the parser has resolved its unit:
@@ -180,6 +208,28 @@ fn chain_arg(params: &[super::ast::Param], name: &str) -> Option<f32> {
 /// Run every lint on a song that already compiled.
 pub fn lint_song(song: &Song) -> Vec<Lint> {
     let mut out = Vec::new();
+
+    // A lane or a knob on `<owner> <node> ...` where a track and an
+    // instrument share the owner's name and each has a node of that name:
+    // it reaches the track's, and nothing reaches the other.
+    let lanes = song.scenes.iter().flat_map(|s| s.automations.iter()).chain(song.automations.iter());
+    let named = lanes.map(|a| a.target.as_str()).chain(song.midi.iter().map(|m| m.target.as_str()));
+    let mut told: Vec<(String, String)> = Vec::new();
+    for target in named {
+        if let Some(pair) = crate::dsl::compiler::reach::shadowed(song, target) {
+            if !told.contains(&pair) {
+                out.push(lint(
+                    "node_name_twice",
+                    format!(
+                        "'{} {}' names two nodes: one in the chain of track '{}' and one inside instrument '{}'. A lane or a knob on it moves the one in the track's chain",
+                        pair.0, pair.1, pair.0, pair.0
+                    ),
+                    "Give one of the two nodes another name (`... as chain_filt`), or the track another name than its instrument: as it is, nothing can reach the node inside the instrument.",
+                ));
+                told.push(pair);
+            }
+        }
+    }
 
     // Tracks as they appear anywhere (top level and scenes), keyed by name.
     let all_tracks: Vec<&TrackDef> =
@@ -210,14 +260,13 @@ pub fn lint_song(song: &Song) -> Vec<Lint> {
     // was heard as distortion on the first note and took a long search to
     // pin down, because averaged over the whole song the track measured
     // perfectly clean. The rule is arithmetic, so it costs nothing to check.
-    let detune = crate::effects::chorus::max_detune_ratio();
-    let floor_hz = crate::effects::chorus::roughness_above_hz();
     for track in &song.tracks {
         let Some(m) = song.module_defs.iter().find(|m| m.name == track.using_instrument) else { continue };
-        let mix = chorus_amount(song, track, m);
-        if mix < 0.08 {
+        let Some((mix, detune, in_chain)) = chorus_amount(song, track, m) else { continue };
+        if detune <= 0.0 {
             continue;
         }
+        let floor_hz = 20.0 / detune;
         // every pattern this track plays, top level and in scenes
         let played = core::iter::once(track.play.clone()).chain(
             song.scenes.iter().filter_map(|sc| sc.tracks.iter().find(|t| t.name == track.name).map(|t| t.play.clone())),
@@ -252,22 +301,35 @@ pub fn lint_song(song: &Song) -> Vec<Lint> {
         if arp.is_none() && lo_hz <= floor_hz {
             continue;
         }
+        let (through, advice) = if in_chain {
+            (
+                format!("a chorus node in its chain at {:.0}% mix", mix * 100.0),
+                "Above ~20 Hz a beat stops sounding like two tones and starts sounding like roughness, \
+                 which on a clean tone reads as distortion. Lower the node's `rate=` or `depth=` (or its \
+                 mix), or take the chorus off this voice and get its width from `pan`, `autopan` or the \
+                 sends, none of which move the pitch.",
+            )
+        } else {
+            (
+                format!("chorus_mix {:.0}% on module '{}'", mix * 100.0, m.name),
+                "Above ~20 Hz a beat stops sounding like two tones and starts sounding like roughness, \
+                 which on a clean tone reads as distortion. Drop chorus_mix on this voice and get its \
+                 width from `pan`, `autopan` or the sends, none of which move the pitch.",
+            )
+        };
         out.push(lint(
             "chorus_beats",
             format!(
-                "track '{}' plays {} ({:.0} Hz) through chorus_mix {:.0}% on module '{}': \
+                "track '{}' plays {} ({:.0} Hz) through {}: \
                  the chorus detunes its copy by {:.1}%, so it beats against the dry signal at {:.0} Hz",
                 track.name,
                 name,
                 hz,
-                mix * 100.0,
-                m.name,
+                through,
                 detune * 100.0,
                 hz * detune
             ),
-            "Above ~20 Hz a beat stops sounding like two tones and starts sounding like roughness, \
-             which on a clean tone reads as distortion. Drop chorus_mix on this voice and get its \
-             width from `pan`, `autopan` or the sends, none of which move the pitch.",
+            advice,
         ));
     }
 
@@ -557,6 +619,117 @@ pub fn lint_song(song: &Song) -> Vec<Lint> {
         ));
     }
 
+    // ── svf_ring_gain: `ring=` on a filter that is not the bandpass ──
+    //
+    // `ring=` makes the damping what gives that ring wherever the cutoff is,
+    // so the peak stands Q = 1 / k over the passband: about 0.45 * cutoff Hz
+    // * ring in seconds, up to 64 dB near a quarter of the sample rate at
+    // 500 ms. Only the bandpass stays at unity on its peak. The figure is
+    // read at the cutoff as written; an envelope or LFO on it moves it.
+    {
+        let fs = crate::SAMPLE_RATE;
+        let mut owners: Vec<(String, &[super::ast::Param])> = Vec::new();
+        for inst in &song.instruments {
+            for n in inst.nodes.iter().filter(|n| n.kind == "svf") {
+                owners.push((format!("instrument '{}'", inst.name), &n.params));
+            }
+        }
+        for t in &all_tracks {
+            for r in t.routing.iter().filter(|r| r.kind == "svf") {
+                owners.push((format!("track '{}'", t.name), &r.params));
+            }
+        }
+        for b in &song.bus_chains {
+            for n in b.chain.iter().filter(|n| n.kind == "svf") {
+                owners.push((format!("'{}'", b.bus_name), &n.params));
+            }
+        }
+        for n in song.master.iter().flat_map(|m| m.chain.iter()).filter(|n| n.kind == "svf") {
+            owners.push((String::from("the master"), &n.params));
+        }
+        let mut told: Vec<String> = Vec::new();
+        for (owner, params) in owners {
+            let ring = chain_arg(params, "ring").unwrap_or(0.0);
+            let bandpass = params.iter().any(
+                |p| matches!(p, super::ast::Param::Waveform(w) if crate::nodes::SVF_BANDPASS.contains(&w.as_str())),
+            );
+            if ring <= 0.0 || bandpass {
+                continue;
+            }
+            let cutoff = params
+                .iter()
+                .filter_map(|p| match p {
+                    super::ast::Param::Float(v) => Some(*v),
+                    _ => None,
+                })
+                .next()
+                .unwrap_or(1000.0)
+                .clamp(20.0, fs * 0.49);
+            let w = crate::math::PI * cutoff / fs;
+            let n = ring.min(500.0) * 0.001 * fs;
+            let q = crate::math::sin(w) * crate::math::cos(w) / crate::math::tanh(crate::math::ln(1000.0) / n);
+            let db = 20.0 * crate::math::log10(q.max(1e-3));
+            if db <= SVF_RING_WARN_DB {
+                continue;
+            }
+            let message = format!(
+                "{owner}: svf({cutoff:.0}hz, ring={ring:.0}ms) is not the bandpass, so what sits at its cutoff comes out {q:.0} times louder (+{db:.0} dB)"
+            );
+            if !told.contains(&message) {
+                told.push(message.clone());
+                out.push(lint(
+                    "svf_ring_gain",
+                    message,
+                    "Past the cutoff the peak stands Q = 0.45 * cutoff in Hz * ring in seconds over the passband (up to +64 dB at 500 ms near a quarter of the sample rate), and nothing limits it before the master. Use the word `bandpass`, which stays at unity on its peak, shorten `ring=`, lower the cutoff, or keep what goes in very quiet.",
+                ));
+            }
+        }
+    }
+
+    // ── svf_ring_beats_res: a `res=` lock on a filter that rings by itself ──
+    //
+    // With `ring=` the damping comes from the ring and `resonance` is not
+    // read, so a step lock `res=` on a pattern that plays such an instrument
+    // is dropped without a word.
+    {
+        let mut told: Vec<&str> = Vec::new();
+        for t in &all_tracks {
+            let rings = song.instruments.iter().filter(|i| i.name == t.using_instrument).any(|i| {
+                i.nodes.iter().any(|n| n.kind == "svf" && chain_arg(&n.params, "ring").is_some_and(|r| r > 0.0))
+            });
+            if !rings || told.contains(&t.name.as_str()) {
+                continue;
+            }
+            let Some(pat) = song.patterns.iter().find(|p| p.name == t.play) else { continue };
+            let mut locks = 0usize;
+            let mut note = |p: &super::ast::PLock| locks += p.resonance.is_some() as usize;
+            for step in pat.rows.iter().flatten() {
+                match step {
+                    Step::Note(n) => note(&n.plock),
+                    Step::Chord(c) => note(&c.plock),
+                    Step::DrumHit(d) => note(&d.plock),
+                    Step::Subdiv(ns) => ns.iter().for_each(|n| note(&n.plock)),
+                    Step::DrumSub(_) | Step::Rest | Step::Tie => {}
+                }
+            }
+            if locks > 0 {
+                told.push(&t.name);
+                out.push(lint(
+                    "svf_ring_beats_res",
+                    format!(
+                        "track '{}' has {} `res=` lock{} in '{}', and instrument '{}' has an svf with `ring=`, which is used in place of the resonance",
+                        t.name,
+                        locks,
+                        if locks == 1 { "" } else { "s" },
+                        t.play,
+                        t.using_instrument
+                    ),
+                    "`ring=` wins: the lock is dropped. Lock `cutoff=` instead, or take `ring=` off that svf if the pattern is to set the resonance.",
+                ));
+            }
+        }
+    }
+
     // ── mono_mix: everything in the same place in the stereo field ──
     //
     // Twenty-one of the twenty-five songs in this repo measured under 2% wide.
@@ -650,6 +823,176 @@ pub fn lint_song(song: &Song) -> Vec<Lint> {
         }
     }
 
+    // ── dust_without_envelope: a stream of pings nobody holds open ──
+    //
+    // A voice lasts as long as its envelopes, and one with none ends in the
+    // block it started in. `dust(...) > svf(...) > out` reads as a finished
+    // patch -- the node's own example was written that way -- compiles, and
+    // renders silence without a word.
+    for inst in &song.instruments {
+        let named = |n: &super::ast::NodeDef, names: &[&str]| {
+            crate::nodes::lookup(&n.kind).is_some_and(|d| names.contains(&d.name))
+        };
+        let dust = inst.nodes.iter().any(|n| named(n, &["dust"]));
+        let held = inst.nodes.iter().any(|n| named(n, &["adsr", "perc", "kick"]));
+        if dust && !held {
+            out.push(lint(
+                "dust_without_envelope",
+                format!("instrument '{}' has a `dust` and no envelope, so its notes end as they start and it plays nothing", inst.name),
+                "A voice lasts as long as its envelopes. Put one after the filter the dust rings and send that to `out`: `ping > adsr(0.005, 0.1, 1, 0.4) as amp`, `amp > out`. The stream then runs for as long as the note is held.",
+            ));
+        }
+    }
+
+    // ── delay_too_long: a division its line cannot hold at the slowest tempo ──
+    //
+    // A warning and not an error: the slowest tempo may be the bottom of a
+    // tempo knob nobody turns that far, the song plays right at the tempo it
+    // is written at, and a tempo set live can go under anything the text
+    // says, so the delay has to do something sensible there in any case.
+    let slowest = super::compiler::slowest_tempo(song);
+    let mut delays: Vec<(String, &[super::ast::Param], f32)> = Vec::new();
+    let chain_max = crate::effects::delay::CHAIN_MAX_SECONDS;
+    for t in &all_tracks {
+        for r in t.routing.iter().filter(|r| r.kind == "delay") {
+            delays.push((format!("track '{}'", t.name), &r.params, chain_max));
+        }
+    }
+    for b in &song.bus_chains {
+        for n in b.chain.iter().filter(|n| n.kind == "delay") {
+            delays.push((format!("'{}'", b.bus_name), &n.params, chain_max));
+        }
+    }
+    for n in song.master.iter().flat_map(|m| m.chain.iter()).filter(|n| n.kind == "delay") {
+        delays.push((String::from("the master"), &n.params, chain_max));
+    }
+    for inst in &song.instruments {
+        for n in inst.nodes.iter().filter(|n| n.kind == "delay") {
+            delays.push((format!("instrument '{}'", inst.name), &n.params, crate::effects::delay::VOICE_MAX_SECONDS));
+        }
+    }
+    let mut told: Vec<String> = Vec::new();
+    for (owner, params, longest) in delays {
+        let (num, den) = params
+            .iter()
+            .find_map(|p| match p {
+                super::ast::Param::RhythmDiv(a, b) => Some((*a, *b)),
+                _ => None,
+            })
+            .unwrap_or((1, 4));
+        if den == 0 {
+            continue;
+        }
+        // The division as it plays: with its `offset=`, held where the node holds it.
+        let max = crate::effects::delay::OFFSET_MAX;
+        let offset = chain_arg(params, "offset").unwrap_or(0.0).clamp(-max, max);
+        let division = crate::effects::delay::off_grid(num as f32 / den as f32, offset);
+        let asked = crate::effects::delay::division_seconds(division, slowest);
+        if asked <= longest {
+            continue;
+        }
+        let plays = crate::effects::delay::fitted_seconds(division, slowest, longest);
+        // To a tenth of a percent, as it is written.
+        let percent = crate::math::floor(offset * 1000.0 + 0.5) / 10.0;
+        let off = if offset != 0.0 { format!(", offset={percent}%") } else { String::new() };
+        let message = format!(
+            "{owner}: delay({num}/{den}{off}) is {asked:.2} s at {slowest:.0} BPM, the slowest this song can play, and its line holds {longest:.0} s: it plays {plays:.2} s there, the division halved until it fits"
+        );
+        // A scene that plays the track again brings the same chain.
+        if !told.contains(&message) {
+            told.push(message.clone());
+            out.push(lint(
+                "delay_too_long",
+                message,
+                "Write a shorter division, or keep the tempo (a scene's `tempo`, the bottom of a tempo knob's range) above where it fits. A halved division is still on the grid, so this is a different echo, not a wrong one.",
+            ));
+        }
+    }
+
+    // ── hall_in_instrument / capture_in_instrument: a per-voice cost ──
+    //
+    // A graph is built once per voice (sixteen of them: eight that play and
+    // eight for a stolen voice to fade out in), so a node with a big buffer
+    // costs that many times over, and the voice ends with the note's
+    // envelope, which cuts what rings after it.
+    for inst in &song.instruments {
+        let has = |name: &str| inst.nodes.iter().any(|n| crate::nodes::lookup(&n.kind).is_some_and(|d| d.name == name));
+        if has("hall") {
+            // Each voice's hall has its own `attack` line too: 103 KB more.
+            let built_up = inst.nodes.iter().any(|n| {
+                crate::nodes::lookup(&n.kind).is_some_and(|d| d.name == "hall")
+                    && chain_arg(&n.params, "attack").is_some_and(|ms| ms > 0.0)
+            });
+            out.push(lint(
+                "hall_in_instrument",
+                format!(
+                    "instrument '{}' has a `hall`: one reverb for every voice (about {} each at 44.1 kHz, sixteen voices), and its tail is cut when the note's envelope ends",
+                    inst.name,
+                    if built_up { "5 MB with its `attack`" } else { "3.4 MB" }
+                ),
+                "A hall wants to be one reverb for the whole part. Take it out of the instrument and use the send (`reverb_send` on the track, with the top-level `reverb` line) or a track chain after `out`: `out > hall(0.5) > master`, where the tail rings out.",
+            ));
+        }
+        if has("capture") {
+            out.push(lint(
+                "capture_in_instrument",
+                format!(
+                    "instrument '{}' has a `capture`: one recording window for each of its sixteen voices (`capture(2)` at 120 BPM is 22.6 MB for the instrument), and every note clears its own",
+                    inst.name
+                ),
+                "Unless each note has to hold its own loop, put `capture` after the instrument: on the track's chain (`out > capture(2) > master`) or on a bus, where it is one window of 1.4 MB.",
+            ));
+        }
+    }
+
+    // ── chord_or_note: `E7` is the chord, not the note of octave 7 ──
+    //
+    // A token like `E7` or `Eb9` is both a note of the top octaves and a
+    // chord symbol, and the language reads it as the chord. A pattern that
+    // has another chord symbol is plainly writing chords; one that has none
+    // may have meant the notes.
+    for pat in &song.patterns {
+        let mut bare: Vec<&str> = Vec::new();
+        let mut chords_elsewhere = false;
+        let mut plain_notes = false;
+        for step in pat.rows.iter().flatten() {
+            if matches!(step, Step::Note(_)) {
+                plain_notes = true;
+            }
+            if let Step::Chord(c) = step {
+                match &c.bare_symbol {
+                    Some(sym) => {
+                        if !bare.contains(&sym.as_str()) {
+                            bare.push(sym);
+                        }
+                    }
+                    None => {
+                        chords_elsewhere |= c.notes.first().is_some_and(|n| matches!(n.note, NoteRef::Midi(_)));
+                    }
+                }
+            }
+        }
+        // only a pattern that mixes such a token with plain notes may have
+        // meant it as a note: `C7 .. F7 .. G7 ..` is a progression
+        if bare.is_empty() || chords_elsewhere || !plain_notes {
+            continue;
+        }
+        let first = bare[0];
+        out.push(lint(
+            "chord_or_note",
+            format!(
+                "pattern '{}' writes {} bare: read as the chord{} (root and quality, from octave 3), not as {} of the top octaves",
+                pat.name,
+                bare.iter().map(|b| format!("`{b}`")).collect::<Vec<_>>().join(", "),
+                if bare.len() == 1 { "" } else { "s" },
+                if bare.len() == 1 { "a note" } else { "notes" },
+            ),
+            &format!(
+                "For the note write it in brackets, `[{first}]`; for the chord on purpose, give it an octave, `{first}/3`, which is never a note. A pattern that writes other chord symbols (`Fm9`, `Dbmaj7`) is not warned."
+            ),
+        ));
+    }
+
     // ── unused definitions ──
     for m in &song.module_defs {
         if !all_tracks.iter().any(|t| t.using_instrument == m.name) {
@@ -670,6 +1013,14 @@ pub fn lint_song(song: &Song) -> Vec<Lint> {
         .patterns
         .iter()
         .filter(|p| !all_tracks.iter().any(|t| t.play == p.name))
+        // A pattern a pad has a track play is played: `pad 36 > latch fig play cel5`.
+        .filter(|p| {
+            !song
+                .midi
+                .iter()
+                .filter_map(|m| m.variant.as_ref())
+                .any(|v| v.play.as_deref() == Some(p.name.as_str()) || v.play_also.contains(&p.name))
+        })
         .map(|p| p.name.as_str())
         .collect();
     let is_rig = song.arrangement.is_empty();

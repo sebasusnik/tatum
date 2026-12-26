@@ -20,8 +20,8 @@ impl Biquad {
     #[inline]
     fn process(&mut self, input: f32) -> f32 {
         let out = self.b0 * input + self.z1;
-        self.z1 = self.b1 * input - self.a1 * out + self.z2;
-        self.z2 = self.b2 * input - self.a2 * out;
+        self.z1 = crate::math::flush(self.b1 * input - self.a1 * out + self.z2);
+        self.z2 = crate::math::flush(self.b2 * input - self.a2 * out);
         out
     }
 
@@ -114,7 +114,16 @@ impl Biquad {
         let (sin_w0, cos_w0) = exact_sin_cos(core::f64::consts::TAU * freq as f64 / sample_rate as f64);
         let (b0, b1, b2, a0, a1, a2) = match band {
             Band::Bell => {
-                let alpha = sin_w0 / (2.0 * q as f64);
+                // The bell as wide as the analog one: the design squeezes
+                // the top of the band, and a bell with it (q 1.5 came out
+                // 21% narrow at 8 kHz and 66% at 16 kHz), so its width in
+                // octaves is stretched by as much as the centre is squeezed
+                // (see `band_q` of the biquad filters).
+                let half = 0.5 / q;
+                let w0 = core::f64::consts::TAU * freq as f64 / sample_rate as f64;
+                let width = math::ln(half + math::sqrt(half * half + 1.0)) as f64 * w0 / sin_w0;
+                let warped = 1.0 / (math::exp(width as f32) - math::exp(-width as f32)) as f64;
+                let alpha = sin_w0 / (2.0 * warped);
                 (1.0 + alpha * a, -2.0 * cos_w0, 1.0 - alpha * a, 1.0 + alpha / a, -2.0 * cos_w0, 1.0 - alpha / a)
             }
             Band::LowShelf => {
@@ -291,6 +300,11 @@ impl ParamEq {
 
     pub fn set_freq(&mut self, freq: f32) {
         self.freq = freq;
+        self.update();
+    }
+
+    pub fn set_q(&mut self, q: f32) {
+        self.q = q;
         self.update();
     }
 

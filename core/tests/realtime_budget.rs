@@ -25,7 +25,11 @@ use tatum_core::BLOCK_SIZE;
 
 fn report(name: &str, path: &str) -> f64 {
     let src = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{path}: {e}"));
-    let mut e = SongEngine::from_source(&src).unwrap_or_else(|err| panic!("{path}: {err}"));
+    report_source(name, path, &src)
+}
+
+fn report_source(name: &str, path: &str, src: &str) -> f64 {
+    let mut e = SongEngine::from_source(src).unwrap_or_else(|err| panic!("{path}: {err}"));
     e.start();
     let mut l = [0.0f32; BLOCK_SIZE];
     let mut r = [0.0f32; BLOCK_SIZE];
@@ -73,4 +77,122 @@ fn the_engine_fits_in_a_callback_with_room_to_spare() {
         // got several times slower, not to police a runner's scheduler.
         assert!(used < 0.5, "{n}: the median block took {:.0}% of the callback budget", used * 100.0);
     }
+}
+
+/// `src` with `<setting>` written into every instrument graph and every
+/// `keys`, `bass` and `fm` module of it.
+fn with_setting(src: &str, setting: &str) -> String {
+    let mut out = String::new();
+    for line in src.lines() {
+        out.push_str(line);
+        out.push('\n');
+        let t = line.trim_start();
+        let module = ["module keys ", "module bass ", "module fm "].iter().any(|m| t.starts_with(m));
+        if (t.starts_with("instrument ") || module) && t.trim_end().ends_with('{') {
+            out.push_str(&format!("  {setting}\n"));
+        }
+    }
+    out
+}
+
+/// `analog` on every instrument of a song: each voice steps three walks
+/// every 0.7 ms and retunes its filters. What that costs is printed next to
+/// the song without it, and the song still has the same room to spare.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "release only: debug is ~5x slower than the build you would play with")]
+fn analog_on_every_instrument_still_fits() {
+    println!();
+    for (n, p) in [("dub_techno", "../examples/dub_techno.synth"), ("oberheim_dark", "../examples/oberheim_dark.synth")]
+    {
+        let src = std::fs::read_to_string(p).unwrap_or_else(|e| panic!("{p}: {e}"));
+        let loose = with_setting(&src, "analog 60%");
+        assert!(loose.contains("analog 60%"), "{n}: nothing to write analog into");
+        let plain = report_source(n, p, &src);
+        let used = report_source(&format!("{n} analog 60%"), p, &loose);
+        println!("{n}: analog on everything takes {:+.1}% of the budget more", (used - plain) * 100.0);
+        assert!(used < 0.5, "{n} with analog: the median block took {:.0}% of the callback budget", used * 100.0);
+    }
+}
+
+/// `src` with `node` written at the end of its master chain.
+fn on_the_master(src: &str, node: &str) -> String {
+    match src.find("\nmaster {").and_then(|at| src[at..].find("> out").map(|out| at + out)) {
+        Some(out) => format!("{}> {node} {}", &src[..out], &src[out..]),
+        None => format!("{src}\nmaster {{ in > {node} > out }}\n"),
+    }
+}
+
+/// A `tape` at the end of the master chain: four times the rate for its
+/// ceiling, a moving read, two filters and the hiss, on every sample of the
+/// song. What it costs is printed next to the song without it and next to a
+/// `saturate` in the same place, and the song still has its room to spare.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "release only: debug is ~5x slower than the build you would play with")]
+fn a_tape_on_the_master_still_fits() {
+    println!();
+    for (n, p) in [("dub_techno", "../examples/dub_techno.synth"), ("liquid_dnb", "../examples/liquid_dnb.synth")] {
+        let src = std::fs::read_to_string(p).unwrap_or_else(|e| panic!("{p}: {e}"));
+        let plain = report_source(n, p, &src);
+        let sat = report_source(&format!("{n} saturate"), p, &on_the_master(&src, "saturate(0.3)"));
+        let used = report_source(&format!("{n} tape"), p, &on_the_master(&src, "tape(60%)"));
+        println!(
+            "{n}: a tape on the master takes {:+.2}% of the budget more, a saturate {:+.2}%",
+            (used - plain) * 100.0,
+            (sat - plain) * 100.0
+        );
+        assert!(used < 0.5, "{n} with a tape: the median block took {:.0}% of the callback budget", used * 100.0);
+    }
+}
+
+/// Nanoseconds a sample of a hall takes with noise going through it: the
+/// best of five runs of two seconds.
+fn hall_ns(set: impl Fn(&mut tatum_core::effects::hall::Hall)) -> f64 {
+    let n = (2.0 * tatum_core::SAMPLE_RATE) as usize;
+    (0..5)
+        .map(|_| {
+            let mut h = tatum_core::effects::hall::Hall::new();
+            h.set_room_size(0.8);
+            set(&mut h);
+            let (mut seed, mut sum) = (7u32, 0.0f32);
+            let t = Instant::now();
+            for _ in 0..n {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let x = (seed >> 8) as f32 / 8_388_608.0 - 1.0;
+                let (l, r) = h.process(x, -x);
+                sum += l + r;
+            }
+            std::hint::black_box(sum);
+            t.elapsed().as_secs_f64() * 1e9 / n as f64
+        })
+        .fold(f64::MAX, f64::min)
+}
+
+/// The hall with `attack`, `air` and `grain` all on, as the reverb of a song
+/// that sends a lot to it: the song still has the same room to spare. What a
+/// sample of one hall costs, plain and with everything on, is printed.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "release only: debug is ~5x slower than the build you would play with")]
+fn the_hall_with_every_shape_on_still_fits() {
+    println!();
+    let (plain, shaped) = (
+        hall_ns(|_| {}),
+        hall_ns(|h| {
+            h.set_attack(300.0);
+            h.set_air(1.0);
+            h.set_grain(1.0);
+        }),
+    );
+    let budget = 1e9 / tatum_core::SAMPLE_RATE as f64;
+    println!(
+        "one hall: {plain:.0} ns a sample plain ({:.2}% of a sample's time), {shaped:.0} ns with attack, air and grain ({:.2}%)",
+        plain / budget * 100.0,
+        shaped / budget * 100.0
+    );
+    let p = "../examples/dub_techno.synth";
+    let src = std::fs::read_to_string(p).unwrap_or_else(|e| panic!("{p}: {e}"));
+    // Its own `reverb` line comes later and writes neither of the three.
+    let before = report_source("dub_techno", p, &src);
+    let used = report_source("  its reverb, all on", p, &format!("reverb attack=300 air=100% grain=100%\n{src}"));
+    println!("attack, air and grain on the send's reverb take {:+.2}% of the budget more", (used - before) * 100.0);
+    assert!(used < 0.5, "with every shape on: the median block took {:.0}% of the callback budget", used * 100.0);
 }

@@ -24,6 +24,7 @@ impl SongEngine {
         self.active_automations.clear();
         self.scene_step = 0;
         self.scene_total_steps = 0;
+        self.set_song_clock(0);
 
         // Set BPM on all module instruments
         for inst in self.instruments.iter_mut() {
@@ -130,6 +131,9 @@ impl SongEngine {
         for inst in self.instruments.iter_mut() {
             inst.reset();
         }
+        self.song_clock = 0;
+        self.song_now = 0;
+        self.beat = crate::graph::node::BarClock::from_top(self.tempo, self.steps_per_bar as f32 / 4.0);
         for bus in self.buses.iter_mut() {
             bus.reset();
         }
@@ -145,6 +149,32 @@ impl SongEngine {
             track.gate_samples_remaining = 0.0;
         }
         self.snap_mix();
+    }
+
+    /// Put the song's sample count at `samples`, and every instrument's
+    /// clock with it.
+    ///
+    /// The clock is put where a song played from the top at the tempo it has
+    /// now would be, so the bars are counted from the top at that tempo too.
+    pub(super) fn set_song_clock(&mut self, samples: u32) {
+        self.song_clock = samples;
+        self.song_now = samples;
+        self.beat = crate::graph::node::BarClock::from_top(self.tempo, self.steps_per_bar as f32 / 4.0);
+        for inst in self.instruments.iter_mut() {
+            inst.set_clock(samples);
+            inst.set_beat(self.beat);
+        }
+    }
+
+    /// The sample the first step of `bar` fires on when the song is played
+    /// from the top at the tempo it has now. The first step of all fires on
+    /// the first sample, and the step clock counts that sample too, so every
+    /// later one fires a sample before the count of steps says.
+    pub(super) fn samples_at_bar(&self, bar: usize) -> u32 {
+        let at = bar as f64 * self.steps_per_bar as f64 * self.samples_per_step as f64;
+        let whole = at as u64;
+        let up = if (whole as f64) < at { whole + 1 } else { whole };
+        (up.max(1) - 1) as u32
     }
 
     /// Put every glide where it is going. Starting, or jumping to a bar, is
@@ -230,6 +260,7 @@ impl SongEngine {
             // must not restart its automation: a sweep that was three bars in
             // stays three bars in.
             self.scene_step = self.arrangement_bar_count as usize * self.steps_per_bar;
+            self.put_node_lanes();
         } else {
             // Top-level lanes count from the bar the engine starts on: the
             // first bar this text plays.
@@ -239,6 +270,7 @@ impl SongEngine {
 
         self.current_bar = bar;
         self.global_step = bar * self.steps_per_bar;
+        self.set_song_clock(self.samples_at_bar(bar));
         self.reassert_held();
         self.snap_mix();
 
@@ -247,5 +279,22 @@ impl SongEngine {
             track.current_notes_count = 0;
             track.gate_samples_remaining = 0.0;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reset_puts_the_bars_back_at_the_top() {
+        let mut e = SongEngine::from_source("tempo 120\nmeter 3/4\ninstrument i { osc sine as s\n s > out }\npattern p { C4 }\ntrack t { play p using i out > master }\n").unwrap();
+        e.start();
+        let _ = e.render_steps(48);
+        assert!(e.song_now > 0 && e.beat.at(e.song_now) > 1.0);
+        e.reset();
+        assert_eq!(e.song_now, 0);
+        assert_eq!(e.beat.at(0), 0.0);
+        assert_eq!(e.beat.beats(), 3.0);
     }
 }

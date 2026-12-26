@@ -97,7 +97,44 @@ pub enum Move {
         node: usize,
         param: &'static str,
     },
+    /// `bass echo feedback`, `drums comp ratio`, `lead filt resonance`: an
+    /// argument of one named node, in a track's chain, a bus's, the
+    /// master's or an instrument's graph (`dsl::compiler::reach`). `arg` is
+    /// its row of the node table: its name, its range and its unit.
+    NodeArg {
+        place: crate::song_engine::Place,
+        node: usize,
+        arg: &'static crate::nodes::Arg,
+        /// What the text gives it: where the knob rests.
+        written: f32,
+    },
     Tempo,
+}
+
+/// The travel of a knob on a node's argument, written with no range: all
+/// the argument takes (a `gain`'s amount: up to 1), geometrically for a
+/// frequency.
+fn arg_span(arg: &crate::nodes::Arg) -> Span {
+    // A `gain`'s amount is written up to 10, twenty decibels over: with no
+    // range a knob on it stops at 1, the sound as it is, as a knob on a
+    // track's `gain` always has. A range reaches the rest on purpose.
+    let top = if arg.doc.starts_with("linear multiplier") { arg.max.min(1.0) } else { arg.max };
+    Span::two(arg.min, top, arg.doc.starts_with("Hz") && arg.min > 0.0)
+}
+
+/// A node's argument, as [`crate::dsl::compiler::reach`] finds it, in the
+/// engine `names` describes.
+fn resolve_arg(song: &Song, names: &Names, target: &str) -> Option<Move> {
+    use crate::dsl::compiler::ReachPlace;
+    use crate::song_engine::Place;
+    let r = crate::dsl::compiler::reach::reach(song, target, true).ok()??;
+    let place = match r.reach.place {
+        ReachPlace::Master => Place::Master,
+        ReachPlace::Bus(b) => Place::Bus(b),
+        ReachPlace::Track => Place::Track(names.tracks.iter().position(|t| *t == r.reach.owner)?),
+        ReachPlace::Instrument => Place::Instrument(names.instruments.iter().position(|i| *i == r.reach.owner)?),
+    };
+    Some(Move::NodeArg { place, node: r.reach.node, arg: r.arg, written: r.written })
 }
 
 /// The parameters a knob can reach on a chain node: the ones `auto master`
@@ -115,6 +152,8 @@ const NODE_PARAMS: &[(&str, f32, f32, bool)] = &[
     ("comp_threshold", -40.0, 0.0, false),
     // A vowel filter's place along a-e-i-o-u.
     ("position", 0.0, 1.0, false),
+    // An `svf`'s mode: lowpass, notch, highpass.
+    ("morph", 0.0, 1.0, false),
 ];
 
 /// The widest a range on a node parameter may be written, which is what the
@@ -125,7 +164,7 @@ fn node_param_limits(param: &str) -> (f32, f32) {
         "tilt" => (-1.0, 1.0),
         "eq_low" | "eq_mid" | "eq_high" => (-12.0, 12.0),
         "drive" | "gain" => (0.0, 10.0),
-        "position" => (0.0, 1.0),
+        "position" | "morph" => (0.0, 1.0),
         _ => (-60.0, 0.0),
     }
 }
@@ -189,6 +228,8 @@ pub struct Names<'a> {
     pub track_nodes: &'a [Vec<Option<String>>],
     /// The note each track's patterns sound most often, if any.
     pub track_home: &'a [Option<u8>],
+    /// What the variant pads can have a track play, as the engine has it.
+    pub variants: &'a [crate::dsl::compiler::CompiledVariant],
 }
 
 /// A controller and everything it moves in one engine.
@@ -252,6 +293,10 @@ impl Knob {
                     let &(_, lo, hi, log) = node_param(param)?;
                     inverse(lo, hi, log)
                 }
+                Move::NodeArg { arg, .. } => {
+                    let span = arg_span(arg);
+                    inverse(span.points[0], span.points[1], span.log)
+                }
                 _ => None,
             },
         }?;
@@ -300,6 +345,7 @@ fn rest_value(m: &Move, written: Option<f32>) -> Option<f32> {
         Move::ReverbMix | Move::DelayMix => written.unwrap_or(1.0),
         Move::ReverbFreeze => 0.0,
         Move::NodeParam { .. } => written?,
+        Move::NodeArg { written: w, .. } => written.unwrap_or(*w),
         Move::Tempo => return None,
     })
 }
@@ -359,6 +405,21 @@ pub enum PadAction {
     Hold {
         track: usize,
     },
+    /// `pad 42 > latch riser`: `hold` that stays. The track is silent until
+    /// the pad is hit, sounds until it is hit again.
+    Latch {
+        track: usize,
+    },
+    /// `pad 36 > hold fig play cel5`, `pad 39 > latch fig slow 2`: the track
+    /// plays something else, on the same instrument and through the same
+    /// chain, while the pad is held or, with `latch`, until it is hit again
+    /// or another pad puts something else in. `shape` is which of
+    /// [`Controls::shapes`].
+    Vary {
+        track: usize,
+        shape: usize,
+        latch: bool,
+    },
     /// `pad 38 > repeat 1/16`: a beat repeat on the whole output while held,
     /// one division long, in sixteenths (4, 2, 1 or 0.5).
     Repeat {
@@ -368,6 +429,11 @@ pub enum PadAction {
     /// `sweep`: an effect on the whole output while held, as hard as the pad
     /// was struck and then as hard as it is pressed.
     Fx(crate::perform::fx::OutFx),
+    /// `pad 47 > perform drop`: the performance scene of that name takes the
+    /// keyboard, as its key in `keyboard { }` would have it: which of
+    /// [`Controls::scenes`]. The planner plans nothing for it; whoever runs
+    /// the session calls the scene on its bar.
+    Perform(usize),
     /// `pad 48 > next`, `pad 49 > prev`, `pad 50 > step 3`.
     Next,
     Prev,
@@ -405,13 +471,13 @@ pub fn out_fx(word: &str, rest: &[&str]) -> Option<crate::perform::fx::OutFx> {
     }
 }
 
-/// The tracks a `pad N > hold <track>` (or `key N > hold`) line keeps out
-/// until the pad or key is held.
+/// The tracks a `pad N > hold <track>` or `latch <track>` (or `key N >`)
+/// line keeps out until the pad or key is held, or hit.
 pub fn held_out(song: &Song) -> Vec<String> {
     song.midi
         .iter()
-        .filter(|m| matches!(m.source, MidiSource::Pad(_) | MidiSource::Key(_)))
-        .filter_map(|m| m.target.strip_prefix("hold.").map(String::from))
+        .filter(|m| matches!(m.source, MidiSource::Pad(_) | MidiSource::Key(_)) && m.variant.is_none())
+        .filter_map(|m| m.target.strip_prefix("hold.").or_else(|| m.target.strip_prefix("latch.")).map(String::from))
         .collect()
 }
 
@@ -530,6 +596,16 @@ pub struct Scene {
     pub knobs: Vec<(Hands, Knob)>,
 }
 
+/// What one variant pad line puts on a track: the `play` it puts in, or the
+/// transforms it adds on top, each as it reads. Two lines that read the same
+/// are the same shape.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Shape {
+    pub track: usize,
+    pub play: Option<String>,
+    pub with: Option<String>,
+}
+
 /// Everything a `midi` block maps, resolved against one engine.
 #[derive(Debug, Clone)]
 pub struct Controls {
@@ -538,6 +614,8 @@ pub struct Controls {
     pub pads: Vec<Pad>,
     /// `key` lines: keys of the trigger zone, which act like pads.
     pub triggers: Vec<Pad>,
+    /// What the variant pads and keys put on their tracks.
+    pub shapes: Vec<Shape>,
     pub zones: Vec<Zone>,
     pub scenes: Vec<Scene>,
     /// How the bass and lead zones keep to the scale, unless a scene says.
@@ -593,6 +671,7 @@ impl Default for Controls {
             keys: Vec::new(),
             pads: Vec::new(),
             triggers: Vec::new(),
+            shapes: Vec::new(),
             zones: Vec::new(),
             scenes: Vec::new(),
             lock: Lock::Snap,
@@ -696,7 +775,11 @@ pub fn resolve_all(song: &Song, names: &Names) -> Controls {
                 controls.keys.push(Keys { track: t, instrument, mono });
             }
             MidiSource::Pad(note) | MidiSource::Key(note) => {
-                if let Some(action) = pad_action(song, &track, &m.target) {
+                let action = match &m.variant {
+                    Some(v) => vary(names, &mut controls.shapes, &m.target, v),
+                    None => pad_action(song, &track, &m.target),
+                };
+                if let Some(action) = action {
                     let pad = Pad { note, action, quantize: m.quantize };
                     if matches!(m.source, MidiSource::Key(_)) {
                         controls.triggers.push(pad);
@@ -806,6 +889,22 @@ pub fn resolve_all(song: &Song, names: &Names) -> Controls {
     controls
 }
 
+/// A variant pad's line, resolved: `None` when this engine has no such
+/// track, or was not compiled with what the line puts on it.
+fn vary(names: &Names, shapes: &mut Vec<Shape>, target: &str, v: &crate::dsl::ast::PlayVariant) -> Option<PadAction> {
+    let words = pad_words(target);
+    let name = *words.get(1)?;
+    let track = names.tracks.iter().position(|t| t == name)?;
+    let (play, with) = crate::dsl::compiler::variant_key(v);
+    names.variants.iter().find(|c| c.track == name && c.play == play && c.with == with)?;
+    let shape = Shape { track, play, with };
+    let at = shapes.iter().position(|s| *s == shape).unwrap_or_else(|| {
+        shapes.push(shape);
+        shapes.len() - 1
+    });
+    Some(PadAction::Vary { track, shape: at, latch: words.first() == Some(&"latch") })
+}
+
 /// What a pad or a trigger key line does, resolved: `None` when it names
 /// something this engine does not have.
 fn pad_action(song: &Song, track: &impl Fn(&str) -> Option<usize>, target: &str) -> Option<PadAction> {
@@ -819,6 +918,8 @@ fn pad_action(song: &Song, track: &impl Fn(&str) -> Option<usize>, target: &str)
         ["toggle", t] => track(t).map(|track| PadAction::Toggle { track }),
         ["throw", t] => track(t).map(|track| PadAction::Throw { track }),
         ["hold", t] => track(t).map(|track| PadAction::Hold { track }),
+        ["latch", t] => track(t).map(|track| PadAction::Latch { track }),
+        ["perform", scene] => song.perform.scenes.iter().position(|s| s.name == *scene).map(PadAction::Perform),
         ["repeat", d] => repeat_division(d).map(|sixteenths| PadAction::Repeat { sixteenths }),
         [fx, rest @ ..] if out_fx(fx, rest).is_some() => out_fx(fx, rest).map(PadAction::Fx),
         ["play", t, rest @ ..] if rest.len() <= 1 => match (track(t), play_note(song, t, rest.first().copied())) {
@@ -901,6 +1002,10 @@ fn sibling_home(names: &Names, t: usize) -> Option<u8> {
 pub fn resolve(song: &Song, names: &Names, target: &str) -> Vec<Move> {
     let words: Vec<&str> = target.split('.').collect();
     let mut out = Vec::new();
+    if let Some(m) = resolve_arg(song, names, target) {
+        out.push(m);
+        return out;
+    }
     let track = |name: &str| names.tracks.iter().position(|t| t == name);
     match words.as_slice() {
         ["reverb_mix"] => out.push(Move::ReverbMix),
@@ -992,11 +1097,10 @@ pub fn module_named<'a>(song: &'a Song, name: &str) -> Option<&'a crate::dsl::as
 /// the engine builds (which leaves out a `limiter`): the one named `label`,
 /// or with no label the first that has the parameter, as `auto master` picks.
 pub fn master_node(song: &Song, label: Option<&str>, param: &str) -> Option<usize> {
-    let kinds = node_kinds_for(param);
     let chain = song.master.as_ref()?.chain.iter().filter(|n| n.kind != "limiter");
     for (i, n) in chain.enumerate() {
         let named = label.is_none_or(|l| n.label.as_deref() == Some(l));
-        if named && kinds.contains(&n.kind.as_str()) {
+        if named && crate::dsl::compiler::chain_node_takes(&n.kind, &n.params, param) {
             return Some(i);
         }
         if named && label.is_some() {
@@ -1033,10 +1137,34 @@ fn default_span(song: &Song, target: &str) -> Option<Span> {
         .then(|| Span::two(1.0, node_param_limits("drive").1, false))
 }
 
+/// What a chain node's text gives for `param`. `morph` is its own argument:
+/// the one written as `morph=`, else its default of 0 (lowpass); the other
+/// parameters keep reading the node's first number, as before.
+fn node_text_value(params: &[Param], param: &str) -> Option<f32> {
+    if param == "morph" {
+        return Some(
+            params
+                .iter()
+                .find_map(|p| match p {
+                    Param::Named(k, v) if k == "morph" => Some(*v),
+                    _ => None,
+                })
+                .unwrap_or(0.0),
+        );
+    }
+    params.iter().find_map(|p| match p {
+        Param::Float(v) => Some(*v),
+        _ => None,
+    })
+}
+
 /// The value `target` has in the text, where the text gives it one. A knob
 /// forgets what it was turned to when this changes: the text was edited on
 /// purpose, and the edit should be what plays.
 pub fn text_value(song: &Song, target: &str) -> Option<f32> {
+    if let Ok(Some(r)) = crate::dsl::compiler::reach::reach(song, target, true) {
+        return Some(r.written);
+    }
     let words: Vec<&str> = target.split('.').collect();
     match words.as_slice() {
         [t, "level"] => song.tracks.iter().find(|d| &d.name == t)?.level,
@@ -1055,19 +1183,11 @@ pub fn text_value(song: &Song, target: &str) -> Option<f32> {
         [t, label, param] if *t != "master" && *param != "wet" => {
             let def = song.tracks.iter().find(|d| &d.name == t)?;
             let node = def.routing.iter().find(|n| n.label.as_deref() == Some(*label))?;
-            let _ = param;
-            node.params.iter().find_map(|p| match p {
-                Param::Float(v) => Some(*v),
-                _ => None,
-            })
+            node_text_value(&node.params, param)
         }
         ["master", label, param] => {
             let node = song.master.as_ref()?.chain.iter().find(|n| n.label.as_deref() == Some(*label))?;
-            let _ = param;
-            node.params.iter().find_map(|p| match p {
-                Param::Float(v) => Some(*v),
-                _ => None,
-            })
+            node_text_value(&node.params, param)
         }
         [module, param] => module_named(song, module)?.params.iter().find(|p| &p.name == param).map(|p| p.value),
         _ => None,
@@ -1084,6 +1204,18 @@ pub fn text_value(song: &Song, target: &str) -> Option<f32> {
 pub fn knob_span(song: &Song, target: &str, range: &[RangeEnd]) -> Result<Span, String> {
     if !(2..=3).contains(&range.len()) {
         return Err(String::from("a knob's range has two ends, or three with the middle at half travel"));
+    }
+    // An argument of a node: each end in the argument's own unit, inside
+    // what the node takes.
+    if let Ok(Some(r)) = crate::dsl::compiler::reach::reach(song, target, true) {
+        let mut points = [0.0f32; 3];
+        for (i, e) in range.iter().enumerate() {
+            points[i] = crate::dsl::compiler::reach::value_of(&r.kind, r.arg, e.value, e.unit.as_deref())?;
+        }
+        if range.len() == 2 {
+            points[2] = points[1];
+        }
+        return Ok(Span { points, len: range.len(), log: arg_span(r.arg).log });
     }
     let words: Vec<&str> = target.split('.').collect();
     let spec = match words.as_slice() {
@@ -1114,7 +1246,7 @@ pub fn knob_span(song: &Song, target: &str, range: &[RangeEnd]) -> Result<Span, 
                     ("cutoff", Some("khz")) => e.value * 1000.0,
                     ("eq_low" | "eq_mid" | "eq_high" | "comp_threshold", Some("db")) => e.value,
                     ("gain", Some("db")) => crate::math::pow(10.0, e.value / 20.0),
-                    ("tilt" | "position", Some("%")) => e.value / 100.0,
+                    ("tilt" | "position" | "morph", Some("%")) => e.value / 100.0,
                     (_, Some(u)) => return Err(format!("'{}' does not take '{}'", param, u)),
                 };
                 let (lo, hi) = node_param_limits(param);
@@ -1219,6 +1351,7 @@ fn scaled(m: &Move, value: u8, span: Option<Span>) -> f32 {
             let &(_, lo, hi, log) = node_param(param).expect("a known node parameter");
             Span::two(lo, hi, log).at(x)
         }
+        Move::NodeArg { arg, .. } => arg_span(arg).at(x),
         // `tatum check` wants a range on a tempo knob; with none it spans
         // the tempos music is usually played at.
         Move::Tempo => Span::two(60.0, 180.0, false).at(x),
@@ -1244,6 +1377,7 @@ fn op(m: &Move, v: f32) -> FastOp {
         Move::ReverbFreeze => FastOp::ReverbFreeze(v >= 0.5),
         Move::TrackSend { track, reverb } => FastOp::TrackSend { track, reverb, amount: v },
         Move::NodeParam { track, node, param } => FastOp::NodeParam { track, node, param, value: v },
+        Move::NodeArg { place, node, arg, .. } => FastOp::NodeArg { place, node, arg: arg.name, value: v },
         Move::Tempo => FastOp::Tempo(v),
     }
 }
@@ -1276,7 +1410,24 @@ fn reading(m: &Move, v: f32) -> String {
             let near = ["a", "e", "i", "o", "u"][crate::math::floor(x + 0.5) as usize];
             format!("{} ({:.0}%)", near, v * 100.0)
         }
+        Move::NodeParam { param: "morph", .. } => {
+            let near = if v < 0.25 {
+                "lp"
+            } else if v < 0.75 {
+                "notch"
+            } else {
+                "hp"
+            };
+            format!("{} ({:.0}%)", near, v * 100.0)
+        }
         Move::NodeParam { .. } => format!("{:.2}", v),
+        Move::NodeArg { arg, .. } => match crate::dsl::compiler::reach::unit_of(arg) {
+            Some("Hz") => params::write_amount(v, params::Unit::Hz),
+            Some("dB") => format!("{:+.1} dB", v),
+            Some(unit) => format!("{:.3} {}", v, unit),
+            None if arg.min >= -1.0 && arg.max <= 1.0 => percent(v),
+            None => format!("{:.2}", v),
+        },
         Move::Tempo => format!("{:.1} bpm", v),
         Move::ReverbFreeze => String::from(if v >= 0.5 { "frozen" } else { "off" }),
     }

@@ -135,8 +135,8 @@ fn bump(
 }
 
 /// Words that end a `play` clause: the track's other options.
-const OPTIONS: [&str; 10] =
-    ["using", "level", "pan", "gate", "velocity", "delay_send", "reverb_send", "sidechain", "arp", "out"];
+const OPTIONS: [&str; 11] =
+    ["using", "level", "pan", "gate", "velocity", "delay_send", "reverb_send", "sidechain", "arp", "choke", "out"];
 
 /// `text` with `track`'s `play` clause set to `clause`. `current` is what the
 /// track plays now, for a file that does not define the track itself.
@@ -316,6 +316,12 @@ mod tests {
         );
         let back = rewrite(&out, "acid", &clause("acid_riff16")).unwrap();
         assert_eq!(back, text);
+    }
+
+    #[test]
+    fn a_choke_after_the_play_clause_stays_where_it_is() {
+        let text = "track hat { play h choke open }\n";
+        assert_eq!(rewrite(text, "hat", &clause("h rev")).unwrap(), "track hat { play h rev choke open }\n");
     }
 
     #[test]

@@ -263,8 +263,22 @@ pub struct MidiMapDef {
     /// instead of jumping there. For what a jump would hurt: a DJ filter, a
     /// master volume.
     pub guard: bool,
+    /// `pad 36 > latch fig play cel5` and `pad 39 > hold fig slow 2`: what
+    /// the track plays instead while the pad has it. `None` on any other line.
+    pub variant: Option<PlayVariant>,
     /// Source line, for compile errors.
     pub line: usize,
+}
+
+/// What a variant pad has a track play, in the words of a track's `play`
+/// line. With `play`, the whole line: these patterns and these transforms in
+/// place of the track's own. Without, transforms on top of whatever the track
+/// is playing: its own line, or the `play` variant another pad has put in.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlayVariant {
+    pub play: Option<String>,
+    pub play_also: Vec<String>,
+    pub transforms: Vec<Transform>,
 }
 
 /// The grid a quantized pad lands on.
@@ -362,6 +376,8 @@ pub struct SendDelayDef {
     pub feedback: Option<f32>,
     pub filter: Option<f32>,
     pub sidechain: Option<f32>, // duck the delay return against the kick
+    pub wow: Option<f32>,       // 0..1, slow drift of the delay time
+    pub flutter: Option<f32>,   // 0..1, fast irregular tremble of it
 }
 
 /// Global send reverb settings (top-level `reverb ...` line).
@@ -371,6 +387,16 @@ pub struct SendReverbDef {
     pub damp: Option<f32>,
     pub predelay: Option<f32>,  // milliseconds
     pub sidechain: Option<f32>, // duck the reverb return against the kick
+    /// `low=30%`: how much sooner the lows die than the middle, 0..1.
+    pub low: Option<f32>,
+    /// `mod=30%`: how far its lines breathe, 0..1.
+    pub modulation: Option<f32>,
+    /// `attack=120`: milliseconds over which the tail builds up.
+    pub attack: Option<f32>,
+    /// `air=50%`: how far the highs outlast the middle, 0..1.
+    pub air: Option<f32>,
+    /// `grain=40%`: how much of an early digital box it is, 0..1.
+    pub grain: Option<f32>,
 }
 
 impl Default for Globals {
@@ -411,6 +437,10 @@ pub struct InstrumentDef {
     /// Where `instrument <name> {` is.
     pub line: Line,
     pub gain: Option<f32>,
+    /// `analog 25%`, as 0..1: how far the voices differ and wander.
+    pub analog: Option<f32>,
+    /// `spread 60%`, as 0..1: how far across the field its voices sit.
+    pub spread: Option<f32>,
     pub nodes: Vec<NodeDef>,
     pub connections: Vec<ConnectionDef>,
 }
@@ -442,6 +472,8 @@ pub struct NodeDef {
 pub struct ConnectionDef {
     pub from: String, // node alias or "in"
     pub to: String,   // node alias or "out" / "mix" / "master"
+    /// The modulation port it lands on (`a.fm`), or `None` for audio.
+    pub port: Option<String>,
     pub line: Line,
 }
 
@@ -515,6 +547,10 @@ pub struct ChordStep {
     pub notes: Vec<NoteStep>,
     pub velocity: Option<f32>, // shared velocity (overrides individual if set)
     pub plock: PLock,
+    /// Set when a bare token that is also a note of the top octaves (`E7`,
+    /// `Eb9`: no `/octave` after it) was read as a chord symbol: the token as
+    /// written. Only the design lint reads it.
+    pub bare_symbol: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -561,6 +597,8 @@ pub struct TrackDef {
     pub sidechain: Option<f32>,           // per-track sidechain amount (overrides global)
     pub sidechain_source: Option<String>, // what ducks it; None = the global source
     pub arp: Option<ArpDef>,              // `arp up rate=16 gate=0.6 octaves=2`, `arp off`
+    /// `choke open`: a note of this track cuts what track `open` is sounding.
+    pub choke: Option<String>,
 }
 
 /// A change made to a pattern on the `play` line. Each works on the
@@ -670,6 +708,11 @@ pub struct OpEnvelopeDef {
 pub struct AutomationDef {
     pub target: String,      // "funk_bass.cutoff" or "reverb_mix"
     pub keyframes: Vec<f32>, // evenly spaced: 2 = linear, 3 = triangle, more = a curve
+    /// The unit written against each keyframe, lowercase (`800hz`, `60%`);
+    /// `None` for a plain number. As long as `keyframes`.
+    pub units: Vec<Option<String>>,
+    /// Where the lane is written.
+    pub line: Line,
     /// `over 8`: the lane's length in bars. Only a top-level lane has one,
     /// and it must; a scene lane spans its scene.
     pub over: Option<u32>,
