@@ -1101,8 +1101,11 @@ pub fn json(kinds: &[ModuleKind]) -> String {
             };
             let unit = match s.curve.unit() {
                 Some(unit) => alloc::format!(
-                    ", \"unit\": \"{}\", \"unit_range\": \"{}\", \"unit_default\": \"{}\"",
+                    ", \"unit\": \"{}\", \"curve\": \"{}\", \"from\": {}, \"to\": {}, \"unit_range\": \"{}\", \"unit_default\": \"{}\"",
                     unit.suffix(),
+                    if matches!(s.curve, Curve::Exp { .. }) { "exp" } else { "lin" },
+                    s.curve.to_real(0.0),
+                    s.curve.to_real(1.0),
                     s.curve.describe(),
                     write_amount(s.curve.to_real(s.default), unit)
                 ),

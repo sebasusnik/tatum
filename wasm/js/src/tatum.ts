@@ -237,6 +237,45 @@ export interface CreateOptions {
   context?: AudioContext;
 }
 
+export interface CatalogArg {
+  name: string;
+  min: number;
+  max: number;
+  default: number;
+  whole?: boolean;
+  doc: string;
+}
+export interface CatalogNode {
+  name: string;
+  aliases: string[];
+  category: string;
+  in_chains: boolean;
+  /** Takes a word first (`saw`), or a division (`3/16`). */
+  waveform: boolean;
+  rhythm: boolean;
+  positional: CatalogArg[];
+  named: CatalogArg[];
+  ports: { name: string; doc: string }[];
+  /** The arguments a lane or a hand can move while it plays. */
+  moves?: string[];
+  doc: string;
+}
+export interface CatalogParam extends CatalogArg {
+  type: "unit" | "bipolar" | "gain" | "choice";
+  choices?: string[];
+  unit?: "hz" | "ms" | "st" | "x";
+  /** How 0 to 1 goes from `from` to `to`, in the unit. */
+  curve?: "exp" | "lin";
+  from?: number;
+  to?: number;
+  unit_range?: string;
+}
+export interface Catalog extends Answer {
+  modules: Record<string, CatalogParam[]>;
+  nodes: CatalogNode[];
+  track: { name: string; range: string; default: string; doc: string }[];
+}
+
 type Listener = (position: Position) => void;
 
 export class Tatum {
@@ -342,6 +381,51 @@ export class Tatum {
   /** Where the text leaves a target (0..127) and what it reads there. */
   probeKnob(target: string): Promise<Answer & { found: boolean; rest: number | null; reading: string | null }> {
     return this.command({ op: "probe_knob", target });
+  }
+
+  /** A target at a value as the engine reads it (Hz, a share), until the text or a lane moves it. */
+  put(target: string, value: number): Promise<Answer & { found: boolean }> {
+    return this.command({ op: "put", target, value });
+  }
+
+  /** Stopped at a bar, with the keys heard on the sounds it has there. */
+  stand(bar: number): Promise<Answer> {
+    return this.command({ op: "stand", bar });
+  }
+
+  /** A key on one track's instrument; velocity 0 lets it go. */
+  note(track: string, note: number, velocity: number): Promise<Answer & { found: boolean }> {
+    return this.command({ op: "note", track, note, velocity });
+  }
+
+  /** The hand off a target: back to what the text gives it, and to its lane. */
+  letGo(target: string): Promise<Answer> {
+    return this.command({ op: "let_go", target });
+  }
+
+  /** Play from a bar, counted from 0: at once, or when the one playing ends. */
+  seek(bar: number, onBar = false): Promise<Answer> {
+    return this.command(onBar ? { op: "seek", bar, on_bar: true } : { op: "seek", bar });
+  }
+
+  /** Those bars again and again, `to` not included; without them, on to the end. */
+  loop(from?: number, to?: number): Promise<Answer> {
+    return this.command(from === undefined ? { op: "loop" } : { op: "loop", from, to });
+  }
+
+  /** Every load from now on at this gain, instead of measuring the whole song each time. */
+  outputGain(gain: number): Promise<Answer> {
+    return this.command({ op: "output_gain", gain });
+  }
+
+  /** Each track's peak since it was last asked. */
+  meters(): Promise<Answer & { peaks: Record<string, number> }> {
+    return this.command({ op: "meters" });
+  }
+
+  /** Every node, module parameter and track option there is. */
+  catalog(): Promise<Catalog> {
+    return this.command<Catalog>({ op: "catalog" });
   }
 
   mute(track: string): Promise<Answer> {

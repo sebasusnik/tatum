@@ -14,7 +14,8 @@
       "default": "./dist/tatum.js"
     },
     "./processor": "./src/tatum-processor.js",
-    "./wasm": "./pkg/tatum_wasm_bg.wasm"
+    "./wasm": "./pkg/tatum_wasm_bg.wasm",
+    "./core": "./pkg/tatum_wasm.js"
   },
   "files": [
     "dist",

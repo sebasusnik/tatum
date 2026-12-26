@@ -7,6 +7,7 @@
     "engine": "node scripts/copy-engine.mjs",
     "dev": "npm run engine && vite",
     "designer": "npm run engine && vite --open /designer.html",
+    "estudio": "npm run engine && vite --open /estudio.html",
     "build": "npm run engine && tsc --noEmit && vite build",
     "test": "node --experimental-strip-types --test test/*.test.mjs",
     "preview": "vite preview"

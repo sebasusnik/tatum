@@ -11,6 +11,7 @@ use super::SongEngine;
 impl SongEngine {
     pub fn start(&mut self) {
         self.running = true;
+        self.standing = false;
         self.timing_rng = Rng::new(7919); // reset for deterministic humanization
         self.reseed_tracks();
         self.current_step_duration = self.effective_step_samples(0);
@@ -48,6 +49,14 @@ impl SongEngine {
             track.current_notes_count = 0;
             track.gate_samples_remaining = 0.0;
         }
+    }
+
+    /// Stand still at `bar`: levels and values as the scene of that bar has
+    /// them, no step taken, and the keys heard.
+    pub fn stand_at(&mut self, bar: usize) {
+        self.start_from_bar(bar);
+        self.running = false;
+        self.standing = true;
     }
 
     /// Render the entire song (or specified number of bars) to stereo buffers.
@@ -113,6 +122,7 @@ impl SongEngine {
             }
         }
         self.running = false;
+        self.standing = false;
         self.sample_counter = 0.0;
         self.current_step_duration = self.samples_per_step;
         self.timing_rng = Rng::new(7919);
@@ -217,6 +227,7 @@ impl SongEngine {
     /// Fast-forwards through the arrangement to land on the right scene.
     pub fn start_from_bar(&mut self, bar: usize) {
         self.running = true;
+        self.standing = false;
         self.timing_rng = Rng::new(7919);
         self.reseed_tracks();
         self.current_step_duration = self.effective_step_samples(0);

@@ -107,6 +107,17 @@ impl SongEngine {
         self.set_song_clock(self.samples_at_bar(bar));
     }
 
+    /// Go to `bar` while playing: the notes held are let go and ring out, and
+    /// the next sample opens the bar, with its scene and its lanes where they
+    /// would be. For a screen that plays a part again, or jumps to another.
+    pub fn jump_to_bar(&mut self, bar: usize) {
+        for track in self.tracks.iter_mut() {
+            Self::release_track_notes(track, &mut self.instruments);
+        }
+        self.pending_triggers.clear();
+        self.start_before_bar(bar);
+    }
+
     /// Whether the bar this engine is about to cross into is frozen: the
     /// scene that bar opens when it is the first of the next entry of the
     /// arrangement, else what holds now.
