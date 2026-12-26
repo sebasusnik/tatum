@@ -79,6 +79,6 @@ bar, and kept as a rig that `tatum watch` plays by itself. The page is in Spanis
   in `.env.local`).
 
 The knobs are controllers 74 71 76 77 93 18 19 16, the first eight of a KeyLab
-Essential mk3. Pads 1
+Essential mk3; the ninth and the faders hold the amount of a connection. Pads 1
 to 4 pick a variant and the next five put voices in and out. Another controller
 asks which knob it should be.

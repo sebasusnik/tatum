@@ -2,8 +2,9 @@
 // under the hands is -- the eight knobs in a row, the keys below -- so
 // looking at one is looking at the other.
 
-import { For, Show, createMemo, onCleanup, onMount } from "solid-js";
+import { For, Match, Show, Switch, createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import { Anillo } from "./Anillo";
+import { Conexiones } from "./PanelConexiones";
 import { Perillas } from "./Perilla";
 import { Teclas } from "./Teclas";
 import { Voces } from "./ListaVoces";
@@ -57,6 +58,7 @@ export function Designer() {
   const sugerida = createMemo(() =>
     tocando() ? (voz(elegidaVoz()).orden.find((id) => !yaTocada(id)) ?? null) : null,
   );
+  const [panel, setPanel] = createSignal<"oido" | "conexiones">("oido");
   onMount(() => {
     void conectarSiPuede();
     void buscarServidor();
@@ -130,25 +132,35 @@ export function Designer() {
           <h1>{voz(elegidaVoz()).nombre}</h1>
           <Guia />
           <section>
-            <h2>Elegir de oído</h2>
-            <div class="variantes">
-              <For each={opciones()}>
-                {(v, i) => (
-                  <button aria-pressed={elegida() === i()} onClick={() => elegir(i())}>
-                    {v.nombre}
-                    <Show when={teclado()}>
-                      <small>pad {i() + 1}</small>
-                    </Show>
+            <div class="solapas" role="tablist">
+              <Solapa id="oido">Elegir de oído</Solapa>
+              <Solapa id="conexiones">Conexiones</Solapa>
+            </div>
+            <Switch>
+              <Match when={panel() === "oido"}>
+                <div class="variantes">
+                  <For each={opciones()}>
+                    {(v, i) => (
+                      <button aria-pressed={elegida() === i()} onClick={() => elegir(i())}>
+                        {v.nombre}
+                        <Show when={teclado()}>
+                          <small>pad {i() + 1}</small>
+                        </Show>
+                      </button>
+                    )}
+                  </For>
+                </div>
+                <div class="fila">
+                  <button onClick={otrasCuatro}>Otras cuatro</button>
+                  <button disabled={esOriginal()} onClick={volverAlOriginal}>
+                    Volver al original
                   </button>
-                )}
-              </For>
-            </div>
-            <div class="fila">
-              <button onClick={otrasCuatro}>Otras cuatro</button>
-              <button disabled={esOriginal()} onClick={volverAlOriginal}>
-                Volver al original
-              </button>
-            </div>
+                </div>
+              </Match>
+              <Match when={panel() === "conexiones"}>
+                <Conexiones />
+              </Match>
+            </Switch>
           </section>
         </div>
       </main>
@@ -157,6 +169,14 @@ export function Designer() {
       <Teclas />
     </div>
   );
+
+  function Solapa(props: { id: "oido" | "conexiones"; children: string }) {
+    return (
+      <button role="tab" aria-selected={panel() === props.id} onClick={() => setPanel(props.id)}>
+        {props.children}
+      </button>
+    );
+  }
 
   function Espera() {
     return (
