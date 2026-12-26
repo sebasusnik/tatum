@@ -5,6 +5,7 @@
 import { For, Match, Show, Switch, createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import { Anillo } from "./Anillo";
 import { Conexiones } from "./PanelConexiones";
+import { Pedir } from "./PanelPedir";
 import { Perillas } from "./Perilla";
 import { Teclas } from "./Teclas";
 import { Voces } from "./ListaVoces";
@@ -58,7 +59,7 @@ export function Designer() {
   const sugerida = createMemo(() =>
     tocando() ? (voz(elegidaVoz()).orden.find((id) => !yaTocada(id)) ?? null) : null,
   );
-  const [panel, setPanel] = createSignal<"oido" | "conexiones">("oido");
+  const [panel, setPanel] = createSignal<"oido" | "pedir" | "conexiones">("oido");
   onMount(() => {
     void conectarSiPuede();
     void buscarServidor();
@@ -134,6 +135,7 @@ export function Designer() {
           <section>
             <div class="solapas" role="tablist">
               <Solapa id="oido">Elegir de oído</Solapa>
+              <Solapa id="pedir">Pedir un cambio</Solapa>
               <Solapa id="conexiones">Conexiones</Solapa>
             </div>
             <Switch>
@@ -157,6 +159,9 @@ export function Designer() {
                   </button>
                 </div>
               </Match>
+              <Match when={panel() === "pedir"}>
+                <Pedir />
+              </Match>
               <Match when={panel() === "conexiones"}>
                 <Conexiones />
               </Match>
@@ -170,7 +175,7 @@ export function Designer() {
     </div>
   );
 
-  function Solapa(props: { id: "oido" | "conexiones"; children: string }) {
+  function Solapa(props: { id: "oido" | "pedir" | "conexiones"; children: string }) {
     return (
       <button role="tab" aria-selected={panel() === props.id} onClick={() => setPanel(props.id)}>
         {props.children}

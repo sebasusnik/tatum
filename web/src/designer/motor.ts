@@ -15,6 +15,7 @@ import {
   mismaForma,
   type Conexion,
 } from "./conexiones";
+import { aplicar, leerSolo, revisar, type Propuesta, type Respuesta } from "./pedidos";
 import { IDS, MAX, PERILLAS, enEscala, iguales, limitar, perilla, seguir, variantes, type Id, type Sonido } from "./perillas";
 import { CC_NIVEL, PAD_CALLA, PAD_ENTRA, PAD_VOZ, estadoDe, textoGuardado, textoVivo, type Partes } from "./texto";
 import { EDITABLES, VOCES, esEditable, voz, type Editable, type VozId } from "./voces";
@@ -151,8 +152,10 @@ const [aviso, setAviso] = createSignal("");
 const [ccNuevo, setCcNuevo] = createSignal<number | null>(null);
 /** How the keys answer the hand: under 1 a light touch is already loud. */
 const [curva, setCurvaSenal] = createSignal<number>(leer<number>(CURVA) ?? 1);
+const [respuesta, setRespuesta] = createSignal<(Respuesta & { voz: Editable }) | null>(null);
+const [pidiendo, setPidiendo] = createSignal(false);
 const [guardados, setGuardados] = createSignal<string[]>([]);
-/** The dev server is there: a page only built can not keep. */
+/** The dev server is there: a page only built can neither keep nor ask. */
 const [hayServidor, setHayServidor] = createSignal(false);
 
 export {
@@ -171,8 +174,10 @@ export {
   mesa,
   notas,
   patrones,
+  pidiendo,
   posicion,
   puedeDeshacer,
+  respuesta,
   setDeAPoco,
   sola,
   suena,
@@ -339,6 +344,7 @@ export function elegirVoz(id: Editable): void {
   setManual(false);
   setElegidaVoz(id);
   setUltima(null);
+  setRespuesta(null);
   void motor?.scene(id);
   acomodar();
 }
@@ -769,7 +775,7 @@ export async function conectarSiPuede(): Promise<void> {
   }
 }
 
-// ── Kept ─────────────────────────────────────────────
+// ── Kept, and asked for ─────────────────────────────────────────────
 
 async function api<T>(camino: string, x?: unknown): Promise<T> {
   const r = await fetch(
@@ -828,4 +834,56 @@ export async function abrir(nombre: string): Promise<void> {
   } catch (e) {
     setAviso(`No pude abrirlo. ${e instanceof Error ? e.message : ""}`);
   }
+}
+
+let turno = 0;
+export async function pedir(pedido: string): Promise<void> {
+  if (!pedido.trim()) return;
+  cerrarGesto();
+  const este = ++turno;
+  const id = elegidaVoz();
+  const solo = leerSolo(pedido);
+  if (solo) {
+    setRespuesta({ ...solo, voz: id });
+    setPidiendo(false);
+    return;
+  }
+  setPidiendo(true);
+  setRespuesta(null);
+  try {
+    const ahora = {
+      perillas: Object.fromEntries(IDS.map((p) => [p, limitar(sonido()[p])])),
+      conexiones: conexiones().map((c) => ({
+        fuente: c.fuente,
+        destino: c.destino,
+        cuanto: Math.round((c.cuanto / MAX) * 100),
+      })),
+    };
+    const r = revisar(await api<unknown>("pedir", { voz: voz(id).nombre, ahora, pedido }));
+    if (este === turno && id === elegidaVoz()) setRespuesta({ ...r, voz: id });
+  } catch (e) {
+    if (este === turno)
+      setRespuesta({ resumen: `No pude pedirlo. ${e instanceof Error ? e.message : ""}`, propuestas: [], voz: id });
+  } finally {
+    if (este === turno) setPidiendo(false);
+  }
+}
+
+/** Where the asked change started, so that each proposal is of the same sound. */
+let antesDelPedido: { de: Respuesta; estado: EstadoVoz } | null = null;
+export function usarPropuesta(p: Propuesta): void {
+  const r = respuesta();
+  if (!r || r.voz !== elegidaVoz()) return;
+  cerrarGesto();
+  if (antesDelPedido?.de !== r) antesDelPedido = { de: r, estado: actual() };
+  foto();
+  const e = antesDelPedido.estado;
+  const { sonido: s, conexiones: cs } = aplicar(
+    e.sonido,
+    e.conexiones,
+    p,
+    CONTROLES.map((c) => c.cc),
+  );
+  ponerVoz({ sonido: s, conexiones: cs, base: s, elegida: -1 });
+  setUltima(null);
 }
