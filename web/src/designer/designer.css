@@ -113,3 +113,36 @@ h2 { font-size: 16px; font-weight: 600; margin-bottom: 10px; color: var(--tenue)
   .variantes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 .guia-texto strong { color: var(--cyan); font-weight: 600; }
+
+select, input { font: inherit; color: inherit; }
+select { min-height: 44px; padding: 0 10px; background: var(--alto); border: 1px solid var(--linea); border-radius: 2px; }
+input[type="range"] { accent-color: var(--cyan); height: 44px; margin: 0; width: 100%; }
+.loop { grid-template-columns: minmax(0, 1fr) 232px; gap: 28px; }
+.voces { display: grid; gap: 6px; width: 100%; }
+.fila-voz { display: grid; grid-template-columns: minmax(0, 1fr) 84px; gap: 6px; }
+.nombre-voz { display: flex; align-items: center; gap: 8px; padding: 0 12px; font-weight: 700; text-align: left; }
+span.nombre-voz { border: 1px solid transparent; }
+.nombre-voz small { white-space: nowrap; font-weight: 400; font-size: 14px; color: var(--tenue); }
+.fila-voz .entra { padding: 0; }
+.fila-voz .entra.espera { background: none; border-color: var(--cyan); color: var(--cyan); }
+.fila-voz.mia .nombre-voz { border-color: var(--cyan); }
+.de-a-poco { font-size: 15px; padding: 0 8px; }
+.voz circle.banda { stroke: transparent; stroke-width: 36; pointer-events: stroke; }
+.voz.tomable { cursor: pointer; }
+.voz path, .voz text, .voz circle:not(.banda) { pointer-events: none; }
+.voz text { font-size: 14px; }
+.guia-texto .fuera { color: var(--cyan); margin-bottom: 6px; }
+.lado section { min-height: 252px; }
+.entra small, .variantes small { display: block; font-weight: 400; font-size: 12px; line-height: 1.1; opacity: 0.75; }
+.nota { color: var(--tenue); font-size: 14px; }
+@media (max-width: 1360px) { .loop { gap: 18px; grid-template-columns: minmax(0, 1fr) 210px; } main { gap: 28px; } }
+@media (max-width: 560px) { .loop { grid-template-columns: minmax(0, 1fr); } }
+@media (max-height: 800px) and (min-width: 901px) {
+  .designer { gap: 10px; padding-block: 10px; }
+  .lado { gap: 10px; }
+  h1 { font-size: 34px; }
+  .guia-texto { min-height: 56px; }
+  .guia-texto .grande { font-size: 20px; }
+  .lado section { min-height: 222px; }
+  .teclas button { min-height: 56px; height: 56px; }
+}

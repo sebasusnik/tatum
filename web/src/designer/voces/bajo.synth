@@ -1,10 +1,7 @@
-# The voice under design: a bass and its sub, one instrument. The body goes
-# through the filter and the drive, with what is odd let in between the two so
-# that a shut filter does not hide it; the sub joins after them, a clean sine,
-# so no knob on the body thins the floor. Both end with the same envelope.
-#
-# It is put after a loop that has a track `pum` (the kick), a pattern `linea`
-# (the bass line) and the two send returns.
+# A bass and its sub, one instrument. The body goes through the filter and
+# the drive, with what is odd let in between the two so that a shut filter
+# does not hide it; the sub joins after them, a clean sine, so no knob on the
+# body thins the floor. Both end with the same envelope.
 instrument bajo {
   gain 0.8
   osc saw(55, glide=45ms) as a
@@ -16,8 +13,6 @@ instrument bajo {
   gain(0) as raro
   gain(0) as torcer
   gain(0.5) as sub
-  vel(1) as fuerza
-  gain(0.8) as responde
   perc(0.001, 0.16) as pellizco
   gain(1.5) as golpe
   lfo(1, 1, bars=2) as vuelta
@@ -38,8 +33,6 @@ instrument bajo {
   la > mix
   lb > mix
   mix > filt
-  fuerza > responde
-  responde > filt.cutoff
   pellizco > golpe
   golpe > filt.cutoff
   vuelta > mueve
@@ -57,17 +50,15 @@ instrument bajo {
   todo > amp
   amp > out
 }
-pattern nada { - }
 track bajo { play linea using bajo level 0.8 velocity 1.0 gate 0.8 sidechain 0.6 from=pum }
 
-# One controller a knob, the first eight of a KeyLab Essential mk3, left to right.
-midi {
+page bajo {
   cc 74 > bajo filt cutoff 70hz..2200hz            # brillo
   cc 74 > bajo empuje amount 1..2.6
   cc 71 > bajo sub amount 0..1.1                   # cuerpo
   cc 76 > bajo golpe amount 0..4.5                 # golpe
   cc 76 > bajo filt resonance 5%..70%
-  cc 77 > bajo amp decay 0.06..0.9               # largo
+  cc 77 > bajo amp decay 0.06..0.9                 # largo
   cc 77 > bajo amp sustain 0..0.9
   cc 77 > bajo amp release 0.025..0.45
   cc 77 > bajo pellizco decay 0.06..0.5
@@ -79,7 +70,4 @@ midi {
   cc 19 > bajo reverb_send 0..0.5
   cc 16 > bajo torcer amount 0..0.8                # rareza
   cc 16 > bajo raro amount 0..0.6
-  zone bass 36..108 > bajo notes
-  lock snap
-  pad 127 > latch bajo play nada                  # paused: the line rests and the keys play
 }

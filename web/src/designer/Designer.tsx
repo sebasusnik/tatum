@@ -1,38 +1,48 @@
-// The designer: one voice, inside its loop. Laid out as the keyboard under
-// the hands is -- the eight knobs in a row, the keys below -- so looking at
-// one is looking at the other.
+// The designer: the voices of a loop, one in hand. Laid out as the keyboard
+// under the hands is -- the eight knobs in a row, the keys below -- so
+// looking at one is looking at the other.
 
 import { For, Show, createMemo, onCleanup, onMount } from "solid-js";
 import { Anillo } from "./Anillo";
 import { Perillas } from "./Perilla";
 import { Teclas } from "./Teclas";
+import { Voces } from "./ListaVoces";
 import {
+  abrir,
   alternarSola,
   aprender,
   aviso,
+  buscarServidor,
   ccNuevo,
   conectar,
   conectarSiPuede,
   deshacer,
   despertar,
   elegida,
+  elegidaVoz,
   elegir,
+  esOriginal,
   estado,
   falla,
   girando,
+  guardados,
+  guardar,
+  hayServidor,
   opciones,
   otrasCuatro,
   puedeDeshacer,
   sola,
   sonido,
+  suena,
   teclado,
-  tocadas,
   tocando,
   tocar,
   ultima,
   volverAlOriginal,
+  yaTocada,
 } from "./motor";
-import { ORDEN, ORIGINAL, enPalabras, iguales, numero, perilla } from "./perillas";
+import { enPalabras, numero, perilla } from "./perillas";
+import { voz } from "./voces";
 
 const mayuscula = (s: string) => s[0].toUpperCase() + s.slice(1);
 
@@ -44,13 +54,17 @@ function sinFoco(e: MouseEvent): void {
 }
 
 export function Designer() {
-  const sugerida = createMemo(() => (tocando() ? (ORDEN.find((id) => !tocadas().includes(id)) ?? null) : null));
+  const sugerida = createMemo(() =>
+    tocando() ? (voz(elegidaVoz()).orden.find((id) => !yaTocada(id)) ?? null) : null,
+  );
   onMount(() => {
     void conectarSiPuede();
+    void buscarServidor();
     // A browser gives sound after a gesture: any one will do, so that the
     // keyboard is not mute because the hand never went to the mouse.
     const gesto = () => void despertar();
     const atajos = (e: KeyboardEvent) => {
+      if (e.target instanceof Element && e.target.closest("input, select")) return;
       if (e.code === "KeyZ" && (e.metaKey || e.ctrlKey)) {
         e.preventDefault();
         deshacer();
@@ -75,7 +89,7 @@ export function Designer() {
           {estado() === "cargando" ? "Cargando" : tocando() ? "Pausa" : "Tocar"}
         </button>
         <button aria-pressed={sola()} onClick={alternarSola}>
-          Solo el bajo
+          Solo esta voz
         </button>
         <button disabled={!puedeDeshacer()} onClick={deshacer}>
           Deshacer
@@ -84,6 +98,22 @@ export function Designer() {
         <span class="aviso" role="status">
           {aviso()}
         </span>
+        <Show when={hayServidor()}>
+          <button onClick={() => void guardar()}>Guardar</button>
+          <Show when={guardados().length > 0}>
+            <select
+              aria-label="Abrir un guardado"
+              onChange={(e) => {
+                const n = e.currentTarget.value;
+                e.currentTarget.value = "";
+                if (n) void abrir(n);
+              }}
+            >
+              <option value="">Abrir</option>
+              <For each={guardados()}>{(n) => <option value={n}>{n}</option>}</For>
+            </select>
+          </Show>
+        </Show>
         <Show when={teclado()} fallback={<button onClick={() => void conectar()}>Conectar KeyLab</button>}>
           <span class="conectado">{teclado()}</span>
         </Show>
@@ -94,9 +124,10 @@ export function Designer() {
           <Show when={estado() === "listo"} fallback={<Espera />}>
             <Anillo />
           </Show>
+          <Voces />
         </div>
         <div class="lado">
-          <h1>Bajo y sub</h1>
+          <h1>{voz(elegidaVoz()).nombre}</h1>
           <Guia />
           <section>
             <h2>Elegir de oído</h2>
@@ -105,13 +136,16 @@ export function Designer() {
                 {(v, i) => (
                   <button aria-pressed={elegida() === i()} onClick={() => elegir(i())}>
                     {v.nombre}
+                    <Show when={teclado()}>
+                      <small>pad {i() + 1}</small>
+                    </Show>
                   </button>
                 )}
               </For>
             </div>
             <div class="fila">
               <button onClick={otrasCuatro}>Otras cuatro</button>
-              <button disabled={iguales(sonido(), ORIGINAL)} onClick={volverAlOriginal}>
+              <button disabled={esOriginal()} onClick={volverAlOriginal}>
                 Volver al original
               </button>
             </div>
@@ -153,6 +187,9 @@ export function Designer() {
             </>
           }
         >
+          <Show when={tocando() && !suena()[elegidaVoz()]}>
+            <p class="fuera">Esta voz está afuera del loop: se oye con las teclas, o si apretás Afuera.</p>
+          </Show>
           <Show
             when={ultima()}
             fallback={
@@ -162,7 +199,9 @@ export function Designer() {
                   <Show
                     when={sugerida()}
                     fallback={
-                      <p class="grande">{tocando() ? "Girá cualquiera, o elegí una de estas." : "Tocá las teclas, o arrancá el loop."}</p>
+                      <p class="grande">
+                        {tocando() ? "Girá cualquiera, o elegí una de estas." : "Tocá las teclas, o arrancá el loop."}
+                      </p>
                     }
                   >
                     {(id) => (

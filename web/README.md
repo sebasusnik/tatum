@@ -58,18 +58,27 @@ Solid + Vite, no other dependency.
 
 ## The designer
 
-`npm run designer` opens `designer.html`: one voice, a bass and its sub, inside a
-loop, shaped with eight knobs named for what is heard. The page is in Spanish.
+`npm run designer` opens `designer.html`: the voices of a loop, each shaped with
+eight knobs named for what is heard, played from a KeyLab, put in and out on the
+bar, and kept as a rig that `tatum watch` plays by itself. The page is in Spanish.
 
-- `src/designer/bajo.synth` is the voice and the `midi` block that says what each
-  knob moves. Every change of the sound is there, in the language.
+- `src/designer/voces/*.synth` are the voices, each with the page of knobs that
+  says what moves what: kick, bass and sub, a held air, a glassy hit. Every
+  change of the sound is there, in the language.
 - `src/designer/loop.synth` is the loop it opens with. A `web/local/*.synth` takes
-  its place and stays out of the repository; it needs a track `pum`, a pattern
-  `linea`, a `scale` and the two send returns. A build puts it in `dist/`, so do
+  its place and stays out of the repository; it needs the patterns `cuatro` and
+  `linea`, a track `fig`, a `scale` and the two send returns, and may bring its
+  own kick in a comment, `# @bombo kick(...)`. A build puts it in `dist/`, so do
   not publish one made with a loop you want to keep.
-- `perillas.ts` is what needs no engine: names, words, variants, and how a knob of
-  the keyboard moves the screen without a jump. `motor.ts` is the state over the
-  engine. `npm test` covers both.
+- `texto.ts` writes the source the engine gets, and the one that is saved;
+  `conexiones.ts` is what can move what, as wires in that source; `perillas.ts` is names, words, variants, and
+  how a knob of the keyboard moves the screen without a jump. `motor.ts` is the
+  state over the engine. `npm test` covers all but the last with the real engine.
+- `servidor.ts` is part of the dev server only, and answers only its own page:
+  it saves a rig in a new numbered file (`local/guardados`, or `TATUM_GUARDADOS`
+  in `.env.local`).
 
 The knobs are controllers 74 71 76 77 93 18 19 16, the first eight of a KeyLab
-Essential mk3. Another controller asks which knob it should be.
+Essential mk3. Pads 1
+to 4 pick a variant and the next five put voices in and out. Another controller
+asks which knob it should be.

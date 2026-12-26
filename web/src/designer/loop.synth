@@ -1,6 +1,7 @@
 # The loop the designer opens with when `web/local/` has none of its own: a
-# kick, a short figure, and a line for the bass. What the voice needs from a
-# loop: a track `pum`, a pattern `linea`, a scale and the two send returns.
+# short figure, the kick's pattern and a line for the bass. What the voices
+# need from a loop: the patterns `cuatro` and `linea`, a scale in F#, and the
+# two send returns. The kick, the bass and the textures are the designer's.
 tempo 126
 scale F# phrygian
 reverb size=0.7 damp=0.4 predelay=20 low=50%
@@ -9,10 +10,6 @@ delay sync=dotted_eighth feedback=0.4 filter=0.5
 delay_return { in > highpass(250, 0.05) > out }
 master { in > highpass(25hz) > mono(120hz) > out }
 
-instrument bombo {
-  kick(F#1, start=600hz, body=40ms, hold=50ms, release=140ms, heard=1) as k
-  k > out
-}
 module fm tic {
   algorithm two_op
   mod_index 40%
@@ -22,5 +19,4 @@ module fm tic {
 pattern cuatro { C3 - - - C3 - - - C3 - - - C3 - - - }
 pattern gotas  { - - F#4:0.7 - - A4:0.5 - -  - - F#4:0.6 - - - C#5:0.5 - }
 pattern linea  { - F#1:0.7 - F#1:0.9 - - F#1:0.8 -  - F#1:0.7 - F#1:1 - - A1:0.8 - }
-track pum { play cuatro using bombo level 1 }
 track fig { play gotas using tic level 0.3 reverb_send 0.25 delay_send 0.2 sidechain 0.3 from=pum }

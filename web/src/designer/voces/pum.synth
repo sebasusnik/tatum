@@ -1,0 +1,65 @@
+# The kick. The hit itself is the `kick` node, and a loop may bring its own
+# (`# @bombo kick(...)`): with the knobs where they start it passes almost
+# as it is. The knobs work around it: how long it rings through its own
+# port (`dura` against a fixed `corto`: a gain does not go under zero), a tick of noise in front, a shelf under it, the drive after.
+instrument pum {
+  kick(F#1, start=700hz, snap=5ms, body=35ms, hold=55ms, release=140ms, click=-12db, heard=1) as k
+  lfo(0.01, 1, square) as uno
+  lfo(0.01, -1, square) as menos
+  gain(1.6) as corto
+  gain(1.6) as dura
+  noise() as soplo
+  perc(0.0005, 0.006) as filo
+  highpass(1800hz) as agudo
+  gain(0) as tic
+  osc sine(46.25, pitch=29.3) as chapa
+  perc(0.001, 0.09) as corta
+  gain(0) as metal
+  lfo(1, 1, bars=4) as vuelta
+  gain(0) as mueve
+  gain(0) as respira
+  svf(12000hz, 0.05) as filt
+  lowshelf(85hz, 0) as piso
+  gain(1) as empuje
+  saturate(0.2) as drv
+  gain(1) as nivel
+  gain(1) as todo
+
+  uno > dura
+  dura > k.decay
+  menos > corto
+  corto > k.decay
+  k > mix
+  mix > filt
+  vuelta > mueve
+  mueve > filt.cutoff
+  vuelta > respira
+  respira > k.decay
+  filt > piso
+  piso > empuje
+  empuje > drv
+  soplo > agudo
+  agudo > filo
+  filo > tic
+  tic > drv
+  chapa > corta
+  corta > metal
+  metal > drv
+  drv > nivel
+  nivel > todo
+  todo > out
+}
+track pum { play cuatro using pum level 1.1 }
+
+page pum {
+  cc 74 > pum filt cutoff 250hz..14khz             # brillo
+  cc 71 > pum piso gain -9..9                      # cuerpo
+  cc 76 > pum tic amount 0..0.9                    # golpe
+  cc 77 > pum dura amount 0..2.8                # largo
+  cc 93 > pum mueve amount 0..2.5                  # movimiento
+  cc 93 > pum respira amount 0..1.2
+  cc 18 > pum drv drive 0.1..7                     # suciedad
+  cc 18 > pum nivel amount 1.0..0.6
+  cc 19 > pum reverb_send 0..1                  # espacio
+  cc 16 > pum metal amount 0..0.6                  # rareza
+}

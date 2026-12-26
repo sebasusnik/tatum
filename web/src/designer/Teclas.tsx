@@ -17,6 +17,7 @@ export function Teclas() {
   const abajo = new Map<string, number>();
   const baja = (e: KeyboardEvent) => {
     if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.target instanceof Element && e.target.closest("input, select")) return;
     const i = LETRAS.indexOf(e.code);
     if (i < 0) return;
     abajo.set(e.code, teclas()[i]);

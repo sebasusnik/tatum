@@ -1,15 +1,15 @@
 // The loop as rings, one a voice, the first beat at the top: where the bass
-// falls against the kick is seen without reading a grid. The outer ring, in
-// cyan, is the voice under design.
+// falls against the kick is seen without reading a grid. The one in cyan
+// is the voice in hand; another is taken by touching its ring.
 
 import { For, createEffect, createMemo, onCleanup } from "solid-js";
 import type { Pattern } from "@tatum/engine";
-import { NOMBRE, manual, notas, patrones, posicion, sola, sonido, tocando } from "./motor";
+import { NOMBRE, elegidaVoz, elegirVoz, manual, mesa, notas, patrones, posicion, sola, suena, tocando } from "./motor";
 import { MAX } from "./perillas";
+import { esEditable, voz, type VozId } from "./voces";
 
-const NOMBRES: Record<string, string> = { bajo: "Bajo y sub", pum: "Bombo", fig: "Figura" };
 const C = 260;
-const R = (k: number) => 236 - k * 56;
+const R = (k: number) => 246 - k * 39;
 const punto = (r: number, a: number) => `${C + r * Math.sin(a)} ${C - r * Math.cos(a)}`;
 const mcd = (a: number, b: number): number => (b ? mcd(b, a % b) : a);
 
@@ -35,7 +35,7 @@ export function Anillo() {
     // Too long to read: the longest pattern once, the others cut to it.
     return vuelta <= 96 ? vuelta : (larga()?.length ?? 16);
   });
-  const largoNota = () => 0.35 + (sonido().largo / MAX) * 0.6;
+  const largoNota = (id: VozId) => 0.35 + (esEditable(id) ? mesa()[id].sonido.largo / MAX : 0.4) * 0.6;
 
   let aguja!: SVGGElement;
   let desde = 0;
@@ -69,44 +69,50 @@ export function Anillo() {
     <svg class="anillo" viewBox="0 0 520 520" role="img" aria-label="El loop: un anillo por voz, el primer tiempo arriba">
       <For each={patrones()}>
         {(p, k) => {
-          const mia = k() === 0;
+          const id = p.track as VozId;
+          const mia = () => id === elegidaVoz();
           const r = R(k());
-          const vuelta = (2 * Math.PI) / pasos();
-          const apagada = () => (mia ? manual() || !tocando() : sola() || !tocando());
+          const vuelta = () => (2 * Math.PI) / pasos();
+          const apagada = () => !suena()[id] || !tocando() || (mia() ? manual() : sola());
           return (
-            <g class={mia ? "voz mia" : "voz"} classList={{ apagada: apagada() }}>
+            <g
+              class="voz"
+              classList={{ mia: mia(), apagada: apagada(), tomable: esEditable(id) }}
+              onClick={() => esEditable(id) && elegirVoz(id)}
+            >
+              <circle class="banda" cx={C} cy={C} r={r} />
               <circle cx={C} cy={C} r={r} />
               <For each={Array.from({ length: Math.ceil(pasos() / p.length) }, (_, v) => v * p.length)}>
                 {(corrido) => (
                   <For each={golpes(p).filter((g) => corrido + g.en < pasos())}>
                     {(g) => {
-                      const a = (corrido + g.en) * vuelta;
-                      const l = () => vuelta * (mia ? g.pasos - 1 + largoNota() : g.pasos * 0.6);
+                      const a = () => (corrido + g.en) * vuelta();
+                      const l = () => vuelta() * (g.pasos - 1 + largoNota(id));
                       return (
                         <path
-                          d={`M${punto(r, a)}A${r} ${r} 0 0 1 ${punto(r, a + l())}`}
-                          stroke-width={6 + g.fuerza * 16}
+                          d={`M${punto(r, a())}A${r} ${r} 0 ${l() > Math.PI ? 1 : 0} 1 ${punto(r, a() + l())}`}
+                          stroke-width={4 + g.fuerza * 12}
                         />
                       );
                     }}
                   </For>
                 )}
               </For>
-              <path id={`arco-${p.track}`} class="guia" d={`M${punto(r - 32, 0.02)}A${r - 32} ${r - 32} 0 0 1 ${punto(r - 32, 3)}`} />
+              <path id={`arco-${p.track}`} class="guia" d={`M${punto(r - 23, 0.03)}A${r - 23} ${r - 23} 0 0 1 ${punto(r - 23, 3)}`} />
               <text>
-                <textPath href={`#arco-${p.track}`}>{NOMBRES[p.track] ?? p.track}</textPath>
+                <textPath href={`#arco-${p.track}`}>{voz(id).nombre}</textPath>
               </text>
             </g>
           );
         }}
       </For>
       <g ref={aguja} class="aguja" classList={{ quieta: !tocando() }}>
-        <path d={`M${C} ${C - 78}V4`} />
+        <path d={`M${C} ${C - 62}V4`} />
       </g>
-      <text class="centro" x={C} y={C - 2}>
+      <text class="centro" x={C} y={C - 4}>
         {NOMBRE}
       </text>
-      <text class="bajo-centro" x={C} y={C + 24}>
+      <text class="bajo-centro" x={C} y={C + 18}>
         {notas().length || manual() ? "tocás vos" : tocando() ? `${Math.round((pasos() / 16) * 10) / 10} compases` : "en pausa"}
       </text>
     </svg>

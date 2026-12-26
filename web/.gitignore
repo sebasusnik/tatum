@@ -5,3 +5,6 @@ public/engine/
 
 # A loop of your own for the designer, kept out of the repository.
 local/
+
+# Where the designer keeps its rigs on this machine.
+.env.local
