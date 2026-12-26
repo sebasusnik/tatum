@@ -2,3 +2,6 @@ node_modules/
 dist/
 # Copied from @tatum/engine by scripts/copy-engine.mjs.
 public/engine/
+
+# A loop of your own for the designer, kept out of the repository.
+local/

@@ -55,3 +55,21 @@ What it is made of:
   is loaded by URL and imports the glue beside it, which no bundler follows.
 
 Solid + Vite, no other dependency.
+
+## The designer
+
+`npm run designer` opens `designer.html`: one voice, a bass and its sub, inside a
+loop, shaped with eight knobs named for what is heard. The page is in Spanish.
+
+- `src/designer/bajo.synth` is the voice and the `midi` block that says what each
+  knob moves. Every change of the sound is there, in the language.
+- `src/designer/loop.synth` is the loop it opens with. A `web/local/*.synth` takes
+  its place and stays out of the repository; it needs a track `pum`, a pattern
+  `linea`, a `scale` and the two send returns. A build puts it in `dist/`, so do
+  not publish one made with a loop you want to keep.
+- `perillas.ts` is what needs no engine: names, words, variants, and how a knob of
+  the keyboard moves the screen without a jump. `motor.ts` is the state over the
+  engine. `npm test` covers both.
+
+The knobs are controllers 74 71 76 77 93 18 19 16, the first eight of a KeyLab
+Essential mk3. Another controller asks which knob it should be.
