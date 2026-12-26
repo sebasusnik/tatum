@@ -45,6 +45,7 @@ const GESTO_MS = 800;
 const COMPASES_DE_A_POCO = 4;
 const GUARDADO = "tatum.designer.mesa";
 const MAPA = "tatum.designer.mapa";
+const CURVA = "tatum.designer.curva";
 
 /** All there is to know of a voice's sound. */
 export interface EstadoVoz {
@@ -148,6 +149,8 @@ const [puedeDeshacer, setPuedeDeshacer] = createSignal(false);
 const [teclado, setTeclado] = createSignal<string | null>(null);
 const [aviso, setAviso] = createSignal("");
 const [ccNuevo, setCcNuevo] = createSignal<number | null>(null);
+/** How the keys answer the hand: under 1 a light touch is already loud. */
+const [curva, setCurvaSenal] = createSignal<number>(leer<number>(CURVA) ?? 1);
 const [guardados, setGuardados] = createSignal<string[]>([]);
 /** The dev server is there: a page only built can not keep. */
 const [hayServidor, setHayServidor] = createSignal(false);
@@ -156,6 +159,7 @@ export {
   aviso,
   cambia,
   ccNuevo,
+  curva,
   deAPoco,
   elegidaVoz,
   estado,
@@ -465,6 +469,41 @@ export function deshacer(): void {
   setPuedeDeshacer(historia.length > 0);
 }
 
+// ── What moves what ─────────────────────────────────────────────────
+
+export const controlesLibres = () =>
+  CONTROLES.map((c) => c.cc).filter((cc) => !conexiones().some((c) => c.control === cc));
+
+export function conectarCon(fuente: Conexion["fuente"], destino: Conexion["destino"]): void {
+  cerrarGesto();
+  const id = [...Array(MAX_CONEXIONES).keys()].find((i) => !conexiones().some((c) => c.id === i));
+  if (id === undefined) return;
+  foto();
+  const control = controlesLibres()[0] ?? null;
+  ponerVoz({ conexiones: [...conexiones(), { id, fuente, destino, cuanto: 0, control }] });
+}
+
+export function cambiarConexion(id: number, cambios: Partial<Omit<Conexion, "id">>): void {
+  if (cambios.cuanto !== undefined) mover();
+  else {
+    cerrarGesto();
+    foto();
+  }
+  ponerVoz({
+    conexiones: conexiones().map((c) => {
+      if (c.id === id) return { ...c, ...cambios };
+      // One control, one connection: the last asked keeps it.
+      return cambios.control != null && c.control === cambios.control ? { ...c, control: null } : c;
+    }),
+  });
+}
+
+export function quitarConexion(id: number): void {
+  cerrarGesto();
+  foto();
+  ponerVoz({ conexiones: conexiones().filter((c) => c.id !== id) });
+}
+
 // ── In and out, on the bar ──────────────────────────────────────────
 
 /** Fades on their way: the level goes from and to, over so many steps. */
@@ -563,6 +602,11 @@ const apretadas = new Map<string, number>();
 
 export const escala = () => patrones()[0]?.scale ?? { root: 6, intervals: [0, 1, 3, 5, 7, 8, 10] };
 
+export function setCurva(v: number): void {
+  setCurvaSenal(v);
+  anotar(CURVA, v);
+}
+
 /** The octave button may leave the keys under the bass's zone: brought in. */
 function enZona(nota: number): number {
   let n = nota;
@@ -586,7 +630,8 @@ export function apretar(nota: number, fuerza: number, quien = "pantalla"): void 
   }
   apretadas.set(`${quien} ${nota}`, n);
   mostrarNotas();
-  void motor.midi([0x90, n, Math.max(1, limitar(fuerza))]);
+  const f = quien === "pantalla" ? fuerza : 127 * (fuerza / 127) ** curva();
+  void motor.midi([0x90, n, Math.max(1, limitar(f))]);
 }
 
 export function soltar(nota: number, quien = "pantalla"): void {
@@ -656,7 +701,13 @@ function control(cc: number, valor: number): void {
     girar(id, seguir(sonido()[id], antes, valor));
     return;
   }
-  if (CONTROLES.some((x) => x.cc === cc)) setAviso("Ese control no tiene nada");
+  const c = conexiones().find((x) => x.control === cc);
+  const nombre = CONTROLES.find((x) => x.cc === cc)?.nombre;
+  if (c) {
+    setAviso("");
+    const v = seguir(c.cuanto, antes, valor);
+    if (v !== c.cuanto) cambiarConexion(c.id, { cuanto: v });
+  } else if (nombre) setAviso(`${nombre}: libre. Se usa en Conexiones.`);
   else if (!NO_ES(cc)) setCcNuevo(cc);
 }
 
