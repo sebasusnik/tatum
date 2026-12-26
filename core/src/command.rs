@@ -870,7 +870,7 @@ fn arg_json(a: &crate::nodes::Arg, value: f32, named: bool, set: bool) -> String
 
 /// Every chain node's `wet`, which no spec lists: dry to wet, 1 unless written.
 const WET_ARG: crate::nodes::Arg =
-    crate::nodes::Arg { name: crate::nodes::WET, min: 0.0, max: 1.0, default: 1.0, doc: "dry to wet" };
+    crate::nodes::Arg { name: crate::nodes::WET, min: 0.0, max: 1.0, default: 1.0, whole: false, doc: "dry to wet" };
 
 /// What the language has to put in a chain, for a picker: every effect
 /// and filter a track, bus or master chain takes, with its arguments.

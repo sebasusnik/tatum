@@ -66,6 +66,8 @@ pub(super) struct PendingTrigger {
     pub(super) velocity: f32,
     pub(super) release: u8,
     pub(super) slide: bool,
+    /// The note a slide leaves: the one before it in its run.
+    pub(super) from: u8,
 }
 pub(super) const NO_RELEASE: u8 = 255;
 
@@ -102,8 +104,8 @@ impl SongEngine {
         if count > 0 {
             let inst_idx = track.instrument_idx;
             if inst_idx < instruments.len() {
-                for ni in 0..count {
-                    instruments[inst_idx].note_off(track.current_notes[ni]);
+                for &n in &track.current_notes[..count] {
+                    instruments[inst_idx].note_off(n);
                 }
             }
             track.current_notes_count = 0;
@@ -134,7 +136,15 @@ impl SongEngine {
         Self::push_pending(
             pending,
             instruments,
-            PendingTrigger { samples, inst_idx, midi_note, velocity: vel, release: NO_RELEASE, slide: false },
+            PendingTrigger {
+                samples,
+                inst_idx,
+                midi_note,
+                velocity: vel,
+                release: NO_RELEASE,
+                slide: false,
+                from: NO_RELEASE,
+            },
         );
     }
 
@@ -145,10 +155,16 @@ impl SongEngine {
         if pending.len() < MAX_PENDING_TRIGGERS {
             pending.push(t);
         } else if t.inst_idx < instruments.len() {
+            if t.slide && instruments[t.inst_idx].slide_to(&[t.from], t.midi_note, t.velocity) {
+                return;
+            }
             if t.release != NO_RELEASE {
                 instruments[t.inst_idx].note_off(t.release);
             }
-            instruments[t.inst_idx].note_on(t.midi_note, t.velocity);
+            // as when it fires from the queue: a gap only ends the note before it
+            if t.velocity > 0.0 {
+                instruments[t.inst_idx].note_on(t.midi_note, t.velocity);
+            }
         }
     }
 
@@ -159,7 +175,7 @@ impl SongEngine {
     /// nothing is what lets its voices run out, and an idle muted track is
     /// skipped whole by the render loop.
     pub(super) fn trigger_instrument(&self, ti: usize) -> usize {
-        if self.tracks[ti].level <= 0.0 && !self.tracks[ti].is_sc_source {
+        if self.tracks[ti].level <= 0.0 && !self.tracks[ti].is_sc_source && self.tracks[ti].chokes.is_none() {
             return usize::MAX;
         }
         self.tracks[ti].instrument_idx
@@ -193,6 +209,9 @@ impl SongEngine {
                 continue;
             }
             self.advance_play(ti);
+            if self.tracks[ti].home_live {
+                self.advance_home(ti);
+            }
 
             let pat_idx = self.tracks[ti].pattern_idx;
             if pat_idx >= self.patterns.len() {
@@ -308,6 +327,16 @@ impl SongEngine {
             if let Some(p) = step_probability(&step) {
                 if self.tracks[ti].rng.next_f32() > p {
                     step = CompiledStep::Rest;
+                }
+            }
+            // A pad has just changed what the track plays: a tie holds a
+            // note of the new pattern that never started, so it is a rest
+            // until the first step that is not one.
+            if self.tracks[ti].fresh {
+                if matches!(step, CompiledStep::Tie) {
+                    step = CompiledStep::Rest;
+                } else {
+                    self.tracks[ti].fresh = false;
                 }
             }
             // A key held in a roll zone plays instead of the pattern: the
@@ -434,9 +463,13 @@ impl SongEngine {
                                             midi_note: subs[k].midi_note,
                                             velocity: vels[k],
                                             // each note takes the previous one's place,
-                                            // so eight of them do not stack up on a poly
-                                            release: if subs[k].slide { NO_RELEASE } else { subs[k - 1].midi_note },
+                                            // so eight of them do not stack up on a poly;
+                                            // a slide that glides releases nothing, one
+                                            // the instrument cannot glide strikes anew
+                                            // and needs the note before it ended
+                                            release: subs[k - 1].midi_note,
                                             slide: subs[k].slide,
+                                            from: subs[k - 1].midi_note,
                                         },
                                     );
                                 }
@@ -470,13 +503,15 @@ impl SongEngine {
                                 let inst_idx = self.trigger_instrument(ti);
                                 let raw_vel = velocity * self.tracks[ti].velocity;
                                 let vel = Self::humanize_vel(raw_vel, self.humanize_velocity, &mut self.tracks[ti].rng);
+                                let count = self.tracks[ti].current_notes_count as usize;
+                                let held_notes = self.tracks[ti].current_notes;
                                 let handled = inst_idx < self.instruments.len() && {
                                     self.instruments[inst_idx].stage_plock(
                                         plock.cutoff,
                                         plock.env_depth,
                                         plock.resonance,
                                     );
-                                    self.instruments[inst_idx].slide_to(midi_note, vel)
+                                    self.instruments[inst_idx].slide_to(&held_notes[..count], midi_note, vel)
                                 };
                                 if !handled {
                                     Self::release_track_notes(&mut self.tracks[ti], &mut self.instruments);
@@ -615,6 +650,29 @@ impl SongEngine {
             return;
         }
         t.pattern_idx = pick(plan, t.loop_index, &mut t.rng);
+    }
+
+    /// The same count for the written `play` line of a track a variant pad
+    /// has playing something else: its loops go on, unheard, so the track
+    /// is where it would have been when the pad lets go.
+    fn advance_home(&mut self, ti: usize) {
+        let Some(plan) = self.tracks[ti].written.1.and_then(|pi| self.plays.get(pi)) else { return };
+        let t = &mut self.tracks[ti];
+        let len = |idx: usize| self.patterns.get(idx).map_or(1, |p| p.len().max(1));
+        let (mut start, mut index, mut pattern) = t.home;
+        if t.current_step == 0 || t.current_step < start {
+            start = t.current_step;
+            index = 0;
+        } else if t.current_step - start >= len(pattern) {
+            while t.current_step - start >= len(pattern) {
+                start += len(pattern);
+                index += 1;
+            }
+        } else {
+            return;
+        }
+        pattern = pick(plan, index, &mut t.rng);
+        t.home = (start, index, pattern);
     }
 
     /// Step handler for arp tracks: update the held notes, (re)start the arp,

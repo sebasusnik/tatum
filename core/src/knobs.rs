@@ -1,5 +1,5 @@
 //! What a track offers a knob: its level, pan and sends, its module's
-//! parameters, and the named nodes of its chain -- the things a `midi`
+//! parameters, and the named nodes of its chain and instrument -- what a `midi`
 //! line can name for it, the ones worth a hand on stage first. A screen
 //! lists these for a track; a knob turned on one of them goes through
 //! `LivePlanner::try_knob`.
@@ -45,7 +45,8 @@ const FIRST: &[&str] = &[
 ];
 
 /// Parameters a knob reaches on a node of a chain, the ones `auto` sweeps.
-const NODE_PARAMS: &[&str] = &["cutoff", "drive", "tilt", "eq_low", "eq_mid", "eq_high", "gain", "comp_threshold"];
+const NODE_PARAMS: &[&str] =
+    &["cutoff", "drive", "tilt", "eq_low", "eq_mid", "eq_high", "gain", "comp_threshold", "morph"];
 
 /// Everything a knob can be put on for `track`, the likeliest first.
 pub fn targets(song: &Song, track: &str) -> Vec<Target> {
@@ -80,7 +81,9 @@ pub fn targets(song: &Song, track: &str) -> Vec<Target> {
         for node in &tdef.routing {
             let Some(label) = &node.label else { continue };
             for p in NODE_PARAMS {
-                if crate::midi::node_kinds_for(p).contains(&node.kind.as_str()) {
+                if crate::midi::node_kinds_for(p).contains(&node.kind.as_str())
+                    && crate::dsl::compiler::chain_node_takes(&node.kind, &node.params, p)
+                {
                     let words = format!("{} {} {}", track, label, p);
                     if !out.iter().any(|t| t.words == words) {
                         out.push(Target { words, doc: format!("{} on the {} in its chain", p, node.kind) });
@@ -90,6 +93,32 @@ pub fn targets(song: &Song, track: &str) -> Vec<Target> {
             let words = format!("{} {} wet", track, label);
             if !out.iter().any(|t| t.words == words) {
                 out.push(Target { words, doc: format!("the {} in and out", node.kind) });
+            }
+            // Every other argument of the node that moves while it plays.
+            for arg in crate::dsl::compiler::reach::movable(&node.kind, &node.params) {
+                let words = format!("{} {} {}", track, label, arg);
+                // Only what a knob's line would compile with.
+                let reached = crate::dsl::compiler::reach::reach(song, &words.replace(' ', "."), true);
+                if matches!(reached, Ok(Some(_))) && !out.iter().any(|t| t.words == words) {
+                    out.push(Target { words, doc: format!("{} of the {} in its chain", arg, node.kind) });
+                }
+            }
+        }
+    }
+    // The named nodes of the instrument it plays: `svf(900hz) as filt`.
+    if let Some(inst) = song.instruments.iter().find(|i| i.name == def.using_instrument) {
+        for node in &inst.nodes {
+            let Some(alias) = &node.alias else { continue };
+            for arg in crate::dsl::compiler::reach::movable(&node.kind, &node.params) {
+                let words = format!("{} {} {}", inst.name, alias, arg);
+                // A track of the instrument's own name with a node of that
+                // name in its chain is what those words reach.
+                let reached = crate::dsl::compiler::reach::reach(song, &words.replace(' ', "."), true);
+                let inside =
+                    matches!(reached, Ok(Some(r)) if r.reach.place == crate::dsl::compiler::ReachPlace::Instrument);
+                if inside && !out.iter().any(|t| t.words == words) {
+                    out.push(Target { words, doc: format!("{} of the {} inside {}", arg, node.kind, inst.name) });
+                }
             }
         }
     }

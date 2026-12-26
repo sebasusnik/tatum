@@ -11,7 +11,7 @@ use super::track::{make_arp, pan_gains};
 use super::SongEngine;
 
 /// How long a track the new scene drops takes to fade out: 10 ms.
-pub(super) const SCENE_FADE: u32 = 441;
+pub(super) const SCENE_FADE: u32 = crate::at_rate(441) as u32;
 
 impl SongEngine {
     /// Apply a scene's track configuration.
@@ -24,6 +24,7 @@ impl SongEngine {
         if let Some(t) = self.scenes[scene_idx].tempo {
             let t = t.clamp(20.0, 999.0);
             self.tempo = t;
+            self.beat.set_bpm(t, self.song_now);
             self.samples_per_step = SAMPLE_RATE * 60.0 / t / 4.0;
             // Update BPM on module instruments
             for inst in self.instruments.iter_mut() {
@@ -90,6 +91,10 @@ impl SongEngine {
                 tp.instrument_idx = inst_idx;
                 tp.pattern_idx = st.pattern_idx;
                 tp.play = st.play;
+                // What the variant pads have on the track is put back over
+                // this below.
+                tp.written = (st.pattern_idx, st.play);
+                tp.home_live = false;
                 tp.velocity = st.velocity;
                 tp.level = st.level;
                 tp.gate = st.gate;
@@ -115,6 +120,12 @@ impl SongEngine {
             }
         }
 
+        for ti in 0..self.tracks.len() {
+            if self.tracks[ti].variant.is_some() {
+                self.retake_play(ti, true);
+            }
+        }
+
         // Recompute kick track index after scene reassignment
         self.kick_track_idx = self.tracks.iter().position(|t| {
             t.active
@@ -123,18 +134,25 @@ impl SongEngine {
         });
         self.resolve_sidechain_sources(scene_idx);
 
+        // A node argument the scene before moved is not left where its lane
+        // ended: it heads back for what is written, and a lane of this
+        // scene, or a knob held, takes it from wherever it is.
+        self.home_node_args();
+
         // Reuses the existing capacity: applying a scene runs on the audio thread.
         let mut lanes = core::mem::take(&mut self.active_automations);
         lanes.clear();
         for auto_idx in 0..self.scenes[scene_idx].automations.len() {
-            let target_name = core::mem::take(&mut self.scenes[scene_idx].automations[auto_idx].target);
-            let resolved = self.resolve_auto_target(&target_name);
-            self.scenes[scene_idx].automations[auto_idx].target = target_name;
+            let lane = &self.scenes[scene_idx].automations[auto_idx];
+            let resolved = self.resolve_auto_target(&lane.target, lane.reach.as_ref());
             if let Some(target) = resolved {
                 lanes.push(ActiveAutomation { target, source: LaneSource::Scene { scene: scene_idx, lane: auto_idx } });
             }
         }
         self.active_automations = lanes;
+        // What this scene's lanes move is where they start, not on its way
+        // home and back.
+        self.put_node_lanes();
         self.refresh_track_rests();
     }
 

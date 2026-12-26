@@ -209,4 +209,28 @@ mod tests {
         assert!(t.contains(&"acid lp cutoff".to_string()));
         assert!(t.contains(&"acid lp wet".to_string()));
     }
+
+    #[test]
+    fn an_svf_in_the_chain_offers_its_morph() {
+        let song = tatum_core::dsl::parse(
+            "module bass acid { cutoff 500hz }\npattern p { 1 - - - }\n\
+             track acid { play p using acid out > svf(900hz, 0.4) as f > master }\n",
+        )
+        .unwrap();
+        let t: Vec<String> = targets(&song, "acid").into_iter().map(|t| t.words).collect();
+        assert!(t.contains(&"acid f cutoff".to_string()));
+        assert!(t.contains(&"acid f morph".to_string()), "{t:?}");
+    }
+
+    #[test]
+    fn a_bandpass_svf_does_not_offer_morph() {
+        let song = tatum_core::dsl::parse(
+            "module bass acid { cutoff 500hz }\npattern p { 1 - - - }\n\
+             track acid { play p using acid out > svf(bandpass, 900hz, 0.6) as f > master }\n",
+        )
+        .unwrap();
+        let t: Vec<String> = targets(&song, "acid").into_iter().map(|t| t.words).collect();
+        assert!(t.contains(&"acid f cutoff".to_string()), "{t:?}");
+        assert!(!t.contains(&"acid f morph".to_string()), "{t:?}");
+    }
 }

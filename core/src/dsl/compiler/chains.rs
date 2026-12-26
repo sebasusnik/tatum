@@ -7,7 +7,7 @@ use alloc::format;
 
 use crate::dsl::ast::*;
 use crate::dsl::error::CompileError;
-use crate::graph::node::ChainStep;
+use crate::graph::node::{ChainStep, NodeSpec};
 
 use super::compiled::{CompiledAutomation, CompiledBus, CompiledPattern, CompiledScene, CompiledTrack};
 use super::graph::node_def_to_spec;
@@ -31,6 +31,27 @@ pub(super) fn check_unique_labels(owner: &str, labels: &[Option<String>]) -> Res
     Ok(())
 }
 
+/// A chain is a line of effects, each working on what the one before it
+/// hands over. A node that makes its own signal reads none of that: put in a
+/// chain it compiled, and what came out was the node alone, the track's own
+/// sound gone without a word. An envelope there is never struck by a note, so
+/// it stayed shut and the chain was silent.
+pub(super) fn takes_what_comes_in(owner: &str, kind: &str, spec: &NodeSpec) -> Result<(), CompileError> {
+    if !crate::nodes::takes_input(kind) {
+        return Err(CompileError::new(format!(
+            "{}: `{}` makes its own signal and takes nothing in, so in a chain it would replace everything before it; a chain only holds effects. Build the sound in an `instrument {{ }}` and play it on a track of its own",
+            owner, kind
+        )));
+    }
+    if matches!(spec, NodeSpec::Env { .. }) {
+        return Err(CompileError::new(format!(
+            "{}: `{}` is an envelope, and in a chain no note ever strikes it: it would stay shut and silence everything before it. An envelope belongs inside an `instrument {{ }}`",
+            owner, kind
+        )));
+    }
+    Ok(())
+}
+
 pub(super) fn compile_fx_chain(
     owner: &str,
     chain: &[ChainNode],
@@ -46,10 +67,14 @@ pub(super) fn compile_fx_chain(
             NodeDef { kind: node.kind.clone(), alias: None, params: node.params.clone(), line: Line::default() };
         let wet = named_param(&node.params, crate::nodes::WET).unwrap_or(1.0);
         match node_def_to_spec(&node_def, &mut noise_seed, &mut drift_seed, samples_per_bar) {
-            Ok(spec) => specs.push(ChainStep { spec, wet }),
+            Ok(spec) => {
+                takes_what_comes_in(owner, &node.kind, &spec)?;
+                specs.push(ChainStep { spec, wet })
+            }
             Err(e) => return Err(CompileError::new(format!("{}: {}", owner, e.message))),
         }
     }
+    super::graph::tape_seeds(owner, &mut specs, chain.iter().map(|n| n.label.as_deref()));
     Ok(specs)
 }
 
@@ -57,6 +82,7 @@ pub(super) fn compile_fx_chain(
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn compile_scene(
+    song: &Song,
     scene: &SceneDef,
     inst_names: &[String],
     patterns: &mut Vec<CompiledPattern>,
@@ -90,6 +116,15 @@ pub(super) fn compile_scene(
                 )));
             }
         }
+        // Which track chokes which is wired once, like the chains.
+        if let Some(d) = defaults {
+            if track_def.choke.is_some() && track_def.choke != d.choke {
+                return Err(CompileError::new(format!(
+                    "scene '{}': track '{}' cannot set `choke` in a scene. It holds for the whole song; write it in the top-level `track {}` block.",
+                    scene.name, track_def.name, track_def.name
+                )));
+            }
+        }
         tracks.push(t);
     }
 
@@ -112,11 +147,8 @@ pub(super) fn compile_scene(
     }
 
     // Compile automation definitions
-    let automations: Vec<CompiledAutomation> = scene
-        .automations
-        .iter()
-        .map(|a| CompiledAutomation { target: a.target.clone(), keyframes: a.keyframes.clone(), over: None })
-        .collect();
+    let automations: Vec<CompiledAutomation> =
+        scene.automations.iter().map(|a| super::compile_automation(song, a, None)).collect();
 
     Ok(CompiledScene {
         name: scene.name.clone(),

@@ -14,7 +14,7 @@ use super::notes::drum_note;
 
 /// Master-chain parameters that `auto master <param>` can move.
 pub const MASTER_AUTO_PARAMS: &[&str] =
-    &["tilt", "eq_low", "eq_mid", "eq_high", "drive", "gain", "cutoff", "comp_threshold", "position"];
+    &["tilt", "eq_low", "eq_mid", "eq_high", "drive", "gain", "cutoff", "morph", "comp_threshold", "position"];
 
 /// Node kinds that carry a given master automation parameter.
 pub fn master_auto_node_kinds(param: &str) -> &'static [&'static str] {
@@ -23,7 +23,8 @@ pub fn master_auto_node_kinds(param: &str) -> &'static [&'static str] {
         "eq_low" | "eq_mid" | "eq_high" => &["eq"],
         "drive" => &["saturate", "drive", "clip"],
         "gain" => &["gain"],
-        "cutoff" => &["lowpass", "highpass", "bandpass", "ladder"],
+        "cutoff" => &["lowpass", "highpass", "bandpass", "ladder", "svf"],
+        "morph" => &["svf"],
         "comp_threshold" => &["compressor"],
         "position" => &["vowel"],
         _ => &[],
@@ -32,8 +33,8 @@ pub fn master_auto_node_kinds(param: &str) -> &'static [&'static str] {
 
 /// What a knob can be put on, for error messages.
 const MIDI_TARGETS: &str = "<module> <param>, <track> level, <track> pan, <track> delay_send, <track> reverb_send, \
-<track> <node> wet, <track> <node> <param>, master <param>, master <node> <param>, reverb_mix, delay_mix, \
-reverb_freeze or tempo";
+<track> <node> wet, <track> <node> <param>, master <param>, master <node> <param>, an argument of a named node \
+(<track|bus|master|instrument> <node> <argument>), reverb_mix, delay_mix, reverb_freeze or tempo";
 
 /// Zones, scenes and the computer's keys against the song: a scene that
 /// plays a track the rig does not have is caught by `tatum check`, not on
@@ -133,6 +134,7 @@ pub(super) fn validate_perform(song: &Song) -> Vec<CompileError> {
                 target: set.target.clone(),
                 range: Some(alloc::vec![set.value.clone(), set.value.clone()]),
                 quantize: None,
+                variant: None,
                 guard: false,
                 line: set.line,
             })
@@ -281,6 +283,8 @@ fn validate_maps(song: &Song, maps: &[MidiMapDef], head: impl Fn(&str, &str) -> 
             MidiSource::Key(_) if matches!(words.first(), Some(&("next" | "prev" | "step"))) => errors.push(err(
                 String::from("the set moves from the computer's keys, not the controller: `keyboard { space > next }`"),
             )),
+            // What a variant pad names is checked where it is compiled.
+            MidiSource::Pad(_) | MidiSource::Key(_) if map.variant.is_some() => {}
             MidiSource::Pad(_) | MidiSource::Key(_) => match words.as_slice() {
                 ["freeze"] | ["next"] | ["prev"] | ["loop"] => {}
                 ["step", n] => {
@@ -311,7 +315,16 @@ fn validate_maps(song: &Song, maps: &[MidiMapDef], head: impl Fn(&str, &str) -> 
                         }
                     }
                 },
-                ["mute" | "toggle" | "throw" | "hold", track] => {
+                ["perform", scene] => {
+                    if !song.perform.scenes.iter().any(|s| s.name == *scene) {
+                        let known: Vec<&str> = song.perform.scenes.iter().map(|s| s.name.as_str()).collect();
+                        let near = super::reach::closest(scene, &known)
+                            .map(|n| format!(". Did you mean '{}'?", n))
+                            .unwrap_or_default();
+                        errors.push(err(format!("no `perform` scene named '{}'{}", scene, near)));
+                    }
+                }
+                ["mute" | "toggle" | "throw" | "hold" | "latch", track] => {
                     if module_of(track).is_none() {
                         errors.push(err(format!("no track named '{}'", track)));
                     }
@@ -330,10 +343,16 @@ fn validate_maps(song: &Song, maps: &[MidiMapDef], head: impl Fn(&str, &str) -> 
                 },
                 _ => errors.push(err(String::from(
                     "a pad hits a drum (`pad 36 > kick kick`), or does one of: mute <track>, toggle <track>, \
-throw <track>, hold <track>, play <track> [<note>], repeat <1/4|1/8|1/16|1/32>, freeze, \
+throw <track>, hold <track>, latch <track>, hold|latch <track> play <pattern> [<transforms>], \
+hold|latch <track> <transforms>, perform <scene>, play <track> [<note>], repeat <1/4|1/8|1/16|1/32>, freeze, \
 tapestop, gate [<1/8|1/16|1/32>], crush, scream, cut, sweep, next, prev, step <n>",
                 ))),
             },
+            MidiSource::Cc(_) if matches!(super::reach::reach(song, &map.target, true), Ok(Some(_))) => {}
+            MidiSource::Cc(_) if super::reach::reach(song, &map.target, true).is_err() => {
+                errors.push(err(super::reach::reach(song, &map.target, true).err().unwrap_or_default()));
+                continue;
+            }
             MidiSource::Cc(_) => match words.as_slice() {
                 ["reverb_mix"] | ["delay_mix"] | ["reverb_freeze"] | ["tempo"] => {}
                 // The knobs' voice: a knob picks the page, an encoder steps.
@@ -349,8 +368,9 @@ tapestop, gate [<1/8|1/16|1/32>], crush, scream, cut, sweep, next, prev, step <n
                             .push(err(format!("a knob on the master moves one of {}", MASTER_AUTO_PARAMS.join(", "))));
                     } else if crate::midi::master_node(song, None, param).is_none() {
                         errors.push(err(format!(
-                            "the master chain has no {} node",
-                            master_auto_node_kinds(param).join(" or ")
+                            "the master chain has no {} node{}",
+                            master_auto_node_kinds(param).join(" or "),
+                            bandpass_has_no_morph(master_has_bandpass_svf(song), param)
                         )));
                     }
                 }
@@ -381,8 +401,14 @@ tapestop, gate [<1/8|1/16|1/32>], crush, scream, cut, sweep, next, prev, step <n
                             "track '{}' has no node named '{}'; name one with `> effect(...) as {}`",
                             track, node, node
                         ))),
-                        Some(n) if master_auto_node_kinds(param).contains(&n.kind.as_str()) => {}
-                        Some(n) => errors.push(err(format!("'{}' is a {}, which has no '{}'", node, n.kind, param))),
+                        Some(n) if chain_node_takes(&n.kind, &n.params, param) => {}
+                        Some(n) => errors.push(err(format!(
+                            "'{}' is a {}, which has no '{}'{}",
+                            node,
+                            n.kind,
+                            param,
+                            bandpass_has_no_morph(is_bandpass_svf(&n.kind, &n.params), param)
+                        ))),
                     },
                 },
                 [track, node, "wet"] => match song.tracks.iter().find(|t| &t.name == track) {
@@ -427,6 +453,39 @@ tapestop, gate [<1/8|1/16|1/32>], crush, scream, cut, sweep, next, prev, step <n
     errors
 }
 
+/// Whether a chain node answers to `param`: its kind carries it, and it is
+/// not the one case where the kind does and the node does not, `morph` on an
+/// `svf` written as the `bandpass`, which has no mode to turn.
+pub fn chain_node_takes(kind: &str, params: &[Param], param: &str) -> bool {
+    master_auto_node_kinds(param).contains(&kind) && !(param == "morph" && is_bandpass_svf(kind, params))
+}
+
+fn is_bandpass_svf(kind: &str, params: &[Param]) -> bool {
+    kind == "svf"
+        && params.iter().any(|p| matches!(p, Param::Waveform(w) if crate::nodes::SVF_BANDPASS.contains(&w.as_str())))
+}
+
+/// What to add to "no node takes `morph`" when an `svf` is there, as the
+/// bandpass.
+fn bandpass_has_no_morph(bandpass_svf: bool, param: &str) -> &'static str {
+    if param == "morph" && bandpass_svf {
+        "; an `svf` written as `bandpass` has no mode for `morph` to turn"
+    } else {
+        ""
+    }
+}
+
+fn master_has_bandpass_svf(song: &Song) -> bool {
+    song.master.as_ref().is_some_and(|m| m.chain.iter().any(|n| is_bandpass_svf(&n.kind, &n.params)))
+}
+
+/// The module parameter a lane written `<module> <param>` moves, if it is one.
+pub(super) fn lane_module_param(song: &Song, target: &str) -> Option<&'static params::ParamSpec> {
+    let (name, param) = target.split_once('.')?;
+    let module = song.module_defs.iter().find(|m| m.name == name)?;
+    params::lookup(ModuleKind::from_str(&module.module_type)?, param)
+}
+
 /// Validate `auto <target> ...` lanes against tracks, instruments and the param registry.
 pub(super) fn validate_automations(song: &Song) -> Vec<CompileError> {
     let mut errors = Vec::new();
@@ -440,6 +499,51 @@ pub(super) fn validate_automations(song: &Song) -> Vec<CompileError> {
         .chain(song.automations.iter().map(|a| (String::new(), &[][..], a)));
     for (owner, scene_tracks, auto) in lanes {
         let target = auto.target.as_str();
+        let unit = |i: usize| auto.units.get(i).and_then(|u| u.as_deref());
+        let words = target.replace('.', " ");
+        // An argument of a named node: `bass echo feedback 0.2 > 0.9`.
+        match super::reach::reach(song, target, false) {
+            Ok(Some(r)) => {
+                for (i, &v) in auto.keyframes.iter().enumerate() {
+                    if let Err(msg) = super::reach::value_of(&r.kind, r.arg, v, unit(i)) {
+                        errors.push(CompileError::at(auto.line.0, format!("{}auto {} — {}", owner, words, msg)));
+                    }
+                }
+                continue;
+            }
+            Err(msg) => {
+                errors.push(CompileError::at(auto.line.0, format!("{}auto {} — {}", owner, words, msg)));
+                continue;
+            }
+            Ok(None) => {}
+        }
+        // A unit on anything else: a module's parameter takes its own, as
+        // its line in the module does; the rest are plain numbers.
+        if let Some((i, u)) = (0..auto.keyframes.len()).find_map(|i| unit(i).map(|u| (i, u))) {
+            match lane_module_param(song, target) {
+                Some(spec) => {
+                    for (i, &v) in auto.keyframes.iter().enumerate() {
+                        let Some(u) = unit(i) else { continue };
+                        match spec.value_from_quantity(v, u) {
+                            Ok(x) if spec.range.contains(x) => {}
+                            Ok(_) => errors.push(CompileError::at(
+                                auto.line.0,
+                                format!("{}auto {} — {}{} is outside what '{}' takes", owner, words, v, u, spec.name),
+                            )),
+                            Err(msg) => errors
+                                .push(CompileError::at(auto.line.0, format!("{}auto {} — {}", owner, words, msg))),
+                        }
+                    }
+                }
+                None => errors.push(CompileError::at(
+                    auto.line.0,
+                    format!(
+                        "{}auto {} — '{}{}' has a unit, and this takes plain numbers; units go on a module's parameter (`auto acid cutoff 200hz > 4khz`) and on an argument of a named node (`auto bass echo feedback 20% > 90%`)",
+                        owner, words, auto.keyframes[i], u
+                    ),
+                )),
+            }
+        }
         if target == "reverb_mix" || target == "delay_mix" || target == "reverb_freeze" {
             continue;
         }
@@ -479,12 +583,17 @@ pub(super) fn validate_automations(song: &Song) -> Vec<CompileError> {
                     param,
                     MASTER_AUTO_PARAMS.join(", ")
                 )));
-            } else if !song.master.as_ref().is_some_and(|m| m.chain.iter().any(|n| needed.contains(&n.kind.as_str()))) {
+            } else if !song
+                .master
+                .as_ref()
+                .is_some_and(|m| m.chain.iter().any(|n| chain_node_takes(&n.kind, &n.params, param)))
+            {
                 errors.push(CompileError::new(format!(
-                    "{}automation — `auto master {}` needs a {} node in the master chain",
+                    "{}automation — `auto master {}` needs a {} node in the master chain{}",
                     owner,
                     param,
-                    needed.join(" or ")
+                    needed.join(" or "),
+                    bandpass_has_no_morph(master_has_bandpass_svf(song), param)
                 )));
             }
             continue;

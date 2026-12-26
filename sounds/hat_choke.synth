@@ -1,0 +1,20 @@
+# The open hat cut by the closed one, as on a drum machine: `choke open` on
+# the closed hat's track fades out what track `open` is sounding, in 4 ms,
+# on the sample each closed hat is struck. Closed sixteenths, the open hat on
+# every offbeat: it is cut a sixteenth later (121 ms, where it is 10 dB down)
+# instead of ringing its 700 ms over the next beat and a half. Take the two
+# words out to hear it ring.
+tempo 124
+scale A minor
+use "kicks/deep.synth"
+use "hats/tick.synth"
+instrument ring {
+  hat(decay=700ms, band=9000hz, floor=7000hz, noise=0.2) as h
+  h > out
+}
+pattern four   { C3 - - -  C3 - - -  C3 - - -  C3 - - - }
+pattern closed { C3 C3:0.5 C3:0.7 C3:0.5  C3 C3:0.5 C3:0.7 C3:0.5  C3 C3:0.5 C3:0.7 C3:0.5  C3 C3:0.5 C3:0.7 C3:0.5 }
+pattern offs   { - - C3 -  - - C3 -  - - C3 -  - - C3 - }
+track kick { play four using deep_kick }
+track hat  { play closed using tick level 0.6 choke open }
+track open { play offs using ring level 0.5 }

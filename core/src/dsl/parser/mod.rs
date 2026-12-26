@@ -27,11 +27,40 @@ pub struct Parser {
     tokens: Vec<Span>,
     pos: usize,
     errors: Vec<ParseError>,
+    /// Where each lone `.` stood in the source: see `tokenize_with_dots`.
+    dots: Vec<(usize, usize)>,
+    /// Where the `reverb` lines last wrote `size=` and `damp=`, and what:
+    /// the settings the song plays with, checked against the reverb's 0..1
+    /// once every line is read (a later line may write the number again).
+    reverb_ranged: [Option<(usize, usize, &'static str, f32)>; 2],
+    /// Reserved words taken as node names by an `as` in the instrument being
+    /// read: where one is wired later, the error says it is a name.
+    reserved_names: Vec<String>,
 }
 
 impl Parser {
     pub fn new(tokens: Vec<Span>) -> Self {
-        Self { tokens, pos: 0, errors: Vec::new() }
+        Self {
+            tokens,
+            pos: 0,
+            errors: Vec::new(),
+            dots: Vec::new(),
+            reverb_ranged: [None, None],
+            reserved_names: Vec::new(),
+        }
+    }
+
+    /// The same parser, told where the dots were.
+    pub fn with_dots(mut self, dots: Vec<(usize, usize)>) -> Self {
+        self.dots = dots;
+        self
+    }
+
+    /// Whether the token about to be read was written against a dot: the
+    /// `b` of `a.b`.
+    fn after_a_dot(&self) -> bool {
+        let s = self.span();
+        s.col > 1 && self.dots.contains(&(s.line, s.col - 1))
     }
 
     // ── Helpers ──
@@ -172,6 +201,11 @@ impl Parser {
         if negative {
             self.advance();
         }
+        if let Token::Note(note) = self.peek().clone() {
+            if !negative {
+                return self.note_as_hz(kind, Some(name), 0, &note);
+            }
+        }
         if let Token::Quantity(raw, suffix) = self.peek().clone() {
             let raw = if negative { -raw } else { raw };
             let sp = self.span();
@@ -209,6 +243,33 @@ impl Parser {
             return None;
         }
         value
+    }
+
+    /// A note name written where a node's argument is a frequency, as that
+    /// note's frequency: `kick(A1)` is 55 Hz. Anywhere else it is an error
+    /// that says what the argument takes. Consumes the note either way.
+    fn note_as_hz(&mut self, kind: &str, name: Option<&str>, index: usize, note: &str) -> Option<f32> {
+        let sp = self.span();
+        let (line, col) = (sp.line, sp.col);
+        self.advance();
+        let arg = crate::nodes::arg_at(kind, name, index);
+        let message = match arg {
+            Some(a) if a.doc.starts_with("Hz") => {
+                if crate::dsl::compiler::notes::note_in_midi_range(note) {
+                    let midi = crate::dsl::compiler::notes::note_name_to_midi(note);
+                    return Some(crate::math::midi_to_freq(midi));
+                }
+                format!("{} is not a MIDI note (C-1 to G9)", note)
+            }
+            Some(a) => format!("'{}' is a note, and {} takes {}, not a frequency", note, a.name, a.doc),
+            None => format!(
+                "'{}' is a note, but {} has no argument there to take it",
+                note,
+                if kind.is_empty() { "this" } else { kind }
+            ),
+        };
+        self.errors.push(ParseError { line, col, message });
+        None
     }
 
     fn resolve_arg_quantity(
@@ -464,6 +525,19 @@ impl Parser {
                     "a top-level `auto` is for a song without scenes; this one has scenes, so put the lane inside the scene it belongs to (`scene build { auto ... }`), where it runs over the scene",
                 ),
             });
+        }
+
+        // The reverb takes `size` and `damp` as 0..1 and says so (the one
+        // before it clamped without a word, and `damp=40` played as 1):
+        // judged on what the song ends up with, whichever line wrote it.
+        for (line, col, key, v) in self.reverb_ranged.into_iter().flatten() {
+            if !(0.0..=1.0).contains(&v) {
+                self.errors.push(ParseError {
+                    line,
+                    col,
+                    message: format!("reverb {key} {v} is outside 0..1 (write {key}=0.4 or {key}=40%, not 40)"),
+                });
+            }
         }
 
         if self.errors.is_empty() {

@@ -17,20 +17,23 @@ mod chains;
 mod compiled;
 mod graph;
 mod module;
-mod notes;
+pub mod notes;
 mod params;
 mod pattern;
+pub mod reach;
 mod track;
 pub mod transform;
 mod validate;
 
 pub use compiled::{
-    ArpConfig, ChordNote, CompiledAutomation, CompiledBus, CompiledGroove, CompiledGrooveLane, CompiledInstrumentKind,
-    CompiledLane, CompiledMaster, CompiledPattern, CompiledScene, CompiledSong, CompiledStep, CompiledTrack, FmPreset,
-    ModulePreset, StepPLock, SubNote, MAX_CHORD_NOTES, MAX_SUBDIV, PlayPlan, LoopCondition,
+    Reach, ReachPlace, ArpConfig, ChordNote, CompiledAutomation, CompiledBus, CompiledGroove, CompiledGrooveLane,
+    CompiledInstrumentKind, CompiledLane, CompiledMaster, CompiledPattern, CompiledScene, CompiledSong, CompiledStep,
+    CompiledTrack, CompiledVariant, FmPreset, ModulePreset, StepPLock, SubNote, MAX_CHORD_NOTES, MAX_SUBDIV, PlayPlan,
+    LoopCondition,
 };
+pub use graph::{kick_spec, tom_spec};
 pub use notes::{drum_note, note_in_midi_range, note_name_to_midi, resolve_note, scale_context};
-pub use validate::{master_auto_node_kinds, MASTER_AUTO_PARAMS};
+pub use validate::{chain_node_takes, master_auto_node_kinds, MASTER_AUTO_PARAMS};
 
 use chains::{compile_fx_chain, compile_scene, without_limiter};
 use graph::compile_instrument;
@@ -38,6 +41,7 @@ use module::compile_module_def;
 use notes::drum_name_to_midi;
 use pattern::compile_pattern;
 use track::compile_track;
+pub use track::variant_key;
 use validate::{validate_automations, validate_midi, validate_perform, validate_scale};
 
 // ── Compiler ──
@@ -197,6 +201,35 @@ pub fn compile(song: &Song) -> CompileResult<CompiledSong> {
         }
     }
 
+    // 4c. `choke <track>` names a track of the song, and both ends play an
+    // `instrument`: a kit's open hat is already cut by its closed one, and
+    // the other modules have nothing that fades a voice where it is.
+    for t in &song.tracks {
+        let Some(target) = &t.choke else { continue };
+        let Some(other) = song.tracks.iter().find(|o| &o.name == target) else {
+            errors.push(CompileError::new(format!(
+                "track '{}': choke '{}' names no track (tracks: {})",
+                t.name,
+                target,
+                song.tracks.iter().map(|o| o.name.as_str()).collect::<Vec<_>>().join(", ")
+            )));
+            continue;
+        };
+        for end in [t, other] {
+            let graph = instrument_names
+                .iter()
+                .position(|n| n == &end.using_instrument)
+                .is_none_or(|i| instruments[i].as_graph().is_some());
+            if !graph {
+                errors.push(CompileError::new(format!(
+                    "track '{}': choke '{}' needs both tracks to play an `instrument`, and '{}' plays the module '{}'. A `beats` kit needs none: its `hat` already cuts its `openhat`",
+                    t.name, target, end.name, end.using_instrument
+                )));
+                break;
+            }
+        }
+    }
+
     // 5. Compile master. A `limiter` in it is left out: the engine's output
     // stage limits every song on its true peak, after it and after the gain
     // that levels the song, so one here could only limit a level that is
@@ -220,6 +253,7 @@ pub fn compile(song: &Song) -> CompileResult<CompiledSong> {
     let mut scenes = Vec::new();
     for scene_def in &song.scenes {
         match compile_scene(
+            song,
             scene_def,
             &instrument_names,
             &mut patterns,
@@ -233,6 +267,11 @@ pub fn compile(song: &Song) -> CompileResult<CompiledSong> {
             Err(e) => errors.push(e),
         }
     }
+
+    // 6b. What the variant pads can have a track play. After everything
+    // else that adds patterns, so a song with none of them compiles to what
+    // it always has.
+    let variants = track::compile_variants(song, &mut patterns, &mut plays, &ctx, &mut errors);
 
     // 7. Compile arrangement
     let scene_names: Vec<&str> = scenes.iter().map(|s| s.name.as_str()).collect();
@@ -294,24 +333,51 @@ pub fn compile(song: &Song) -> CompileResult<CompiledSong> {
         master,
         scenes,
         plays,
+        variants,
         arrangement,
         grooves,
         reverb_return,
         delay_return,
-        automations: song
-            .automations
-            .iter()
-            .map(|a| CompiledAutomation { target: a.target.clone(), keyframes: a.keyframes.clone(), over: a.over })
-            .collect(),
-        slowest_tempo: song
-            .midi
-            .iter()
-            .filter(|m| m.target.trim() == "tempo")
-            .map(|m| match &m.range {
-                Some(ends) => ends.iter().map(|e| e.value).fold(f32::MAX, f32::min),
-                None => 60.0,
-            })
-            .fold(slowest_tempo, f32::min)
-            .max(20.0),
+        automations: song.automations.iter().map(|a| compile_automation(song, a, a.over)).collect(),
+        slowest_tempo: self::slowest_tempo(song),
     })
+}
+
+/// A lane as the engine plays it: its keyframes in the terms of what it
+/// moves. `validate_automations` has already refused what does not fit, so
+/// a keyframe that still does not is left as written.
+pub(super) fn compile_automation(song: &Song, a: &AutomationDef, over: Option<u32>) -> CompiledAutomation {
+    let unit = |i: usize| a.units.get(i).and_then(|u| u.as_deref());
+    let (keyframes, reach) = match reach::reach(song, &a.target, false) {
+        Ok(Some(r)) => {
+            let keys = a.keyframes.iter().enumerate();
+            (keys.map(|(i, &v)| reach::value_of(&r.kind, r.arg, v, unit(i)).unwrap_or(v)).collect(), Some(r.reach))
+        }
+        _ => {
+            let spec = validate::lane_module_param(song, &a.target);
+            let keys = a.keyframes.iter().enumerate();
+            let value = |(i, &v): (usize, &f32)| match (unit(i), spec) {
+                (Some(u), Some(spec)) => spec.value_from_quantity(v, u).unwrap_or(v),
+                _ => v,
+            };
+            (keys.map(value).collect(), None)
+        }
+    };
+    CompiledAutomation { target: a.target.clone(), keyframes, reach, over }
+}
+
+/// The slowest tempo a song can be played at: its own, its scenes', and the
+/// bottom of any knob on `tempo` (60 BPM for a knob with no range). Never
+/// under 20 BPM, the slowest the engine plays.
+pub fn slowest_tempo(song: &Song) -> f32 {
+    let written = song.scenes.iter().filter_map(|s| s.tempo).fold(song.globals.tempo, f32::min);
+    song.midi
+        .iter()
+        .filter(|m| m.target.trim() == "tempo")
+        .map(|m| match &m.range {
+            Some(ends) => ends.iter().map(|e| e.value).fold(f32::MAX, f32::min),
+            None => 60.0,
+        })
+        .fold(written, f32::min)
+        .max(20.0)
 }

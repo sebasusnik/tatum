@@ -593,3 +593,488 @@ fn a_midi_line_added_on_a_save_maps_the_knob_at_once() {
     let turn = planner.knob(74, 10, player.generation());
     assert!(!turn.plans.is_empty(), "cc 74 should move the bass now");
 }
+
+/// A `wander` is where the song is. An instrument that is edited is built
+/// again, and its curve used to start again with it, from the top, in the
+/// middle of the song. The new engine now counts on from the old one's
+/// sample, so the edited instrument's curve is where it would have been.
+/// It is on the pitch here, which an edit to the release does not move.
+#[test]
+fn an_edited_instrument_finds_its_wander_where_the_song_is() {
+    let song = "tempo 120\n\
+        instrument i {\n  osc sine(220) as src\n  wander(2hz, 1) as w\n  w > src.pitch\n  src > adsr(0.01, 0.2, 1, 0.05) as amp\n  amp > out\n}\n\
+        pattern p { C4 ..*13 - - }\n\
+        track t { play p using i out > master }\n";
+    let edited = song.replace("adsr(0.01, 0.2, 1, 0.05)", "adsr(0.01, 0.2, 1, 0.08)");
+    let straight = render_straight(song, 6).0;
+    let (live, _, swaps) = render_live(song, &[(BAR + 1000, &edited)], 6);
+    assert_eq!(swaps, vec![2]);
+    let pitch = |buf: &[f32]| {
+        let ups: Vec<f32> = (1..buf.len())
+            .filter(|&i| buf[i - 1] < 0.0 && buf[i] >= 0.0)
+            .map(|i| (i - 1) as f32 + buf[i - 1] / (buf[i - 1] - buf[i]))
+            .collect();
+        (ups.len() - 1) as f32 * SAMPLE_RATE / (ups[ups.len() - 1] - ups[0])
+    };
+    let window = (0.05 * SAMPLE_RATE) as usize;
+    let mut apart = 0.0f32;
+    for bar in 2..6 {
+        for seconds in [0.1f32, 0.5, 0.9, 1.4] {
+            let at = bar * BAR + (seconds * SAMPLE_RATE) as usize;
+            let (here, there) = (pitch(&live[at..at + window]), pitch(&straight[at..at + window]));
+            assert!(
+                (here / there - 1.0).abs() < 0.003,
+                "bar {bar}, {seconds} s in: {here} Hz after the edit, {there} Hz played straight"
+            );
+            let top = (seconds * SAMPLE_RATE) as usize;
+            apart = apart.max((here / pitch(&straight[top..top + window]) - 1.0).abs());
+        }
+    }
+    assert!(apart > 0.05, "the curve never left where it starts: {apart}");
+}
+
+/// An `lfo(bars=)` reads its cycle off the bars the song has played, and
+/// the song here played its first two at another tempo. The engine an edit
+/// builds counts its samples on from the old one's; it takes the bars over
+/// too, or the cycle would be where a song at 120 BPM from the top has it.
+#[test]
+fn an_edited_instrument_finds_its_bar_lfo_on_the_bars_the_song_has_played() {
+    let song = "tempo 120\n\
+        instrument i {\n  osc sine(220) as src\n  lfo(1, 0.5, bars=2) as l\n  l > src.pitch\n  src > adsr(0.01, 0.2, 1, 0.05) as amp\n  amp > out\n}\n\
+        pattern p { C4 ..*13 - - }\n\
+        track t { play p using i out > master }\n\
+        scene a { tempo 150 track t { play p using i } }\n\
+        scene b { tempo 120 track t { play p using i } }\n\
+        arrange { a x2 b x6 }\n";
+    let edited = song.replace("adsr(0.01, 0.2, 1, 0.05)", "adsr(0.01, 0.2, 1, 0.08)");
+    let straight = render_straight(song, 8).0;
+    // Two bars at 150 BPM are 3.2 s; the edit comes in on the bar line at 5.2 s.
+    let (live, _, swaps) = render_live(song, &[((5.0 * SAMPLE_RATE) as usize, &edited)], 6);
+    assert_eq!(swaps, vec![3]);
+    let pitch = |buf: &[f32], seconds: f32| {
+        let at = (seconds * SAMPLE_RATE) as usize;
+        let w = &buf[at..at + (0.03 * SAMPLE_RATE) as usize];
+        let ups: Vec<f32> = (1..w.len())
+            .filter(|&i| w[i - 1] < 0.0 && w[i] >= 0.0)
+            .map(|i| (i - 1) as f32 + w[i - 1] / (w[i - 1] - w[i]))
+            .collect();
+        (ups.len() - 1) as f32 * SAMPLE_RATE / (ups[ups.len() - 1] - ups[0])
+    };
+    let mut span = (f32::MAX, 0.0f32);
+    for bar in 1..4 {
+        for into in [0.2f32, 0.8, 1.4] {
+            let t = 3.2 + bar as f32 * 2.0 + into;
+            let (here, there) = (pitch(&live, t), pitch(&straight, t));
+            assert!((here / there - 1.0).abs() < 0.003, "{t} s: {here} Hz after the edit, {there} Hz played straight");
+            span = (span.0.min(here), span.1.max(here));
+        }
+    }
+    assert!(span.1 / span.0 > 1.5, "the cycle moves the pitch: {span:?}");
+}
+
+/// The same in 3/4: a bar of the song is 1.5 s, and an `lfo(bars=1)` is on
+/// the song's bar lines before the edit, after it, and the same as played
+/// straight (the engine an edit builds takes the bars over in its own meter).
+#[test]
+fn an_edited_bar_lfo_in_three_four_stays_on_the_songs_bar_lines() {
+    let song = "tempo 120\nmeter 3/4\n\
+        instrument i {\n  osc sine(220) as src\n  lfo(1, 0.5, bars=1) as l\n  l > src.pitch\n  src > adsr(0.01, 0.2, 1, 0.05) as amp\n  amp > out\n}\n\
+        pattern p { C4 ..*11 }\n\
+        track t { play p using i out > master }\n";
+    let edited = song.replace("adsr(0.01, 0.2, 1, 0.05)", "adsr(0.01, 0.2, 1, 0.08)");
+    // 7 "bars" of 2 s is 14 s; the edit lands on the bar line at 6 s.
+    let straight = {
+        let mut e = SongEngine::from_source(song).unwrap();
+        e.set_output_gain(tatum_core::dsl::isolate::output_gain(song).unwrap());
+        e.start();
+        e.render_steps(7 * 16).0
+    };
+    let (live, _, swaps) = render_live(song, &[((5.0 * SAMPLE_RATE) as usize, &edited)], 7);
+    assert_eq!(swaps.len(), 1);
+    let pitch = |buf: &[f32], seconds: f32| {
+        let at = (seconds * SAMPLE_RATE) as usize;
+        let w = &buf[at..at + (0.03 * SAMPLE_RATE) as usize];
+        let ups: Vec<f32> = (1..w.len())
+            .filter(|&i| w[i - 1] < 0.0 && w[i] >= 0.0)
+            .map(|i| (i - 1) as f32 + w[i - 1] / (w[i - 1] - w[i]))
+            .collect();
+        (ups.len() - 1) as f32 * SAMPLE_RATE / (ups[ups.len() - 1] - ups[0])
+    };
+    let (mut lo, mut hi) = (f32::MAX, f32::MIN);
+    for n in 0..24 {
+        let t = 0.37 + n as f32 * 0.43;
+        let (here, there) = (pitch(&live, t), pitch(&straight, t));
+        // The swap restarts the oscillator's phase, which moves a 30 ms read of a gliding pitch by a few tenths of a percent.
+        assert!((here / there - 1.0).abs() < 0.012, "{t} s: {here} Hz live, {there} Hz straight");
+        // log2 of the pitch less the cycle is a constant on the bar lines.
+        let off = here.log2() - 0.5 * (std::f32::consts::TAU * (t + 0.015) / 1.5).sin();
+        lo = lo.min(off);
+        hi = hi.max(off);
+    }
+    assert!(hi - lo < 0.03, "the live cycle is off the 1.5 s bar line: {lo}..{hi}");
+}
+
+/// A low held chord into the send, and nothing else: whatever an edit does
+/// to the reverb is all there is to hear.
+const WASH: &str = r#"
+tempo 120
+scale A minor
+reverb size=0.9 damp=0.3
+module keys pad { voice_mode poly attack 300ms release 400ms cutoff 600hz }
+pattern hold { [1.2 3.2 5.2]:0.8 ..*15 }
+track pad { play hold using pad level 0.3 reverb_send 0.9 out > master }
+"#;
+
+/// The sharpest corner of `x`: the biggest change of slope between samples.
+fn sharpest(x: &[f32]) -> f32 {
+    x.windows(3).map(|w| (w[2] - 2.0 * w[1] + w[0]).abs()).fold(0.0, f32::max)
+}
+
+/// An edit to the `reverb` line of a playing song bends the tail that is
+/// sounding: the reverb crosses the swap with what it holds and glides to
+/// the new line's settings. It used to be built again, empty, so the tail
+/// was cut at the bar and the reverb started over on a chord half held.
+/// With a chain on the return too: the chain's text did not change, so it
+/// crosses with its filters where they were (new, at rest, they stepped
+/// under the tail: a corner 7 times the bar line's through a lowpass).
+#[test]
+fn an_edit_to_the_reverb_line_bends_the_tail_and_does_not_cut_it() {
+    let rms = |x: &[f32]| (x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32).sqrt();
+    let at = 4 * BAR;
+    // Times, not samples: the engine also builds at 22050 and 32000 Hz.
+    let ms = |t: f32| (t * SAMPLE_RATE / 1000.0) as usize;
+    let around = at - ms(14.0)..at + ms(90.0);
+    for chain in [
+        "",
+        "reverb_return { in > lowpass(1200, 0.05) > out }",
+        "reverb_return { in > highpass(300, 0.05) > out }",
+        "reverb_return { in > lowpass(1200, 0.05, lfo_bars=4, lfo_depth=800) > autopan(0.4, bars=2) > out }",
+    ] {
+        let song = format!("{WASH}{chain}\n");
+        let reference = render_straight(&song, 8);
+        let edits = [
+            "reverb size=0.3 damp=0.3",
+            "reverb size=0.9 damp=0.3 mod=31%",
+            "reverb size=0.2 damp=1 predelay=90",
+            "reverb size=0.9 damp=0.9 low=80% mod=0%",
+            "reverb size=0.9 damp=0.3 predelay=40",
+        ];
+        // Every edit on the bare return, the first three through a chain.
+        for edit in &edits[..if chain.is_empty() { 5 } else { 3 }] {
+            let what = format!("`{edit}` with `{chain}`");
+            let edited = song.replace("reverb size=0.9 damp=0.3", edit);
+            let (l, _, swaps) = render_live(&song, &[(3 * BAR + 100, &edited)], 8);
+            assert_eq!(swaps, vec![4], "{what}");
+            assert_eq!(first_difference(&reference.0[..at - BLOCK_SIZE], &l[..at - BLOCK_SIZE]), None, "{what}");
+            // No click: the bar line is no sharper than in the song nobody
+            // edited (the chord is struck again there in both).
+            let (corner, plain) = (sharpest(&l[around.clone()]), sharpest(&reference.0[around.clone()]));
+            assert!(corner < plain * 1.3, "{what}: a corner of {corner} at the swap, {plain} without the edit");
+            // The tail is still there right after it: within 1.5 dB of the
+            // unedited song over the first 90 ms (cut, it was 3.6 dB down).
+            let kept = rms(&l[at..at + ms(90.0)]) / rms(&reference.0[at..at + ms(90.0)]);
+            assert!(kept > 0.84 && kept < 1.19, "{what}: the tail after the swap is {kept} of the unedited one");
+        }
+    }
+    // And the new line is what plays from there on: three bars later the
+    // song sounds as the edited text played from the start does.
+    let reference = render_straight(WASH, 8);
+    let edited = WASH.replace("reverb size=0.9 damp=0.3", "reverb size=0.3 damp=0.3");
+    let (l, _, _) = render_live(WASH, &[(3 * BAR + 100, &edited)], 8);
+    // (At the level the session set when it loaded the first text.)
+    let mut straight = SongEngine::from_source(&edited).unwrap();
+    straight.set_output_gain(tatum_core::dsl::isolate::output_gain(WASH).unwrap());
+    straight.start();
+    let (short, _) = straight.render_steps(8 * 16);
+    let (now, want, was) = (rms(&l[7 * BAR..]), rms(&short[7 * BAR..]), rms(&reference.0[7 * BAR..]));
+    assert!(want < was * 0.9, "the two sizes are not told apart: {want} against {was}");
+    assert!((now / want - 1.0).abs() < 0.05, "after the edit {now}, the edited song {want}, the old one {was}");
+}
+
+/// The sends are four texts, and an edit to one leaves the other three what
+/// they hold. One chord into a long delay and nothing into the reverb: an
+/// edit to the `reverb` line, or to the reverb's return chain, is not heard
+/// at all, to the bit. (One flag stood for all four, and the echoes stopped
+/// at the bar line because a reverb number had moved.)
+#[test]
+fn an_edit_to_the_reverb_leaves_the_delay_its_echoes() {
+    let song = r#"
+tempo 120
+scale A minor
+reverb size=1.0 damp=0.3
+delay sync=quarter feedback=0.85
+delay_return { in > highpass(300, 0.05) > out }
+reverb_return { in > lowpass(1200, 0.05) > out }
+module keys pad { voice_mode poly attack 5ms release 100ms cutoff 2khz }
+pattern once { [1.3 3.3 5.3]:0.8 -*127 }
+track pad { play once using pad level 0.4 delay_send 0.9 out > master }
+"#;
+    let reference = render_straight(song, 8);
+    let rms = |x: &[f32]| (x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32).sqrt();
+    assert!(rms(&reference.0[5 * BAR..6 * BAR]) > 1e-4, "no echoes to keep");
+    for (from, to) in [
+        ("reverb size=1.0 damp=0.3", "reverb size=0.5 damp=0.3 predelay=20"),
+        ("reverb_return { in > lowpass(1200, 0.05) > out }", "reverb_return { in > lowpass(900, 0.05) > out }"),
+    ] {
+        let edited = song.replace(from, to);
+        assert_ne!(edited, song);
+        let (l, r, swaps) = render_live(song, &[(3 * BAR + 100, &edited)], 8);
+        assert_eq!(swaps, vec![4], "{to}");
+        assert_identical(&reference, &(l, r), to);
+    }
+    // And the other way: the delay's own line edited, the reverb's tail and
+    // its return are what they were. The chord into the reverb this time.
+    let wet = song.replace("delay_send 0.9", "reverb_send 0.9");
+    let reference = render_straight(&wet, 8);
+    assert!(rms(&reference.0[5 * BAR..6 * BAR]) > 1e-4, "no tail to keep");
+    for (from, to) in [
+        ("delay sync=quarter feedback=0.85", "delay sync=eighth feedback=0.5"),
+        ("delay_return { in > highpass(300, 0.05) > out }", "delay_return { in > highpass(500, 0.05) > out }"),
+    ] {
+        let edited = wet.replace(from, to);
+        assert_ne!(edited, wet);
+        let (l, r, swaps) = render_live(&wet, &[(3 * BAR + 100, &edited)], 8);
+        assert_eq!(swaps, vec![4], "{to}");
+        assert_identical(&reference, &(l, r), to);
+    }
+}
+
+/// Two cases where the reverb does not cross a swap, both on purpose.
+/// A scene that starts frozen holds the tail it was given when the `reverb`
+/// line is the same; under a different `reverb` line it starts from its own
+/// reverb, which has heard nothing yet, and not from the tail of other
+/// settings held for as long as the scene lasts. And an edited return chain
+/// is a new chain with its filters at rest: the reverb starts with it, as
+/// the edited text played from there would, instead of arriving in it at
+/// full level.
+#[test]
+fn a_frozen_start_and_an_edited_return_start_their_own_reverb() {
+    let rms = |x: &[f32]| (x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32).sqrt();
+    let song = r#"
+tempo 120
+scale A minor
+reverb size=0.9 damp=0.3
+module keys pad { voice_mode poly attack 20ms release 100ms cutoff 800hz }
+pattern hold { [1.2 3.2 5.2]:0.8 ..*15 }
+pattern rest { -*16 }
+track pad { play hold using pad level 0.3 reverb_send 0.9 out > master }
+scene bloom { track pad { play hold using pad } }
+scene held { reverb_freeze = 1 track pad { play rest using pad } }
+arrange { bloom x4 held x4 }
+"#;
+    let reference = render_straight(song, 8);
+    let held = rms(&reference.0[6 * BAR..8 * BAR]);
+    assert!(held > 1e-3, "the frozen scene holds nothing: {held}");
+    // The same `reverb` line, something else edited: the freeze holds the
+    // tail it was given, as the song played straight does.
+    let same = with_unused_pattern(song);
+    let (l, r, swaps) = render_live(song, &[(3 * BAR + 100, &same)], 8);
+    assert_eq!(swaps, vec![4]);
+    assert_identical(&reference, &(l, r), "frozen, the same reverb line");
+    // Another `reverb` line: the frozen scene starts from its own reverb.
+    let other = song.replace("reverb size=0.9 damp=0.3", "reverb size=0.4 damp=0.8");
+    let (l, _, swaps) = render_live(song, &[(3 * BAR + 100, &other)], 8);
+    assert_eq!(swaps, vec![4]);
+    // (Not silence: the new engine takes over at the start of the block the
+    // bar line falls in, so its reverb hears the chord for what is left of
+    // that block before the scene freezes it. How much depends on where in
+    // the block the line falls, which the rate decides: under 5% of the
+    // carried tail's level at 44.1 kHz, 9% at 32 kHz.)
+    let own = rms(&l[6 * BAR..8 * BAR]);
+    assert!(own < held * 0.2, "another reverb's tail is held: {own} against {held}");
+
+    // An edited return chain: the new chain is what plays from the bar on.
+    // Shut, here, so the tail the old one let through is gone.
+    let chained = format!("{WASH}reverb_return {{ in > lowpass(1200, 0.05) > out }}\n");
+    let edited = chained.replace("lowpass(1200, 0.05)", "gain(0)");
+    let reference = render_straight(&chained, 8);
+    let (l, _, swaps) = render_live(&chained, &[(3 * BAR + 100, &edited)], 8);
+    assert_eq!(swaps, vec![4]);
+    let mut straight = SongEngine::from_source(&edited).unwrap();
+    straight.set_output_gain(tatum_core::dsl::isolate::output_gain(&chained).unwrap());
+    straight.start();
+    let (want, _) = straight.render_steps(8 * 16);
+    let (now, want, was) = (rms(&l[7 * BAR..]), rms(&want[7 * BAR..]), rms(&reference.0[7 * BAR..]));
+    assert!(want < was * 0.9, "the two chains are not told apart: {want} against {was}");
+    assert!((now / want - 1.0).abs() < 0.05, "after the edit {now}, the edited song {want}, the old one {was}");
+}
+
+/// `type=hall` written on the `reverb` line of a playing song is no edit:
+/// the send has one reverb, and the word chooses nothing.
+#[test]
+fn writing_type_hall_on_a_playing_song_changes_nothing() {
+    let reference = render_straight(WASH, 6);
+    let edited = WASH.replace("reverb size=0.9 damp=0.3", "reverb type=hall size=0.9 damp=0.3");
+    assert_ne!(edited, WASH);
+    let (l, r, _) = render_live(WASH, &[(2 * BAR + 100, &edited)], 6);
+    assert_identical(&reference, &(l, r), "type=hall added");
+}
+
+/// One hat a bar, heard as it is and through a bus that is only a
+/// `delay(1/8)` with no feedback: each bar is the hat and one echo of it.
+fn echoed(tempo: u32) -> String {
+    format!(
+        "tempo {tempo}\nmodule beats kit {{ hihat_level 1.0 hihat_decay 0.02 }}\n\
+         pattern b {{ hat: X - - - - - - - - - - - - - - - }}\n\
+         bus echo\necho {{ in > delay(1/8, 0) > master }}\n\
+         track dry {{ play b using kit out > master }}\n\
+         track wet {{ play b using kit out > echo }}\n"
+    )
+}
+
+/// How long after each hat its echo comes, in seconds, for every hat from
+/// `from` on: the gaps between bursts that are under half a second (the
+/// next hat is a bar away).
+fn echo_gaps(l: &[f32], from: usize) -> Vec<f32> {
+    let peak = l.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+    assert!(peak > 0.0, "rendered silence");
+    let quiet = (SAMPLE_RATE * 0.03) as usize;
+    let mut starts = Vec::new();
+    let mut last_loud: Option<usize> = None;
+    for (i, s) in l.iter().enumerate() {
+        if s.abs() > peak * 0.1 {
+            if last_loud.is_none_or(|p| i - p > quiet) {
+                starts.push(i);
+            }
+            last_loud = Some(i);
+        }
+    }
+    starts
+        .windows(2)
+        .filter(|w| w[0] >= from)
+        .map(|w| (w[1] - w[0]) as f32 / SAMPLE_RATE)
+        .filter(|gap| *gap < 0.5)
+        .collect()
+}
+
+/// The `tempo` line edited down while the song plays: a chain delay plays
+/// the division it is written with at the new tempo, as a render of the
+/// edited text does. Its line was cut to the tempo the engine was built at
+/// (an eighth at 120 BPM and a fifth to spare, 0.3 s), an eighth at 90 is a
+/// third of a second, and so it played a sixteenth for the rest of the
+/// session. Both ways the edit can arrive: as a value on the engine that
+/// plays, and with something else changed, on a new engine that takes the
+/// bus over from the old one because the bus's own text is the same.
+#[test]
+fn a_tempo_edited_down_live_keeps_the_delay_its_division() {
+    let offline = SongEngine::from_source(&echoed(90)).unwrap().render(3).0;
+    let rendered = echo_gaps(&offline, 0);
+    assert!(rendered.len() >= 2, "{rendered:?}");
+    let eighth = 240.0 / 90.0 / 8.0;
+    assert!(rendered.iter().all(|g| (g - eighth).abs() < 0.002), "a render at 90 BPM: {rendered:?}");
+
+    let slower = echoed(90);
+    let slower_and_more = with_unused_pattern(&slower);
+    for (what, edit) in [("the tempo line alone", &slower), ("the tempo and a pattern", &slower_and_more)] {
+        let (l, _, _) = render_live(&echoed(120), &[(BAR + BAR / 2, edit)], 10);
+        // From two bars after the edit: the echo of the bar it fell in is
+        // not what is asked about.
+        let live = echo_gaps(&l, 4 * BAR);
+        assert!(live.len() >= 2, "{what}: {live:?}");
+        for gap in &live {
+            assert!(
+                (gap - rendered[0]).abs() < 0.002,
+                "{what}: live the echo is {gap} s after the hat, and a render of the same text has it at {} s ({live:?})",
+                rendered[0]
+            );
+        }
+    }
+}
+
+/// Where a hall can stand: the send's reverb (the `reverb` line), a `hall`
+/// on a track's chain, and a `hall` inside an instrument. `ATTACK` is where
+/// its attack is written, in each one's own words.
+const HALLS: [(&str, &str, &str); 3] = [
+    (
+        "the reverb line",
+        " attack=MS",
+        r#"
+tempo 120
+scale A minor
+reverb size=0.9 damp=0.3ATTACK
+module keys pad { voice_mode poly attack 300ms release 400ms cutoff 600hz }
+pattern hold { [1.2 3.2 5.2]:0.8 ..*15 }
+track pad { play hold using pad level 0.3 reverb_send 0.9 out > master }
+"#,
+    ),
+    (
+        "a hall on a track",
+        ", attack=MSms",
+        r#"
+tempo 120
+scale A minor
+module keys pad { voice_mode poly attack 300ms release 400ms cutoff 600hz }
+pattern hold { [1.2 3.2 5.2]:0.8 ..*15 }
+track pad { play hold using pad level 0.3 out > hall(0.9, damp=30%ATTACK) > master }
+"#,
+    ),
+    (
+        "a hall in an instrument",
+        ", attack=MSms",
+        r#"
+tempo 120
+instrument wash { osc saw(110) > adsr(0.3, 0.1, 0.8, 0.4) > hall(0.9, damp=30%ATTACK) > out }
+pattern hold { C2 ..*15 }
+track pad { play hold using wash level 0.3 out > master }
+"#,
+    ),
+];
+
+/// An `attack` written, taken away or changed on a hall of a playing song,
+/// while its tail rings: the song plays on through the swap and to the end
+/// of the crossfade, and from there it is the edited song. `attack` is the
+/// one setting of the hall that owns memory (its line), and the send's
+/// reverb crosses the swap by trading settings with the new engine's: it
+/// took the new one's line and left it the attack, and the engine being
+/// retired, which plays on through the crossfade with that hall, read a line
+/// it no longer held (the audio thread panicked on the bar after
+/// `attack=120` was typed on the `reverb` line of a song that had none).
+#[test]
+fn an_attack_edited_while_the_tail_rings_plays_on() {
+    let rms = |x: &[f32]| (x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32).sqrt();
+    let ms = |t: f32| (t * SAMPLE_RATE / 1000.0) as usize;
+    for (place, word, song) in HALLS {
+        let with = |attack: u32| {
+            let written = if attack == 0 { String::new() } else { word.replace("MS", &attack.to_string()) };
+            song.replace("ATTACK", &written)
+        };
+        // One edit, on bar 4: written, taken away, changed. And all three in
+        // a row, so each also starts from a hall an edit has been through.
+        for attacks in [&[0, 120][..], &[120, 0], &[120, 250], &[0, 120, 250, 0, 250]] {
+            let what = format!("{place}, attack {attacks:?}");
+            let texts: Vec<String> = attacks.iter().map(|&a| with(a)).collect();
+            let edits: Vec<(usize, &str)> =
+                texts[1..].iter().enumerate().map(|(k, text)| ((3 + k) * BAR + 100, text.as_str())).collect();
+            let bars = 4 + edits.len() + 3;
+            let reference = render_straight(&texts[0], bars);
+            let (l, r, swaps) = render_live(&texts[0], &edits, bars);
+            assert_eq!(swaps, (4..4 + edits.len()).collect::<Vec<_>>(), "{what}");
+            let at = 4 * BAR;
+            assert_eq!(first_difference(&reference.0[..at - BLOCK_SIZE], &l[..at - BLOCK_SIZE]), None, "{what}");
+            let top = reference.0.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+            assert!(
+                l.iter().chain(&r).all(|v| v.is_finite() && v.abs() < 2.0 * top),
+                "{what}: not the song any more (its peak unedited is {top})"
+            );
+            // The send's reverb crosses with its tail: right after the
+            // first swap the song is as loud as it was.
+            if place == "the reverb line" {
+                let kept = rms(&l[at..at + ms(90.0)]) / rms(&reference.0[at..at + ms(90.0)]);
+                assert!(kept > 0.84 && kept < 1.19, "{what}: the tail after the swap is {kept} of the unedited one");
+            }
+            // Three bars after the last edit it is the edited song: as the
+            // last text sounds played from the start (at the level the
+            // session set when it loaded the first).
+            let mut straight = SongEngine::from_source(texts.last().unwrap()).unwrap();
+            straight.set_output_gain(tatum_core::dsl::isolate::output_gain(&texts[0]).unwrap());
+            straight.start();
+            let (want, _) = straight.render_steps(bars * 16);
+            let last = (bars - 1) * BAR..bars * BAR;
+            let (now, want) = (rms(&l[last.clone()]), rms(&want[last]));
+            assert!(
+                now > 1e-4 && (now / want - 1.0).abs() < 0.1,
+                "{what}: after the edits {now}, the edited song {want}"
+            );
+        }
+    }
+}

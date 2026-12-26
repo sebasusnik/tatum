@@ -850,3 +850,18 @@ midi {
     assert_eq!((at(&mut planner, 22, 0), at(&mut planner, 22, 127)), (0.0, 2.0), "saturate");
     assert_eq!((at(&mut planner, 23, 0), at(&mut planner, 23, 127)), (0.5, 4.0), "a written range");
 }
+
+#[test]
+fn text_value_of_morph_is_the_morph_written_or_zero() {
+    let src = |args: &str| {
+        format!(
+            "module bass acid {{ cutoff 500hz }}\npattern p {{ 1 - - - }}\n\
+             track acid {{ play p using acid out > svf({args}) as f > master }}\n"
+        )
+    };
+    let named = tatum_core::dsl::parse(&src("900hz, 0.4, morph=0.2")).unwrap();
+    assert_eq!(tatum_core::midi::text_value(&named, "acid.f.morph"), Some(0.2));
+    let bare = tatum_core::dsl::parse(&src("900hz, 0.4")).unwrap();
+    assert_eq!(tatum_core::midi::text_value(&bare, "acid.f.morph"), Some(0.0));
+    assert_eq!(tatum_core::midi::text_value(&bare, "acid.f.cutoff"), Some(900.0));
+}

@@ -127,6 +127,28 @@ impl LoopCondition {
     }
 }
 
+/// What a variant pad has a track play (`pad 36 > latch fig play cel5`,
+/// `pad 39 > hold fig slow 2`), compiled ahead like every other pattern: one
+/// for each `play` a pad can put in, each transform a pad can add, and each
+/// pair of the two, so both can be on at once.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CompiledVariant {
+    pub track: String,
+    /// The `play` line a pad puts in, as it reads (`cel5`, `cel6 rev`);
+    /// `None`: the track's own.
+    pub play: Option<String>,
+    /// The transforms a pad adds on top, as they read (`slow 2`).
+    pub with: Option<String>,
+    /// The same two as numbers, counted per track: what the audio thread is
+    /// told, so that it can put together what the pads have on the track
+    /// when each of them lands rather than when it was hit.
+    pub put: Option<u16>,
+    pub add: Option<u16>,
+    pub pattern_idx: usize,
+    /// Index into `CompiledSong::plays` when its loops differ.
+    pub plan: Option<usize>,
+}
+
 /// A compiled drum lane: MIDI note + step sequence for one drum.
 #[derive(Clone, Debug)]
 pub struct CompiledLane {
@@ -168,6 +190,9 @@ pub struct CompiledTrack {
     /// source is, which is the kick unless `sidechain ... from=` says otherwise.
     pub sidechain_source: Option<String>,
     pub arp: Option<ArpConfig>, // arpeggiator driven by the pattern's held notes
+    /// `choke <track>`: the track whose sound a note of this one fades out.
+    /// Only read on the song's own tracks: a scene cannot change it.
+    pub choke: Option<String>,
     /// Index into `CompiledSong::plays` when the `play` line alternates or
     /// transforms on some loops and not others. `None`: `pattern_idx` loops.
     pub play: Option<usize>,
@@ -208,11 +233,38 @@ pub struct CompiledScene {
     pub automations: Vec<CompiledAutomation>,
 }
 
+/// Where a node that a lane or a knob reaches into stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReachPlace {
+    /// A track's chain; the track is found by the owner's name.
+    Track,
+    /// A bus's chain, by the bus's place among the buses.
+    Bus(usize),
+    Master,
+    /// An instrument's graph; every copy of it is found by the owner's name.
+    Instrument,
+}
+
+/// An argument of one node, found against the text: see `reach.rs`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Reach {
+    pub place: ReachPlace,
+    /// The track or the instrument, by name; `master` or the bus otherwise.
+    pub owner: String,
+    /// The node's place in its chain, or among its instrument's nodes.
+    pub node: usize,
+    /// The argument, as the node table names it.
+    pub arg: &'static str,
+}
+
 /// Compiled automation lane.
 #[derive(Clone, Debug)]
 pub struct CompiledAutomation {
     pub target: String,
+    /// In the engine's terms; for an argument of a node, in the node's.
     pub keyframes: Vec<f32>,
+    /// The lane moves an argument of a node, and this is the node.
+    pub reach: Option<Reach>,
     /// Bars a top-level lane runs over before it holds; `None` in a scene,
     /// whose lanes span the scene.
     pub over: Option<u32>,
@@ -290,6 +342,8 @@ pub struct CompiledSong {
     pub scenes: Vec<CompiledScene>,
     /// Every track's and scene track's `PlayPlan`, by `CompiledTrack::play`.
     pub plays: Vec<PlayPlan>,
+    /// What the `midi` block's variant pads can have a track play.
+    pub variants: Vec<CompiledVariant>,
     pub arrangement: Vec<(usize, u32)>, // (scene_idx, repeat_count)
     pub grooves: Vec<CompiledGroove>,
     /// Insert chains on the global send returns: `reverb_return { in > ... > out }`.

@@ -15,7 +15,7 @@ use alloc::vec::Vec;
 use crate::dsl::compiler::{CompiledAutomation, CompiledPattern, CompiledScene, PlayPlan};
 pub use crate::dsl::error::DslError;
 use crate::effects::delay::Delay;
-use crate::effects::reverb::Reverb;
+use crate::effects::hall::Hall;
 use crate::output::OutputStage;
 use crate::rng::Rng;
 use crate::BLOCK_SIZE;
@@ -47,6 +47,24 @@ use instrument::SongInstrument;
 use sequencer::PendingTrigger;
 use track::TrackPlayback;
 
+/// Where a node stands whose argument a lane or a knob moves
+/// ([`SongEngine::set_node_arg`]), by position: nothing on the audio thread
+/// looks a name up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Place {
+    /// A track's insert chain.
+    Track(usize),
+    /// A bus's chain.
+    Bus(usize),
+    Master,
+    /// The graph of an instrument, and of every other copy of it.
+    Instrument(usize),
+}
+
+/// One thing the variant pads can have a track play: the track, the `play`
+/// put in and the transforms added by number, the pattern and its plan.
+type VariantAt = (usize, Option<u16>, Option<u16>, usize, Option<usize>);
+
 /// Self-contained engine for rendering DSL songs.
 ///
 /// Uses graph-based and module-based instruments, named buses, pattern sequencing,
@@ -63,6 +81,12 @@ pub struct SongEngine {
     patterns: Vec<CompiledPattern>,
     /// The `play` plans the tracks and scene tracks index into.
     plays: Vec<PlayPlan>,
+    /// What the variant pads can have a track play, for whoever resolves a
+    /// pad against this engine; the audio thread only takes indices.
+    variants: Vec<crate::dsl::compiler::CompiledVariant>,
+    /// The same, as the audio thread reads it: the track, the `play` put in
+    /// and the transforms added by number, the pattern and the plan.
+    variant_at: Vec<VariantAt>,
 
     // Playback tracks
     tracks: Vec<TrackPlayback>,
@@ -73,7 +97,7 @@ pub struct SongEngine {
 
     // Global send effects (delay + reverb)
     send_delay: Delay,
-    send_reverb: Reverb,
+    send_reverb: Box<Hall>,
 
     // Master FX chain
     master_fx: FxChain,
@@ -90,6 +114,16 @@ pub struct SongEngine {
     tempo: f32,
     samples_per_step: f32,
     sample_counter: f32,
+    /// Samples played since the start: the clock every graph instrument is
+    /// set to, so that a `wander` is where the song is and not where its
+    /// track's rendering got to.
+    song_clock: u32,
+    /// The clock at the sample being rendered: `song_clock` and how far
+    /// into the block the engine has got.
+    song_now: u32,
+    /// Where the song is in bars, counted through every change of tempo:
+    /// what an `lfo(bars=)` of a graph instrument reads its cycle off.
+    beat: crate::graph::node::BarClock,
     current_step_duration: f32, // effective duration of current step (with swing)
     steps_per_bar: usize,
 
@@ -107,6 +141,8 @@ pub struct SongEngine {
     master_level: f32,
 
     // Automatic gain compensation for track summing
+    /// Some track says `choke`: only then is anything looked at per sample.
+    any_choke: bool,
 
     // Sidechain compression
     sidechain_amount: f32,
@@ -191,6 +227,7 @@ pub struct SongEngine {
     /// What `tatum debug` listens to: every part of the last block on its own.
     /// `None` unless asked for; see [`Taps`].
     taps: Option<Box<Taps>>,
+    taps_first: Option<Box<Taps>>,
 
     running: bool,
 }

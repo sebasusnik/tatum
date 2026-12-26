@@ -7,7 +7,7 @@ use alloc::vec::Vec;
 use crate::analysis::BandMeter;
 use crate::dsl::compiler::{self, *};
 use crate::effects::delay::{Delay, DelaySync};
-use crate::effects::reverb::Reverb;
+use crate::effects::hall::Hall;
 use crate::graph::voice::Instrument;
 use crate::modules::bass::BassModule;
 use crate::modules::beats::BeatsModule;
@@ -146,7 +146,11 @@ impl SongEngine {
     /// that names the module, so each gets its own voices and envelopes.
     fn build_instrument(kind: &CompiledInstrumentKind, tempo: f32) -> SongInstrument {
         match kind.clone() {
-            CompiledInstrumentKind::Graph(template) => SongInstrument::Graph(Instrument::new(*template)),
+            CompiledInstrumentKind::Graph(template) => {
+                let mut inst = Instrument::new(*template);
+                inst.set_bpm(tempo);
+                SongInstrument::Graph(inst)
+            }
             CompiledInstrumentKind::Bass(preset) => {
                 let mut m = BassModule::new();
                 for (name, value) in &preset.params {
@@ -211,8 +215,9 @@ impl SongEngine {
         n_inst: usize,
         tempo: f32,
     ) -> Self {
-        // The slowest tempo the song plays at, knobs included: what sizes its
-        // delay lines.
+        // The slowest tempo the song plays at, knobs included: what sizes the
+        // send delay's line (a chain `delay(...)` has the same line in every
+        // song).
         let slowest = song.slowest_tempo.min(tempo);
 
         // Build buses
@@ -261,6 +266,14 @@ impl SongEngine {
                     play: t.play,
                     loop_start: 0,
                     loop_index: 0,
+                    written: (t.pattern_idx, t.play),
+                    variant: None,
+                    latch: [None; 2],
+                    held: [None; super::track::MAX_HELD_VARIANTS],
+                    home: (0, 0, 0),
+                    home_live: false,
+                    varied: false,
+                    fresh: false,
                     current_notes: [0; compiler::MAX_CHORD_NOTES],
                     current_notes_count: 0,
                     gate_samples_remaining: 0.0,
@@ -278,6 +291,7 @@ impl SongEngine {
                     sc_source: None,
                     sc_env: 0.0,
                     is_sc_source: false,
+                    chokes: t.choke.as_deref().and_then(|name| song.tracks.iter().position(|o| o.name == name)),
                     heard: Heard {
                         left: t.level * pan_l,
                         right: t.level * pan_r,
@@ -335,14 +349,25 @@ impl SongEngine {
         send_delay.set_sync(sync, tempo, SAMPLE_RATE);
         send_delay.set_feedback(d.feedback.unwrap_or(0.25));
         send_delay.set_filter(d.filter.unwrap_or(0.6));
+        send_delay.set_wow(d.wow.unwrap_or(0.0));
+        send_delay.set_flutter(d.flutter.unwrap_or(0.0));
 
-        let mut send_reverb = Reverb::new(SAMPLE_RATE);
         let r = &song.globals.send_reverb;
+        let mut send_reverb = alloc::boxed::Box::new(Hall::new());
         send_reverb.set_room_size(r.size.unwrap_or(0.3));
         send_reverb.set_damping(r.damp.unwrap_or(0.6));
         if let Some(pd) = r.predelay {
             send_reverb.set_pre_delay(pd);
         }
+        if let Some(low) = r.low {
+            send_reverb.set_low(low);
+        }
+        if let Some(depth) = r.modulation {
+            send_reverb.set_mod(depth);
+        }
+        send_reverb.set_attack(r.attack.unwrap_or(0.0));
+        send_reverb.set_air(r.air.unwrap_or(0.0));
+        send_reverb.set_grain(r.grain.unwrap_or(0.0));
 
         // Parse swing/humanize from globals
         let swing = song.globals.swing.unwrap_or(0.5).clamp(0.5, 0.75);
@@ -357,6 +382,15 @@ impl SongEngine {
             n_instruments: n_inst,
             patterns: song.patterns,
             plays: song.plays,
+            variant_at: song
+                .variants
+                .iter()
+                .filter_map(|v| {
+                    let track = track_names.iter().position(|n| *n == v.track)?;
+                    Some((track, v.put, v.add, v.pattern_idx, v.plan))
+                })
+                .collect(),
+            variants: song.variants,
             tracks,
             track_names,
             buses,
@@ -372,6 +406,9 @@ impl SongEngine {
             tempo,
             samples_per_step,
             sample_counter: 0.0,
+            song_clock: 0,
+            song_now: 0,
+            beat: crate::graph::node::BarClock::from_top(tempo, steps_per_bar as f32 / 4.0),
             current_step_duration: samples_per_step,
             steps_per_bar,
             swing,
@@ -379,6 +416,7 @@ impl SongEngine {
             humanize_timing,
             timing_rng: Rng::new(7919),
             master_level: 0.8,
+            any_choke: song.tracks.iter().any(|t| t.choke.is_some()),
             sidechain_amount,
             sc_envelope: 0.0,
             sc_curve: [0.0; BLOCK_SIZE],
@@ -422,6 +460,7 @@ impl SongEngine {
             track_bufs_l: vec![[0.0f32; BLOCK_SIZE]; track_buf_count],
             track_bufs_r: vec![[0.0f32; BLOCK_SIZE]; track_buf_count],
             taps: None,
+            taps_first: None,
             running: false,
         };
         engine.retune_fx(tempo);

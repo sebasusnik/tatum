@@ -18,8 +18,122 @@ const QUIET_BLOCKS: u16 = 32;
 const QUIET_LEVEL: f32 = 1e-6;
 
 impl SongEngine {
+    /// Whether anything that reaches an instrument happens on the coming
+    /// sample: the step clock, a nudged hit, a gate closing, an arp step.
+    /// The same comparisons the loop makes, on the counters it is about to
+    /// have, so the two never disagree.
+    fn event_due(&self) -> bool {
+        if self.sample_counter + 1.0 >= self.current_step_duration {
+            return true;
+        }
+        if self.pending_triggers.iter().any(|t| t.samples - 1.0 <= 0.0) {
+            return true;
+        }
+        self.tracks.iter().any(|t| {
+            t.active
+                && ((t.gate_samples_remaining > 0.0 && t.gate_samples_remaining - 1.0 <= 0.0)
+                    || t.arp.as_ref().is_some_and(|a| a.fires_next()))
+        })
+    }
+
+    /// Render every track's instrument (stereo-aware) over `range` of the
+    /// block. Inside the block (`last` false) a track is skipped when the
+    /// block before skipped it and it is still idle, and its part is zeroed,
+    /// since a note can still arrive later in the block and the rest of its
+    /// buffer will be used. The last part skips exactly what the block skips.
+    fn render_tracks(
+        &mut self,
+        track_bufs_l: &mut [[f32; BLOCK_SIZE]],
+        track_bufs_r: &mut [[f32; BLOCK_SIZE]],
+        range: core::ops::Range<usize>,
+        mut taps: Option<&mut super::meters::Taps>,
+        last: bool,
+    ) {
+        let (a, b) = (range.start, range.end);
+        if a >= b {
+            return;
+        }
+        for ti in 0..self.tracks.len() {
+            let inst_idx = self.tracks[ti].instrument_idx;
+            let idle = self.instruments.get(inst_idx).is_none_or(|i| i.is_idle());
+            let skip = !self.tracks[ti].sounding() || (self.track_silent[ti] && (last || idle));
+            if skip {
+                if !last {
+                    track_bufs_l[ti][a..b].fill(0.0);
+                    track_bufs_r[ti][a..b].fill(0.0);
+                }
+                continue;
+            }
+            if inst_idx < self.instruments.len() {
+                let is_stereo = self.instruments[inst_idx].process_block_stereo_at(
+                    &mut track_bufs_l[ti][a..b],
+                    &mut track_bufs_r[ti][a..b],
+                    a,
+                );
+                if !is_stereo {
+                    // Mono instrument rendered into L; copy to R
+                    let (l, r) = (&track_bufs_l[ti], &mut track_bufs_r[ti]);
+                    r[a..b].copy_from_slice(&l[a..b]);
+                }
+                if let Some(t) = taps.as_deref_mut() {
+                    t.dry[ti].l[a..b].copy_from_slice(&track_bufs_l[ti][a..b]);
+                    t.dry[ti].r[a..b].copy_from_slice(&track_bufs_r[ti][a..b]);
+                }
+            }
+        }
+        // Every instrument is now `b` samples into the block, rendered or
+        // skipped: a note that starts here reads the song's clock.
+        let now = self.song_clock.wrapping_add(b as u32);
+        self.song_now = now;
+        for inst in self.instruments.iter_mut() {
+            inst.set_clock(now);
+        }
+    }
+
+    /// Where in the coming `len` samples the arrangement moves to its next
+    /// scene, if it does, and not on the first of them: the sample the first
+    /// step of that scene fires on.
+    fn scene_change_within(&self, len: usize) -> Option<usize> {
+        if !self.running || self.arrangement_idx >= self.arrangement.len() || self.steps_per_bar == 0 {
+            return None;
+        }
+        // The step fires on the first sample where the clock reaches its length.
+        let left = self.current_step_duration - self.sample_counter;
+        let at = (-math::floor(-left) - 1.0).max(0.0) as usize;
+        if at == 0 || at >= len || self.global_step / self.steps_per_bar <= self.current_bar {
+            return None;
+        }
+        let (_, repeat) = self.arrangement[self.arrangement_idx];
+        (self.arrangement_bar_count + 1 >= repeat).then_some(at)
+    }
+
     /// Process one stereo block.
+    ///
+    /// A block the arrangement changes scene in is rendered as two, up to
+    /// the bar line and from it. Notes always started on their own sample,
+    /// but everything a scene sets in the mix -- a track's level, pan and
+    /// sends gliding to their new values, a dropped track's fade, the sends'
+    /// levels -- is worked out for a whole block, so it took hold at the top
+    /// of the block the bar line fell in: up to 127 samples (2.9 ms) before
+    /// the bar, by an amount that depended on where the blocks happened to
+    /// fall, which is to say on the tempo and on the sample rate.
     pub fn process_block_stereo(&mut self, output_l: &mut [f32], output_r: &mut [f32]) {
+        let len = output_l.len().min(BLOCK_SIZE);
+        let Some(at) = self.scene_change_within(len) else {
+            return self.process_part(output_l, output_r);
+        };
+        self.process_part(&mut output_l[..at], &mut output_r[..at]);
+        if let (Some(t), Some(first)) = (self.taps.as_deref(), self.taps_first.as_deref_mut()) {
+            first.copy_from(t, at);
+        }
+        self.process_part(&mut output_l[at..len], &mut output_r[at..len]);
+        if let (Some(t), Some(first)) = (self.taps.as_deref_mut(), self.taps_first.as_deref()) {
+            t.put_before(first, at, len - at);
+        }
+    }
+
+    /// One block, or the part of one either side of a scene change.
+    fn process_part(&mut self, output_l: &mut [f32], output_r: &mut [f32]) {
         let len = output_l.len().min(BLOCK_SIZE);
 
         // Clear output
@@ -48,8 +162,19 @@ impl SongEngine {
         let mut track_bufs_l = core::mem::take(&mut self.track_bufs_l);
         let mut track_bufs_r = core::mem::take(&mut self.track_bufs_r);
 
-        // Step sequencer: process sample-by-sample for accurate timing
-        for _s in 0..len {
+        // Step sequencer, sample by sample. The instruments are rendered up
+        // to each sample where something is about to change -- a step, a
+        // nudged hit, a gate closing, an arp step -- and then it changes, so
+        // a note starts on its own sample. Rendering the whole block after
+        // the clock started every note of the block on its first sample: up
+        // to 2.9 ms early, so hits a beat apart came 22016 and 22144 samples
+        // apart instead of 22050.
+        let mut rendered = 0;
+        for s in 0..len {
+            if s > rendered && self.event_due() {
+                self.render_tracks(&mut track_bufs_l, &mut track_bufs_r, rendered..s, taps.as_deref_mut(), false);
+                rendered = s;
+            }
             self.sample_counter += 1.0;
 
             // Step advance FIRST — so Tie can extend gate before gate-off check
@@ -73,7 +198,7 @@ impl SongEngine {
                 if self.pending_triggers[i].samples <= 0.0 {
                     let t = self.pending_triggers.swap_remove(i);
                     if t.inst_idx < self.instruments.len() {
-                        if t.slide && self.instruments[t.inst_idx].slide_to(t.midi_note, t.velocity) {
+                        if t.slide && self.instruments[t.inst_idx].slide_to(&[t.from], t.midi_note, t.velocity) {
                             // glided, nothing to release
                         } else if t.velocity <= 0.0 {
                             // A gap in a run: the note before it stops, nothing starts.
@@ -133,6 +258,23 @@ impl SongEngine {
                     }
                 }
             }
+
+            // `choke`: a track that struck a note on this sample fades out
+            // what the track it names was sounding. A note that track struck
+            // on the same sample has not sounded yet and is left alone.
+            if self.any_choke {
+                for ti in 0..track_count {
+                    let Some(target) = self.tracks[ti].chokes else { continue };
+                    let struck =
+                        self.instruments.get_mut(self.tracks[ti].instrument_idx).is_some_and(|i| i.take_struck());
+                    if struck {
+                        let choked = self.tracks[target].instrument_idx;
+                        if let Some(i) = self.instruments.get_mut(choked) {
+                            i.choke();
+                        }
+                    }
+                }
+            }
         }
 
         // A muted track with nothing left ringing costs nothing: no voices, no
@@ -143,7 +285,10 @@ impl SongEngine {
             // A ghost kick -- `level 0` but feeding the sidechain so it ducks the
             // mix without being heard -- is a real idiom, and it has to keep
             // running. Muting the fader does not mute the trigger.
-            let muted = self.tracks[ti].active && self.tracks[ti].level <= 0.0 && !self.tracks[ti].is_sc_source;
+            let muted = self.tracks[ti].active
+                && self.tracks[ti].level <= 0.0
+                && !self.tracks[ti].is_sc_source
+                && self.tracks[ti].chokes.is_none();
             // Pulling the fader releases what is held, the way a mute does.
             // Without this a tied note never ends: the tie branch extends the
             // gate every step whether or not the track fired the note, so a
@@ -176,25 +321,10 @@ impl SongEngine {
             self.track_silent[ti] = silent;
         }
 
-        // Render each track's instrument (stereo-aware)
-        for ti in 0..track_count {
-            if !self.tracks[ti].sounding() || self.track_silent[ti] {
-                continue;
-            }
-            let inst_idx = self.tracks[ti].instrument_idx;
-            if inst_idx < self.instruments.len() {
-                let is_stereo = self.instruments[inst_idx]
-                    .process_block_stereo(&mut track_bufs_l[ti][..len], &mut track_bufs_r[ti][..len]);
-                if !is_stereo {
-                    // Mono instrument rendered into L; copy to R
-                    track_bufs_r[ti][..len].copy_from_slice(&track_bufs_l[ti][..len]);
-                }
-                if let Some(t) = taps.as_deref_mut() {
-                    t.dry[ti].l[..len].copy_from_slice(&track_bufs_l[ti][..len]);
-                    t.dry[ti].r[..len].copy_from_slice(&track_bufs_r[ti][..len]);
-                }
-            }
-        }
+        // Render what is left of the block, now that it is known which
+        // tracks are skipped whole.
+        self.render_tracks(&mut track_bufs_l, &mut track_bufs_r, rendered..len, taps.as_deref_mut(), true);
+        self.song_clock = self.song_clock.wrapping_add(len as u32);
 
         // Apply insert FX per track (mono processing applied to both channels)
         for ti in 0..track_count {
@@ -427,7 +557,7 @@ impl SongEngine {
                 t.delay.l[s] = dl * dwet;
                 t.delay.r[s] = dr * dwet;
             }
-            let (mut rl, mut rr) = self.send_reverb.process_stereo_in_wet(reverb_in_l[s], reverb_in_r[s]);
+            let (mut rl, mut rr) = self.send_reverb.process(reverb_in_l[s], reverb_in_r[s]);
             if !self.reverb_return.nodes.is_empty() {
                 (rl, rr) = self.reverb_return.process_stereo(rl, rr);
             }

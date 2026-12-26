@@ -101,8 +101,41 @@ impl SongEngine {
         if !self.arrangement.is_empty() {
             self.scene_step = (self.arrangement_bar_count as usize + 1) * self.steps_per_bar;
         }
+        self.put_node_lanes();
         self.current_step_duration = self.effective_step_samples(self.global_step);
         self.sample_counter = self.current_step_duration;
+        self.set_song_clock(self.samples_at_bar(bar));
+    }
+
+    /// Whether the bar this engine is about to cross into is frozen: the
+    /// scene that bar opens when it is the first of the next entry of the
+    /// arrangement, else what holds now.
+    fn starts_frozen(&self) -> bool {
+        if let Some(&(_, repeat)) = self.arrangement.get(self.arrangement_idx) {
+            if self.arrangement_bar_count + 1 >= repeat {
+                if let Some(&(scene, _)) = self.arrangement.get(self.arrangement_idx + 1) {
+                    return self.freeze_pad || self.scenes[scene].reverb_freeze.unwrap_or(false);
+                }
+            }
+        }
+        self.send_reverb.is_frozen()
+    }
+
+    /// Carry on counting the song's samples where `old`, the engine this
+    /// one takes over from, has got to: a `wander` goes on from where it
+    /// is across a swap, in an instrument that was edited as in one that
+    /// was not.
+    /// The bars go on from where `old` had counted them to, at this
+    /// engine's tempo from here: an `lfo(bars=)` stays on the bar line
+    /// through tempos the new text may not have.
+    pub fn keep_clock_of(&mut self, old: &SongEngine) {
+        self.set_song_clock(old.song_clock);
+        self.beat = old.beat;
+        self.beat.set_beats(self.steps_per_bar as f32 / 4.0, self.song_now);
+        self.beat.set_bpm(self.tempo, self.song_now);
+        for inst in self.instruments.iter_mut() {
+            inst.set_beat(self.beat);
+        }
     }
 
     /// Stop sequencing but keep rendering: what sounds decays, nothing new
@@ -141,6 +174,9 @@ impl SongEngine {
                 if i < self.instruments.len() && j < old.instruments.len() {
                     core::mem::swap(&mut self.instruments[i], &mut old.instruments[j]);
                     self.instruments[i].set_bpm(self.tempo);
+                    // A strike nobody asked about in the old song is not
+                    // one of this song's: it chokes nothing here.
+                    self.instruments[i].take_struck();
                 }
             }
         }
@@ -161,6 +197,18 @@ impl SongEngine {
                     n.pattern_idx = pick(plan, n.loop_index, &mut n.rng);
                 }
             }
+            // A variant pad has the track playing something else: the count
+            // of its written line's loops comes over too, from where the old
+            // engine kept it, or from the old track itself if it was still
+            // on that line (its count is what was just taken above).
+            if n.home_live {
+                let (start, index) = if o.home_live { (o.home.0, o.home.1) } else { (n.loop_start, n.loop_index) };
+                if let Some(plan) = n.written.1.and_then(|pi| self.plays.get(pi)) {
+                    n.home = (start, index, pick(plan, index, &mut n.rng));
+                }
+            }
+            // Whether a switch a pad made is still waiting for its first note.
+            n.fresh = o.fresh;
             core::mem::swap(&mut n.current_notes, &mut o.current_notes);
             core::mem::swap(&mut n.current_notes_count, &mut o.current_notes_count);
             core::mem::swap(&mut n.gate_samples_remaining, &mut o.gate_samples_remaining);
@@ -173,8 +221,7 @@ impl SongEngine {
         }
         // Nudged hits still in flight follow their instrument. The queue's
         // capacity is reserved, so this cannot allocate.
-        for k in 0..old.pending_triggers.len() {
-            let t = old.pending_triggers[k];
+        for &t in old.pending_triggers.iter() {
             if let Some(i) = map.instruments.iter().position(|m| *m == Some(t.inst_idx)) {
                 if self.pending_triggers.len() < MAX_PENDING_TRIGGERS {
                     self.pending_triggers.push(PendingTrigger { inst_idx: i, ..t });
@@ -193,29 +240,62 @@ impl SongEngine {
             }
         }
         for (i, m) in map.buses.iter().enumerate() {
+            if i >= self.buses.len() {
+                continue;
+            }
             if let Some(j) = *m {
-                if i < self.buses.len() && j < old.buses.len() {
+                if j < old.buses.len() {
                     core::mem::swap(&mut self.buses[i].fx_chain, &mut old.buses[j].fx_chain);
                     self.buses[i].fx_chain.set_bpm(self.tempo);
                 }
+            } else if let Some(j) = (0..old.buses.len()).find(|&j| old.bus_name(j) == self.bus_name(i)) {
+                // An edited bus, as the master below: by its name.
+                self.buses[i].fx_chain.keep(&old.buses[j].fx_chain);
             }
         }
-        if map.sends {
-            // Freeze belongs to the scene this engine is starting, not to the
-            // reverb that carried the tail here.
-            let frozen = self.send_reverb.is_frozen();
-            core::mem::swap(&mut self.send_delay, &mut old.send_delay);
+        // The sends, a piece at a time: what its own text did not change
+        // keeps what it holds.
+        //
+        // The reverb crosses with its tail even when the `reverb` line
+        // changed: it takes the new line's settings, which glide, so an
+        // edit to the line bends the tail that is sounding instead of
+        // cutting it. Two things stop it. A return chain that was edited
+        // is a new chain, its filters at rest, and a tail arriving in it
+        // at full level would step: the reverb then starts with its chain.
+        // And a scene that starts frozen under a new `reverb` line would
+        // hold the tail of another reverb's settings for as long as it is
+        // frozen: that freeze starts from its own reverb. Freeze itself
+        // belongs to the scene this engine is starting, not to the reverb
+        // that carried the tail here.
+        let frozen = self.send_reverb.is_frozen();
+        if map.reverb_return && (map.reverb || !self.starts_frozen()) {
+            old.send_reverb.adopt(&mut self.send_reverb);
             core::mem::swap(&mut self.send_reverb, &mut old.send_reverb);
-            core::mem::swap(&mut self.reverb_return, &mut old.reverb_return);
-            core::mem::swap(&mut self.delay_return, &mut old.delay_return);
             self.send_reverb.set_freeze(frozen);
-            self.send_delay.set_bpm(self.tempo, SAMPLE_RATE);
+        }
+        if map.reverb_return {
+            core::mem::swap(&mut self.reverb_return, &mut old.reverb_return);
             self.reverb_return.set_bpm(self.tempo);
+        }
+        // The delay keeps its echoes when its line is the same, and for
+        // the same reason only into a return chain that is the same.
+        if map.delay && map.delay_return {
+            core::mem::swap(&mut self.send_delay, &mut old.send_delay);
+            self.send_delay.set_bpm(self.tempo, SAMPLE_RATE);
+        }
+        if map.delay_return {
+            core::mem::swap(&mut self.delay_return, &mut old.delay_return);
             self.delay_return.set_bpm(self.tempo);
         }
         if map.master {
             core::mem::swap(&mut self.master_fx, &mut old.master_fx);
             self.master_fx.set_bpm(self.tempo);
+        } else {
+            // An edited master chain is a new one. Its `glue` carries on
+            // from the old one's state, so a turn of `glue(40%)` to
+            // `glue(60%)` moves the level over its attack and not at once.
+            // (Its filters start from nothing: see `NodeKind::keep`.)
+            self.master_fx.keep(&old.master_fx);
         }
         // The output stage always carries over: an edit does not re-measure
         // the song, so the level does not move while it is being played, and
@@ -227,6 +307,9 @@ impl SongEngine {
         if map.lanes {
             self.lane_origin = old.lane_origin;
         }
+        // The lanes on node arguments, where the song is now: a chain made
+        // new for this engine starts on its lane's value, not as written.
+        self.put_node_lanes();
         // Smoothed and random state continues regardless of what changed: a
         // gain ramp restarting or the humanize sequence rewinding is audible.
         core::mem::swap(&mut self.timing_rng, &mut old.timing_rng);

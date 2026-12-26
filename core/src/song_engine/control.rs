@@ -1,6 +1,8 @@
 //! Changes made while the song plays, without recompiling it: levels, pan,
 //! tempo, patterns, sends, module parameters, notes from outside, groove.
 
+use super::track::HeldVariant;
+use super::Place;
 use crate::params::ParamId;
 use crate::rng::Rng;
 use crate::SAMPLE_RATE;
@@ -77,6 +79,7 @@ impl SongEngine {
         }
         let bpm = bpm.clamp(20.0, 999.0);
         self.tempo = bpm;
+        self.beat.set_bpm(bpm, self.song_now);
         self.samples_per_step = SAMPLE_RATE * 60.0 / bpm / 4.0;
         self.current_step_duration = self.effective_step_samples(self.global_step);
         for inst in self.instruments.iter_mut() {
@@ -126,6 +129,7 @@ impl SongEngine {
             if pattern_idx < self.patterns.len() {
                 track.pattern_idx = pattern_idx;
                 track.play = None;
+                track.written = (pattern_idx, None);
                 track.current_step = 0;
             }
         }
@@ -167,7 +171,7 @@ impl SongEngine {
         }
         let inst = self.trigger_instrument(track_idx);
         if let Some(i) = self.instruments.get_mut(inst) {
-            i.note_on(note, velocity.clamp(0.0, 1.0));
+            i.live_note_on(note, velocity.clamp(0.0, 1.0));
         }
     }
 
@@ -177,7 +181,7 @@ impl SongEngine {
     pub fn live_note_off(&mut self, track_idx: usize, note: u8) {
         let Some(inst) = self.tracks.get(track_idx).map(|t| t.instrument_idx) else { return };
         if let Some(i) = self.instruments.get_mut(inst) {
-            i.note_off(note);
+            i.live_note_off(note);
         }
     }
 
@@ -361,6 +365,132 @@ impl SongEngine {
         self.send_reverb.set_freeze(self.freeze_set || self.freeze_pad);
     }
 
+    /// What the variant pads can have a track play, by name: what a pad line
+    /// is resolved against.
+    pub fn variants(&self) -> &[crate::dsl::compiler::CompiledVariant] {
+        &self.variants
+    }
+
+    /// What a variant pad has track `idx` play, if one does: a pattern and
+    /// the plan that picks its loops.
+    pub fn track_variant(&self, idx: usize) -> Option<(usize, Option<usize>)> {
+        self.tracks.get(idx).and_then(|t| t.variant)
+    }
+
+    /// From a `latch` variant pad: what it leaves on track `track`, the
+    /// `play` put in (`put`) or the transforms added, by its number among
+    /// the track's; `None` takes that kind off. Only what the track reads
+    /// changes: it keeps its place in time, its instrument, its chain and
+    /// whatever note is sounding, which ends at its own gate. What the track
+    /// plays is put together here, when the pad lands, from everything the
+    /// pads have on it by then: nothing is decided when the pad is hit.
+    pub fn latch_track_variant(&mut self, track: usize, put: bool, id: Option<u16>) {
+        let Some(t) = self.tracks.get_mut(track) else { return };
+        t.latch[if put { 0 } else { 1 }] = id;
+        self.resolve_variant(track);
+    }
+
+    /// From a `hold` variant pad: `pad` went down (`on`) or came up, with
+    /// what it puts on the track and the count of its press. A press older
+    /// than the one the engine has for that pad changes nothing, so a press
+    /// and a release that land out of order leave what the hand left.
+    pub fn hold_track_variant(&mut self, track: usize, pad: u8, put: bool, id: u16, seq: u32, on: bool) {
+        let Some(t) = self.tracks.get_mut(track) else { return };
+        let same = |h: &Option<HeldVariant>| h.is_some_and(|h| h.pad == pad && h.put == put && h.id == id);
+        let at = t.held.iter().position(same);
+        if at.is_some_and(|i| t.held[i].is_some_and(|h| h.seq > seq)) {
+            return;
+        }
+        if let Some(i) = at {
+            t.held[i] = None;
+        }
+        if on {
+            // Full: the oldest press gives its place.
+            let free = t
+                .held
+                .iter()
+                .position(|h| h.is_none())
+                .unwrap_or_else(|| (0..t.held.len()).min_by_key(|&i| t.held[i].map_or(0, |h| h.seq)).unwrap_or(0));
+            t.held[free] = Some(HeldVariant { pad, put, id, seq });
+        }
+        self.resolve_variant(track);
+    }
+
+    /// What the pads have on a track, put together: of each kind the newest
+    /// pad held, else what is latched; and the pattern compiled for that
+    /// pair. Something the engine was not compiled with is nothing.
+    fn resolve_variant(&mut self, track: usize) {
+        let Some(t) = self.tracks.get_mut(track) else { return };
+        let newest = |put: bool| t.held.iter().flatten().filter(|h| h.put == put).max_by_key(|h| h.seq).map(|h| h.id);
+        let (put, add) = (newest(true).or(t.latch[0]), newest(false).or(t.latch[1]));
+        let found = self
+            .variant_at
+            .iter()
+            .find(|v| v.0 == track && v.1 == put && v.2 == add && (put.is_some() || add.is_some()))
+            .map(|v| (v.3, v.4))
+            .filter(|&(pattern, plan)| {
+                pattern < self.patterns.len()
+                    && plan.is_none_or(|i| {
+                        self.plays.get(i).is_some_and(|p| {
+                            !p.variants.is_empty() && p.variants.iter().all(|&v| v < self.patterns.len())
+                        })
+                    })
+            });
+        t.variant = found;
+        t.varied = true;
+        self.retake_play(track, false);
+        self.refresh_track_rests();
+    }
+
+    /// Point a track at what it should be playing now: the variant the pads
+    /// have on it, else what is written. With `again`, even when it seems
+    /// to be there already. While a variant plays in place of a written
+    /// line whose loops differ, that line's loops go on being counted
+    /// (`advance_home`), and the track comes back to them; a variant's own
+    /// loops are counted from where the track is.
+    pub(super) fn retake_play(&mut self, track: usize, again: bool) {
+        let Some(t) = self.tracks.get_mut(track) else { return };
+        let (pattern, plan) = t.variant.unwrap_or(t.written);
+        if t.variant.is_some() {
+            if !t.home_live && t.written.1.is_some() && t.play == t.written.1 {
+                t.home = (t.loop_start, t.loop_index, t.pattern_idx);
+                t.home_live = true;
+            }
+        } else if t.home_live {
+            t.home_live = false;
+            if plan.is_some() && plan == t.written.1 {
+                (t.loop_start, t.loop_index, t.pattern_idx) = t.home;
+                t.fresh |= t.play != plan;
+                t.play = plan;
+                return;
+            }
+        }
+        match plan.and_then(|i| Some((i, self.plays.get(i)?))) {
+            Some((i, p)) => {
+                if t.play == Some(i) && !again {
+                    return;
+                }
+                let first = p.variants.first().and_then(|&v| self.patterns.get(v));
+                let len = first.map_or(1, |p| p.len().max(1));
+                t.fresh |= t.play != Some(i);
+                t.play = Some(i);
+                t.loop_index = (t.current_step / len) as u64;
+                t.loop_start = t.current_step - t.current_step % len;
+                if !p.variants.is_empty() {
+                    t.pattern_idx = super::sequencer::pick(p, t.loop_index, &mut t.rng);
+                }
+            }
+            None => {
+                if pattern >= self.patterns.len() {
+                    return;
+                }
+                t.fresh |= t.play.is_some() || t.pattern_idx != pattern;
+                t.play = None;
+                t.pattern_idx = pattern;
+            }
+        }
+    }
+
     /// Silence a track without touching its level, from a pad.
     pub fn set_track_muted(&mut self, track: usize, muted: bool) {
         if let Some(t) = self.tracks.get_mut(track) {
@@ -404,13 +534,82 @@ impl SongEngine {
 
     /// A named parameter (`cutoff`, `tilt`, `drive`...) of one node of a
     /// track's insert chain, or of the master chain when `track` is `None`.
+    /// Take an argument of one node, named as the node table names it, to
+    /// `value` over a few milliseconds: a node of a track's chain, a bus's,
+    /// the master's, or of an instrument's graph (every copy of that
+    /// instrument). `wet` is the chain node's own dry/wet. This is where an
+    /// `auto` lane on a node and a knob on one meet. False when there is no
+    /// such node or it has no such argument; nothing is touched then.
+    pub fn set_node_arg(&mut self, place: Place, node: usize, arg: &'static str, value: f32) -> bool {
+        self.node_arg(place, node, arg, value, false)
+    }
+
+    /// [`Self::set_node_arg`] with no slide: the argument is at `value` from
+    /// the next sample. Where a lane starts, at the top of its scene or of
+    /// the song, there is nothing to slide from: the scene before, or the
+    /// text, had the node somewhere else, and that is not part of this one.
+    pub fn put_node_arg(&mut self, place: Place, node: usize, arg: &'static str, value: f32) -> bool {
+        self.node_arg(place, node, arg, value, true)
+    }
+
+    fn node_arg(&mut self, place: Place, node: usize, arg: &'static str, value: f32, now: bool) -> bool {
+        if !value.is_finite() {
+            return false;
+        }
+        let chain = match place {
+            Place::Track(t) => self.tracks.get_mut(t).map(|t| &mut t.insert_fx),
+            Place::Bus(b) => self.buses.get_mut(b).map(|b| &mut b.fx_chain),
+            Place::Master => Some(&mut self.master_fx),
+            Place::Instrument(i) => {
+                let Some(name) = self.instrument_names.get(i) else { return false };
+                let mut moved = false;
+                for (inst, n) in self.instruments.iter_mut().zip(self.instrument_names.iter()) {
+                    if n == name {
+                        moved |= if now { inst.set_arg_now(node, arg, value) } else { inst.move_arg(node, arg, value) };
+                    }
+                }
+                return moved;
+            }
+        };
+        chain.is_some_and(|c| match (arg == crate::nodes::WET, now) {
+            (true, _) => c.set_wet(node, value),
+            (false, true) => c.put_arg(node, arg, value),
+            (false, false) => c.move_arg(node, arg, value),
+        })
+    }
+
+    /// Every argument a lane or a knob moved, back on its way to what the
+    /// text gives it.
+    pub(super) fn home_node_args(&mut self) {
+        for t in self.tracks.iter_mut() {
+            t.insert_fx.home_args();
+        }
+        for b in self.buses.iter_mut() {
+            b.fx_chain.home_args();
+        }
+        self.master_fx.home_args();
+        for i in self.instruments.iter_mut() {
+            i.home_args();
+        }
+    }
+
     pub fn set_node_param(&mut self, track: Option<usize>, node: usize, param: &str, value: f32) -> bool {
         if !value.is_finite() {
             return false;
         }
-        match track {
-            None => self.master_fx.set_node_param(node, param, value),
-            Some(t) => self.tracks.get_mut(t).is_some_and(|t| t.insert_fx.set_node_param(node, param, value)),
+        let chain = match track {
+            None => &mut self.master_fx,
+            Some(t) => match self.tracks.get_mut(t) {
+                Some(t) => &mut t.insert_fx,
+                None => return false,
+            },
+        };
+        // The same argument by its table name, once a lane has moved it:
+        // the knob then takes the lane's path, so there is one state for
+        // the two and the hand's value is not slid away from under it.
+        match super::held::arg_of_param(param) {
+            Some(arg) if chain.has_moved(node, arg) => chain.move_arg(node, arg, value),
+            _ => chain.set_node_param(node, param, value),
         }
     }
 

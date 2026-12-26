@@ -31,7 +31,7 @@
 #   breakdown 16 DRUMS GONE. Chords and the bell carry it alone.
 #   rebuild 8    kick + hats return, no clap yet, bass still out
 #   peak 16      cycle A, full kit, offbeat stabs, the payoff
-#   outro 8      back to the kit and one held chord, master tilts dark
+#   outro 8      back to the kit and one held chord, master tilts bright
 
 tempo 130
 meter 4/4
@@ -481,7 +481,8 @@ scene lift {
 }
 
 # 4. BRIDGE (16) — cycle B: four minor 9ths, no resolution. The kit picks up
-#    an openhat and a sixteenth on the last kick. Everything tilts darker.
+#    an openhat and a sixteenth on the last kick. The master tilt goes from 0
+#    to -0.12 (a little brighter; a negative tilt brightens, a positive darkens).
 scene bridge {
     reverb_mix = 0.30
     delay_mix  = 0.20
@@ -547,7 +548,7 @@ scene peak {
     track chime { play bl_a     using bell    level 0.85 pan -0.50 }
 }
 
-# 8. OUTRO (8) — one chord, the kit thinning out, the master tilting dark
+# 8. OUTRO (8) — one chord, the kit thinning out, the master tilt going to -0.35 (negative is brighter)
 #    and the last bars fading on the instruments themselves.
 scene outro {
     reverb_mix = 0.34

@@ -8,9 +8,12 @@ assumptions below. `cargo run --release -p tatum-core --example bench` measures
 the real thing on the machine it runs on; a Pi in hand settles any row here.
 
 The memory column counts the delay lines sized to the song, as they are since
-#29. The instruction counts were taken before #33 fixed `math::exp`; on a
-laptop the four songs `bench` was run on before and after play within 6% of
-each other at their heaviest, the same either way.
+#29, and the send's reverb as it is now, a hall of 210 KB. The instruction
+counts were taken before #33 fixed `math::exp`; on a laptop the four songs
+`bench` was run on before and after play within 6% of each other at their
+heaviest, the same either way. They were also taken with the comb reverb the
+send had before the hall; on a laptop a sample of the hall takes 87 ns against
+that reverb's 98, so the counts were left as they are.
 
 ## What a song asks for
 
@@ -21,16 +24,16 @@ four seconds. Ten songs from `examples/`, lightest to heaviest:
 
 | song | RAM | 64-bit ARM | 32-bit ARM (ARMv6) | Thumb-2, double FPU | Thumb-2, single FPU |
 |---|---:|---:|---:|---:|---:|
-| `arp_keys` | 343 KB | 207 M/s | 262 M/s | 277 M/s | 304 M/s |
-| `live_set` | 429 KB | 294 | 342 | 359 | 427 |
-| `techno_robot` | 525 KB | 354 | 411 | 429 | 526 |
-| `acid_arp` | 465 KB | 406 | 465 | 483 | 569 |
-| `detroit` | 754 KB | 588 | 665 | 693 | 779 |
-| `dark_techno` | 1.6 MB | 696 | 827 | 861 | 983 |
-| `hitech_psy` | 967 KB | 851 | 924 | 953 | 1155 |
-| `shiva_circuit` | 2.5 MB | 886 | 963 | 991 | 1172 |
-| `liquid_dnb` | 1.4 MB | 973 | 1044 | 1071 | 1224 |
-| `warp_drive` | 1.5 MB | 979 | 1102 | 1139 | 1340 |
+| `arp_keys` | 459 KB | 207 M/s | 262 M/s | 277 M/s | 304 M/s |
+| `live_set` | 551 KB | 294 | 342 | 359 | 427 |
+| `techno_robot` | 654 KB | 354 | 411 | 429 | 526 |
+| `acid_arp` | 591 KB | 406 | 465 | 483 | 569 |
+| `detroit` | 894 KB | 588 | 665 | 693 | 779 |
+| `dark_techno` | 1.8 MB | 696 | 827 | 861 | 983 |
+| `hitech_psy` | 1.1 MB | 851 | 924 | 953 | 1155 |
+| `shiva_circuit` | 2.7 MB | 886 | 963 | 991 | 1172 |
+| `liquid_dnb` | 1.5 MB | 973 | 1044 | 1071 | 1224 |
+| `warp_drive` | 1.7 MB | 979 | 1102 | 1139 | 1340 |
 
 M/s is millions of instructions per second of audio, at 44.1 kHz. Built at
 32 kHz (see "Building for another sample rate" in [CLI.md](CLI.md)) a song asks
@@ -90,7 +93,8 @@ under about 70% of the board's figure.
 | ESP32-S3, RP2350 | none | none; a much smaller song, written for it |
 
 Light here means up to about `acid_arp`; medium, `detroit` and `dark_techno`;
-heavy, the rest of the table.
+heavy, the rest of the table. That table is about the processor. For memory,
+see below: at 551 KB `live_set` is now over one 512 KB half of a Teensy's RAM.
 
 Two things double the work for a while and need the margin. A blend between two
 steps of a set (`set play --blend`) plays both for its length. A step change
@@ -99,13 +103,19 @@ until it lands.
 
 ## Memory
 
-The four lightest songs fit in 512 KB: one half of a Teensy's RAM, or an
-ESP32-S3 without PSRAM, though the S3 lacks the processor for them. The rest
-need more, and on a microcontroller that means PSRAM, which is slower than
-internal RAM. What takes it is mostly effects with a memory of their own: each
-reverb, each delay line (sized to the longest echo the song can ask for), and a
-`capture`, which records whole bars -- `dub_techno`'s four stereo bars are
-2.8 MB of its 3.5.
+Only the lightest song, `arp_keys`, fits in 512 KB: one half of a Teensy's RAM,
+or an ESP32-S3 without PSRAM, though the S3 lacks the processor for it.
+`live_set` and `acid_arp` fit in 600 KB, and did fit in 512 until the send's
+reverb became the hall. The rest need more, and on a microcontroller that means
+PSRAM, which is slower than internal RAM. What takes it is mostly effects with
+a memory of their own: each reverb, each delay line (sized to the longest echo
+the song can ask for), and a `capture`, which records whole bars --
+`dub_techno`'s four stereo bars are 2.8 MB of its 3.6.
+
+The send's reverb is the largest single piece of a small song: 210 KB, built
+with every song whether or not a track sends to it. That is its eight tank
+lines (733 ms between them, 130 KB), its diffuser (47 KB) and 100 ms of
+pre-delay a side (35 KB). The comb reverb it replaced held 99 KB.
 
 Playing never allocates (#27): a song's memory is all taken when it is built, so
 a heap does not fragment over a set.

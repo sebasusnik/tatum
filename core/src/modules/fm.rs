@@ -3,7 +3,11 @@ use crate::primitives::envelope::EnvStage;
 use crate::primitives::fm_operator::{FmOperator, FmWaveform};
 use crate::primitives::lfo::{LfoWaveform, LfoSyncMode, LfoTarget, ModulationRouter};
 use crate::effects::chorus::Chorus;
+use crate::analog::{self, Walk};
 use crate::{Module, MAX_VOICES, SAMPLE_RATE};
+
+/// What the `fm` voices' variations are drawn from.
+const ANALOG_SEED: u32 = 0x464D_464D;
 
 /// FM Voice: 4 operators with configurable algorithm.
 struct FmVoice {
@@ -14,6 +18,15 @@ struct FmVoice {
     mod_index: f32,
     age: u32,
     velocity_mod: f32,
+    /// `analog` ([`crate::analog`]); as built, none of it does anything.
+    /// Each operator's tuning as a ratio and its level as a gain, the voice's
+    /// level, the gain on it now and what that moves by a sample.
+    tune: [f32; 4],
+    op_gain: [f32; 4],
+    level: f32,
+    amp: f32,
+    amp_step: f32,
+    loud_walk: Walk,
 }
 
 impl FmVoice {
@@ -26,6 +39,12 @@ impl FmVoice {
             mod_index: 1.0,
             age: 0,
             velocity_mod: 1.0,
+            tune: [1.0; 4],
+            op_gain: [1.0; 4],
+            level: 1.0,
+            amp: 1.0,
+            amp_step: 0.0,
+            loud_walk: Walk::new(),
         }
     }
 
@@ -34,9 +53,9 @@ impl FmVoice {
         self.note = note;
         self.active = true;
         self.velocity_mod = 0.3 + velocity * 0.7; // range 0.3-1.0
-        for op in &mut self.ops {
+        for (op, gain) in self.ops.iter_mut().zip(self.op_gain) {
             op.note_on(freq);
-            op.set_amplitude(velocity);
+            op.set_amplitude(velocity * gain);
         }
     }
 
@@ -189,6 +208,8 @@ pub enum FmParam {
     Op2Ratio,
     Op3Ratio,
     Level,
+    Analog,
+    Spread,
 }
 
 pub struct FmModule {
@@ -216,6 +237,21 @@ pub struct FmModule {
     vibrato_depth: f32,
     vibrato_delay: f32,
     vibrato_onset: f32,
+    /// `analog`, 0 to 1, the samples since its walks last stepped and the
+    /// notes struck so far.
+    analog: f32,
+    analog_count: u32,
+    analog_hits: u32,
+    /// `spread`, 0 to 1 ([`crate::stereo`]): the side signal of the block
+    /// being made and the highpass it leaves through.
+    spread: f32,
+    /// Where each voice sits with it.
+    seats: [crate::stereo::Seat; MAX_VOICES],
+    /// Whether there is a side to put out: `spread` is over 0, or was and
+    /// a note placed with it still sounds.
+    wide: bool,
+    side: [f32; crate::BLOCK_SIZE],
+    side_floor: crate::stereo::SideFloor,
 }
 
 impl Default for FmModule {
@@ -251,6 +287,90 @@ impl FmModule {
             vibrato_depth: 0.0,
             vibrato_delay: 0.3,
             vibrato_onset: 0.0,
+            analog: 0.0,
+            analog_count: 0,
+            analog_hits: 0,
+            spread: 0.0,
+            seats: [crate::stereo::Seat::new(); MAX_VOICES],
+            wide: false,
+            side: [0.0; crate::BLOCK_SIZE],
+            side_floor: crate::stereo::SideFloor::new(),
+        }
+    }
+
+    /// `analog` on an FM voice is the least of it, an FM instrument being a
+    /// digital one: each voice a few cents off, each operator a cent or so
+    /// off its ratio and a fraction of a dB off its level, the envelopes a
+    /// few percent longer or shorter. The operators keep their phase: the
+    /// phase between a modulator and its carrier is the timbre.
+    fn set_analog(&mut self, a: f32) {
+        self.analog = a;
+        for (i, v) in self.voices.iter_mut().enumerate() {
+            let card = i as u32;
+            if a > 0.0 {
+                let whole = analog::spread(ANALOG_SEED, 1, card) * analog::FM_TUNE_CENTS;
+                for k in 0..4 {
+                    let own = analog::bi(ANALOG_SEED, 0x100 + k as u32 * 8 + card) * analog::FM_OP_CENTS;
+                    v.tune[k] = analog::cents((whole + own) * a);
+                    v.op_gain[k] =
+                        analog::db(analog::bi(ANALOG_SEED, 0x900 + k as u32 * 8 + card) * analog::FM_OP_DB * a);
+                }
+            } else {
+                v.tune = [1.0; 4];
+                v.op_gain = [1.0; 4];
+                v.level = 1.0;
+                v.amp = 1.0;
+                v.amp_step = 0.0;
+                for op in &mut v.ops {
+                    op.env.stretch(1.0, 1.0, 1.0);
+                }
+            }
+        }
+    }
+
+    /// `spread` taken back to 0 while notes placed with it sounded: once
+    /// the last of them has ended there is no side any more.
+    fn narrow(&mut self) {
+        if self.wide
+            && self.spread <= 0.0
+            && !self.voices.iter().zip(&self.seats).any(|(v, s)| v.active && s.pos() != 0.0)
+        {
+            self.wide = false;
+            self.side_floor.reset();
+        }
+    }
+
+    /// What `analog` gives the note voice `idx` is about to be struck with.
+    fn loosen(&mut self, idx: usize) {
+        let a = self.analog;
+        let card = idx as u32;
+        let note = crate::rng::stir(ANALOG_SEED ^ 0x9E37_79B9, self.analog_hits);
+        self.analog_hits = self.analog_hits.wrapping_add(1);
+        let v = &mut self.voices[idx];
+        let k = 1.0 + analog::spread(ANALOG_SEED, 0x400, card) * analog::ENV_VOICE * a;
+        for (i, op) in v.ops.iter_mut().enumerate() {
+            op.env.stretch(
+                k * (1.0 + analog::bi(note, 0x500 + i as u32) * analog::ENV_NOTE * a),
+                k * (1.0 + analog::bi(note, 0x600 + i as u32) * analog::ENV_NOTE * a),
+                k,
+            );
+        }
+        v.level = analog::db(
+            (analog::spread(ANALOG_SEED, 2, card) * analog::LEVEL_DB + analog::bi(note, 4) * analog::NOTE_DB) * a,
+        );
+        // A voice taken over while it sounds slides to its new level.
+        if !v.active {
+            v.loud_walk.start(crate::rng::stir(note, 3));
+            v.amp = v.level * analog::db(v.loud_walk.value() * analog::LEVEL_WALK_DB * a);
+            v.amp_step = 0.0;
+        }
+    }
+
+    fn wander(&mut self) {
+        let a = self.analog;
+        for v in self.voices.iter_mut().filter(|v| v.active) {
+            let to = v.level * analog::db(v.loud_walk.step() * analog::LEVEL_WALK_DB * a);
+            v.amp_step = (to - v.amp) / analog::TICK as f32;
         }
     }
 
@@ -371,6 +491,22 @@ impl FmModule {
                 }
             }
             FmParam::Level => self.level = value,
+            FmParam::Analog => self.set_analog(math::clamp(value, 0.0, 1.0)),
+            FmParam::Spread => {
+                // For the notes to come: one that sounds stays where it is,
+                // so the side does not step.
+                self.spread = math::clamp(value, 0.0, 1.0);
+                if self.spread > 0.0 && !self.wide {
+                    self.wide = true;
+                    // What sounds now has been heard, in the middle: a note
+                    // joining it moves it, and does not put it elsewhere at once.
+                    for (v, seat) in self.voices.iter().zip(self.seats.iter_mut()) {
+                        if v.active {
+                            seat.step();
+                        }
+                    }
+                }
+            }
             FmParam::ChorusMix => {
                 self.chorus_mix = value;
                 self.chorus.set_mix(value);
@@ -590,6 +726,20 @@ impl Module for FmModule {
         self.voices[idx].algorithm = self.algorithm;
         self.voices[idx].mod_index = self.mod_index;
         self.voices[idx].age = self.voice_counter;
+        if self.analog > 0.0 {
+            self.loosen(idx);
+        }
+        // Its place among the voices whose key is down ([`crate::stereo::seat`]).
+        if self.spread > 0.0 {
+            let held: [Option<u32>; MAX_VOICES] = core::array::from_fn(|i| {
+                let v = &self.voices[i];
+                (v.active && v.ops[0].env.stage() != EnvStage::Release).then_some(v.age)
+            });
+            let silent = !self.voices[idx].active;
+            crate::stereo::seat_voice(&mut self.seats, &held, idx, silent, self.spread);
+        } else {
+            self.seats[idx] = crate::stereo::Seat::new();
+        }
         self.voices[idx].note_on(note, velocity);
     }
 
@@ -617,13 +767,25 @@ impl Module for FmModule {
         self.pitch_bend_ratio = 1.0;
         self.vibrato_phase = 0.0;
         self.vibrato_onset = 0.0;
+        self.analog_count = 0;
+        self.analog_hits = 0;
+        self.side_floor.reset();
+        self.seats = [crate::stereo::Seat::new(); MAX_VOICES];
+        self.wide = self.spread > 0.0;
     }
 }
 
 impl FmModule {
     /// Every voice summed, modulated and DC-blocked, before the chorus.
     fn render_dry(&mut self, output: &mut [f32]) {
-        for sample in output.iter_mut() {
+        for (i, sample) in output.iter_mut().enumerate() {
+            if self.analog > 0.0 {
+                self.analog_count += 1;
+                if self.analog_count >= analog::TICK {
+                    self.analog_count = 0;
+                    self.wander();
+                }
+            }
             let lfo_val = self.lfo_router.next_sample();
 
             // Pitch LFO modulation
@@ -653,8 +815,8 @@ impl FmModule {
             let combined_pitch = pitch_mult * vibrato_mult * self.pitch_bend_ratio;
             for voice in &mut self.voices {
                 if voice.active {
-                    for op in &mut voice.ops {
-                        op.osc.set_frequency(op.base_freq() * op.ratio * combined_pitch);
+                    for (op, tune) in voice.ops.iter_mut().zip(voice.tune) {
+                        op.osc.set_frequency(op.base_freq() * op.ratio * combined_pitch * tune);
                     }
                 }
             }
@@ -670,8 +832,16 @@ impl FmModule {
             }
 
             let mut sum = 0.0;
-            for voice in &mut self.voices {
-                sum += voice.next_sample();
+            let mut side = 0.0;
+            // The places are only read, and only move, when there is a side.
+            let wide = self.wide;
+            for (voice, seat) in self.voices.iter_mut().zip(self.seats.iter_mut()) {
+                voice.amp += voice.amp_step;
+                let v = voice.next_sample() * voice.amp;
+                sum += v;
+                if wide {
+                    side += v * seat.step();
+                }
             }
 
             // Apply LFO amplitude modulation
@@ -682,6 +852,9 @@ impl FmModule {
             };
 
             sum *= amp_mod * self.level;
+            if i < crate::BLOCK_SIZE {
+                self.side[i] = side * amp_mod * self.level;
+            }
 
             // The rectified operator waveforms are rectifiers, so they carry a
             // DC offset by construction: measured at 32% of peak on half_sine,
@@ -692,7 +865,7 @@ impl FmModule {
             const DC_R: f32 = crate::per_sample(0.99929);
             let blocked = sum - self.dc_x1 + DC_R * self.dc_y1;
             self.dc_x1 = sum;
-            self.dc_y1 = blocked;
+            self.dc_y1 = math::flush(blocked);
 
             *sample = blocked;
         }
@@ -703,7 +876,20 @@ impl FmModule {
     /// width budget, and one delay line shared by both channels made it a
     /// comb filter instead of width.
     pub fn process_block_stereo(&mut self, out_l: &mut [f32], out_r: &mut [f32]) {
+        self.narrow();
         self.render_dry(out_l);
+        if self.wide {
+            // Each voice at its place: the middle as it is, and a side
+            // beside it that has nothing under 120 Hz (nor any of the offset
+            // the rectified waveforms carry).
+            let chorus = self.chorus_mix > 0.001;
+            for i in 0..out_l.len().min(crate::BLOCK_SIZE) {
+                let side = self.side_floor.process(self.side[i]);
+                let (l, r) = (out_l[i] - side, out_l[i] + side);
+                (out_l[i], out_r[i]) = if chorus { self.chorus.process_stereo(l, r) } else { (l, r) };
+            }
+            return;
+        }
         if self.chorus_mix > 0.001 {
             for i in 0..out_l.len() {
                 let (l, r) = self.chorus.process_stereo(out_l[i], out_l[i]);

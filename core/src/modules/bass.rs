@@ -3,7 +3,11 @@ use crate::primitives::oscillator::{Oscillator, Waveform};
 use crate::primitives::envelope::Envelope;
 use crate::primitives::filter::LadderFilter;
 use crate::primitives::lfo::{LfoWaveform, LfoSyncMode, LfoTarget, ModulationRouter};
+use crate::analog::{self, Walk};
 use crate::{Module, SAMPLE_RATE};
+
+/// What the `bass` voice's variations are drawn from.
+const ANALOG_SEED: u32 = 0x4241_5353;
 
 #[inline]
 fn semitone_ratio(semitones: f32) -> f32 {
@@ -37,6 +41,7 @@ pub enum BassParam {
     VibratoRate,
     VibratoDepth,
     VelEnv,
+    Analog,
 }
 
 pub struct BassModule {
@@ -77,6 +82,23 @@ pub struct BassModule {
     vibrato_depth: f32,
     vibrato_delay: f32,
     vibrato_onset: f32,
+    /// `analog`, 0 to 1 ([`crate::analog`]). A bass is one voice, so there
+    /// is no voice for it to differ from: what it has is its three
+    /// oscillators a hair off each other, walks on the cutoff and the level,
+    /// a drift that reaches further, and notes that are not all alike.
+    analog: f32,
+    analog_count: u32,
+    analog_hits: u32,
+    /// Each oscillator's tuning as a ratio, the cutoff's walk as one, the
+    /// note's level, the gain now and what it moves by a sample. As built,
+    /// all of it does nothing.
+    tune: [f32; 3],
+    cut: f32,
+    level: f32,
+    amp: f32,
+    amp_step: f32,
+    cut_walk: Walk,
+    loud_walk: Walk,
 }
 
 impl Default for BassModule {
@@ -132,7 +154,86 @@ impl BassModule {
             vibrato_depth: 0.0,
             vibrato_delay: 0.3,
             vibrato_onset: 0.0,
+            analog: 0.0,
+            analog_count: 0,
+            analog_hits: 0,
+            tune: [1.0; 3],
+            cut: 1.0,
+            level: 1.0,
+            amp: 1.0,
+            amp_step: 0.0,
+            cut_walk: Walk::new(),
+            loud_walk: Walk::new(),
         }
+    }
+
+    /// `analog`, set or moved. Sending the value it already has changes
+    /// nothing (an automation sends it every block), and moving it between
+    /// two values over 0 leaves the walks where they are: only their reach
+    /// changes, from the next step on.
+    fn set_analog(&mut self, a: f32) {
+        if a == self.analog {
+            return;
+        }
+        let was = self.analog;
+        self.analog = a;
+        if a > 0.0 {
+            for (k, t) in self.tune.iter_mut().enumerate() {
+                *t = analog::cents(analog::bi(ANALOG_SEED, 0x100 + k as u32) * analog::TUNE_OSC_CENTS * a);
+            }
+            if was <= 0.0 {
+                self.start_walks();
+            }
+        } else {
+            self.tune = [1.0; 3];
+            self.cut = 1.0;
+            self.level = 1.0;
+            self.amp = 1.0;
+            self.amp_step = 0.0;
+            self.amp_env.stretch(1.0, 1.0, 1.0);
+            self.filter_env.stretch(1.0, 1.0, 1.0);
+            // The drift's reach too: a note only widens it, nothing else
+            // would bring it back before the transport is reset.
+            for osc in self.oscs.iter_mut() {
+                osc.calm_drift();
+            }
+        }
+    }
+
+    /// The walks from their start, and the cutoff where its walk starts.
+    fn start_walks(&mut self) {
+        self.cut_walk.start(crate::rng::stir(ANALOG_SEED, 1));
+        self.loud_walk.start(crate::rng::stir(ANALOG_SEED, 3));
+        self.cut = math::pow2(self.cut_walk.value() * analog::CUTOFF_WALK_OCTAVES * self.analog);
+    }
+
+    /// What `analog` gives a note as it starts: a little on the attacks and
+    /// the decays, its level and, from silence, where the oscillators' drift
+    /// is. Their phase is left alone: they start together, for the reason
+    /// `note_on` gives.
+    fn loosen(&mut self, from_silence: bool) {
+        let a = self.analog;
+        let note = crate::rng::stir(ANALOG_SEED ^ 0x9E37_79B9, self.analog_hits);
+        self.analog_hits = self.analog_hits.wrapping_add(1);
+        let k = |which: u32| 1.0 + analog::bi(note, which) * analog::ENV_NOTE * a;
+        self.amp_env.stretch(k(0x500), k(0x600), 1.0);
+        self.filter_env.stretch(k(0x501), k(0x601), 1.0);
+        self.level = analog::db(analog::bi(note, 4) * analog::NOTE_DB * a);
+        if from_silence {
+            for (i, osc) in self.oscs.iter_mut().enumerate() {
+                osc.start_drift(crate::rng::stir(note, 0x300 + i as u32), 1.0 + analog::DRIFT_MORE * a);
+            }
+            self.amp = self.level * analog::db(self.loud_walk.value() * analog::LEVEL_WALK_DB * a);
+            self.amp_step = 0.0;
+        }
+    }
+
+    /// A step of the walks, every [`analog::TICK`] samples while `analog` is on.
+    fn wander(&mut self) {
+        let a = self.analog;
+        let to = self.level * analog::db(self.loud_walk.step() * analog::LEVEL_WALK_DB * a);
+        self.amp_step = (to - self.amp) / analog::TICK as f32;
+        self.cut = math::pow2(self.cut_walk.step() * analog::CUTOFF_WALK_OCTAVES * a);
     }
 
     pub fn set_param(&mut self, param: BassParam, value: f32) {
@@ -218,6 +319,7 @@ impl BassModule {
             BassParam::VibratoRate => self.vibrato_rate = crate::params::VIBRATO_RATE.to_real(value),
             BassParam::VibratoDepth => self.vibrato_depth = value * 0.5,
             BassParam::VelEnv => self.vel_env = math::clamp(value, 0.0, 1.0),
+            BassParam::Analog => self.set_analog(math::clamp(value, 0.0, 1.0)),
         }
     }
 
@@ -245,6 +347,14 @@ impl Module for BassModule {
         let ratio2 = semitone_ratio(self.osc_pitch_offsets[2]);
 
         for sample in output.iter_mut() {
+            if self.analog > 0.0 {
+                self.analog_count += 1;
+                if self.analog_count >= analog::TICK {
+                    self.analog_count = 0;
+                    self.wander();
+                }
+            }
+            self.amp += self.amp_step;
             // Glide
             if math::abs(self.current_freq - self.target_freq) > 0.01 {
                 self.current_freq += (self.target_freq - self.current_freq) * self.glide_rate;
@@ -288,18 +398,18 @@ impl Module for BassModule {
                 pitch_mult *= math::pow2(vib / 12.0);
             }
 
-            self.filter.set_cutoff((cutoff + self.current_freq * self.keytrack) * cutoff_mult);
+            self.filter.set_cutoff((cutoff + self.current_freq * self.keytrack) * cutoff_mult * self.cut);
 
             let base = self.current_freq * pitch_mult * self.pitch_bend_ratio;
-            self.oscs[0].set_frequency(base * ratio0);
-            self.oscs[1].set_frequency(base * ratio1);
-            self.oscs[2].set_frequency(base * ratio2);
+            self.oscs[0].set_frequency(base * ratio0 * self.tune[0]);
+            self.oscs[1].set_frequency(base * ratio1 * self.tune[1]);
+            self.oscs[2].set_frequency(base * ratio2 * self.tune[2]);
 
             let raw = (self.oscs[0].next_sample() + self.oscs[1].next_sample() + self.oscs[2].next_sample()) / 3.0;
             let filtered = self.filter.process(raw);
             let amp = self.amp_env.next_sample();
 
-            *sample = filtered * amp * self.vel_now * amp_mod * 1.8;
+            *sample = filtered * amp * self.vel_now * amp_mod * 1.8 * self.amp;
         }
     }
 
@@ -337,6 +447,9 @@ impl Module for BassModule {
             }
             self.amp_env.gate_on();
             self.filter_env.gate_on();
+            if self.analog > 0.0 {
+                self.loosen(from_silence);
+            }
         }
         self.vibrato_onset = 0.0;
     }
@@ -361,5 +474,34 @@ impl Module for BassModule {
         self.pitch_bend_ratio = 1.0;
         self.vibrato_phase = 0.0;
         self.vibrato_onset = 0.0;
+        self.analog_count = 0;
+        self.analog_hits = 0;
+        if self.analog > 0.0 {
+            self.start_walks();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `analog` turned off under a bass that has played with it: the
+    /// oscillators' drift is back at its own reach, not left at the three
+    /// times a note with `analog 100%` gave it.
+    #[test]
+    fn analog_taken_away_after_playing_leaves_the_drift_as_it_was() {
+        let mut m = BassModule::new();
+        let mut buf = [0.0f32; crate::BLOCK_SIZE];
+        m.set_param(BassParam::Analog, 1.0);
+        m.note_on(33, 0.9);
+        for _ in 0..40 {
+            m.process_block(&mut buf);
+        }
+        assert!(m.oscs.iter().all(|o| o.drift_more() > 2.9), "analog 100% did not widen the drift");
+        m.set_param(BassParam::Analog, 0.0);
+        for (i, o) in m.oscs.iter().enumerate() {
+            assert_eq!(o.drift_more(), 1.0, "oscillator {i} still drifts {} times as far", o.drift_more());
+        }
     }
 }
