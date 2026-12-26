@@ -38,7 +38,7 @@ const VOZ_TRACK = "bajo";
 const PAD_CALLAR = 127;
 /** Without a key for this long, the line comes back. */
 const VUELVE_MS = 2000;
-/** Movements of one knob closer than this are one gesture, one undo. */
+/** Movements closer than this are one gesture, one undo, with two hands too. */
 const GESTO_MS = 800;
 const GUARDADO = "tatum.designer.bajo";
 const MAPA = "tatum.designer.mapa";
@@ -123,7 +123,8 @@ let otros: string[] = [];
 /** What the engine was last told, so a change is sent once. */
 let callada = false;
 let mudos = false;
-let enSolo = false;
+/** A play or a pause on its way: a second click waits for nothing. */
+let cambiando = false;
 
 /** The engine up and paused: nothing sounds but the keys. Needs a gesture. */
 export function despertar(): Promise<void> {
@@ -163,7 +164,11 @@ export function despertar(): Promise<void> {
   return arrancando;
 }
 
-/** The engine's mutes, line and solo made what the state asks for. */
+/**
+ * The engine's mutes and line made what the state asks for. Alone is the
+ * others muted, not the engine's `solo`: that one keeps the mutes for itself
+ * and puts them back, and a pause in between would be lost.
+ */
 function acomodar(): void {
   if (!motor) return;
   const callar = !tocando() || manual();
@@ -171,25 +176,29 @@ function acomodar(): void {
     callada = callar;
     void motor.midi([0x99, PAD_CALLAR, 100]);
   }
-  if (!tocando() !== mudos) {
-    mudos = !tocando();
+  const mudar = !tocando() || sola();
+  if (mudar !== mudos) {
+    mudos = mudar;
     for (const n of otros) void motor.mute(n);
-  }
-  if (sola() !== enSolo) {
-    enSolo = sola();
-    void motor.solo(VOZ_TRACK);
   }
 }
 
 /** Play from the first beat, or pause: the engine goes on, for the keys. */
 export async function tocar(): Promise<void> {
-  await despertar();
-  if (!motor) return;
-  setTocando(!tocando());
-  if (tocando()) await motor.stop();
-  setManual(false);
-  acomodar();
-  if (tocando()) await motor.start();
+  if (cambiando) return;
+  cambiando = true;
+  try {
+    await despertar();
+    if (!motor) return;
+    const empieza = !tocando();
+    if (empieza) await motor.stop();
+    setTocando(empieza);
+    setManual(false);
+    acomodar();
+    if (empieza) await motor.start();
+  } finally {
+    cambiando = false;
+  }
 }
 
 export function alternarSola(): void {
@@ -214,7 +223,8 @@ interface Foto {
   vuelta: number;
 }
 const historia: Foto[] = [];
-let gesto: { id: Id; hasta: number } | null = null;
+/** Until when a movement is still the same gesture; 0 with none. */
+let gesto = 0;
 let cierre: ReturnType<typeof setTimeout> | undefined;
 
 function foto(): void {
@@ -235,10 +245,14 @@ export function girar(id: Id, valor: number): void {
   const v = Math.max(0, Math.min(MAX, valor));
   setUltima(id);
   if (v === sonido()[id]) return;
-  setGirando(true);
   const ahora = performance.now();
-  if (!gesto || gesto.id !== id || ahora > gesto.hasta) foto();
-  gesto = { id, hasta: ahora + GESTO_MS };
+  if (ahora > gesto) {
+    // The last gesture's end may still be waiting for its timer.
+    cerrarGesto();
+    foto();
+  }
+  gesto = ahora + GESTO_MS;
+  setGirando(true);
   setElegida(-1);
   poner({ ...sonido(), [id]: v });
   if (!tocadas().includes(id)) setTocadas([...tocadas(), id]);
@@ -250,7 +264,7 @@ export function girar(id: Id, valor: number): void {
 function cerrarGesto(): void {
   clearTimeout(cierre);
   if (gesto && elegida() < 0) setBase(sonido());
-  gesto = null;
+  gesto = 0;
   setGirando(false);
 }
 
@@ -285,7 +299,7 @@ export function volverAlOriginal(): void {
 
 export function deshacer(): void {
   clearTimeout(cierre);
-  gesto = null;
+  gesto = 0;
   setGirando(false);
   const f = historia.pop();
   if (!f) return;
@@ -302,7 +316,8 @@ export function deshacer(): void {
 const PRIMERA = 36;
 const ULTIMA = 108;
 let vuelve: ReturnType<typeof setTimeout> | undefined;
-const apretadas = new Map<number, number>();
+/** Held notes by who holds them (`<input id> <key>`), with what each sounds. */
+const apretadas = new Map<string, number>();
 
 export const escala = () => patrones()[0]?.scale ?? { root: 6, intervals: [0, 1, 3, 5, 7, 8, 10] };
 
@@ -314,7 +329,7 @@ function enZona(nota: number): number {
   return n;
 }
 
-export function apretar(nota: number, fuerza: number): void {
+export function apretar(nota: number, fuerza: number, quien = "pantalla"): void {
   // Moving a controller is no gesture to a browser: only a click opens the
   // sound, so it is asked for instead of started here and left hanging.
   if (!motor || motor.context.state !== "running") {
@@ -328,15 +343,24 @@ export function apretar(nota: number, fuerza: number): void {
     setManual(true);
     acomodar();
   }
-  apretadas.set(nota, n);
+  apretadas.set(`${quien} ${nota}`, n);
   mostrarNotas();
   void motor.midi([0x90, n, Math.max(1, Math.min(127, Math.round(fuerza)))]);
 }
 
-export function soltar(nota: number): void {
-  const n = apretadas.get(nota);
+export function soltar(nota: number, quien = "pantalla"): void {
+  soltarClave(`${quien} ${nota}`);
+}
+
+/** Everything one keyboard holds: unplugged, it never says it let go. */
+function soltarTodo(quien: string): void {
+  for (const clave of [...apretadas.keys()]) if (clave.startsWith(`${quien} `)) soltarClave(clave);
+}
+
+function soltarClave(clave: string): void {
+  const n = apretadas.get(clave);
   if (n === undefined) return;
-  apretadas.delete(nota);
+  apretadas.delete(clave);
   mostrarNotas();
   void motor?.midi([0x80, n, 0]);
   if (apretadas.size === 0) {
@@ -362,7 +386,7 @@ const metal = new Map<number, number>();
 const DESPUES = new Set([73, 75, 79, 72, 80, 81, 82, 83, 85, 17]);
 const NO_ES = (cc: number) => cc === 1 || cc === 11 || cc === 64 || cc >= 120 || cc === 0 || cc === 32;
 
-export function mensaje(datos: ArrayLike<number>): void {
+function mensaje(datos: ArrayLike<number>, quien: string): void {
   const [estadoMidi, a, b] = [datos[0], datos[1], datos[2]];
   const tipo = estadoMidi & 0xf0;
   const esPad = (estadoMidi & 0x0f) === 9;
@@ -372,8 +396,8 @@ export function mensaje(datos: ArrayLike<number>): void {
     if (tipo === 0x90 && b > 0) setAviso("Los pads todavía no hacen nada");
     return;
   }
-  if (tipo === 0x90 && b > 0) apretar(a, b);
-  else soltar(a);
+  if (tipo === 0x90 && b > 0) apretar(a, b, quien);
+  else soltar(a, quien);
 }
 
 function control(cc: number, valor: number): void {
@@ -414,19 +438,24 @@ export async function conectar(): Promise<void> {
   try {
     const acceso = await navigator.requestMIDIAccess();
     const revisar = () => {
+      for (const e of acceso.inputs.values()) if (e.state === "disconnected") soltarTodo(e.id);
       const entradas = [...acceso.inputs.values()].filter(
         (e) => e.state !== "disconnected" && !ES_MEZCLADOR(e.name ?? ""),
       );
       for (const e of entradas) {
         e.onmidimessage = (m: MIDIMessageEvent) => {
-          if (m.data) mensaje(m.data);
+          if (m.data) mensaje(m.data, e.id);
         };
       }
       const nombre = entradas.find((e) => /keylab/i.test(e.name ?? "")) ?? entradas[0];
       setTeclado(nombre?.name ?? null);
       setAviso(nombre ? "" : "No veo ningún teclado. Enchufalo: se conecta solo.");
     };
-    acceso.onstatechange = revisar;
+    // The port that left may be gone from the list: the event names it.
+    acceso.onstatechange = (ev) => {
+      if (ev.port?.state === "disconnected") soltarTodo(ev.port.id);
+      revisar();
+    };
     revisar();
   } catch {
     setAviso("El navegador bloqueó el teclado. Se habilita en el candado, al lado de la dirección.");

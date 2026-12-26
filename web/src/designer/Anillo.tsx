@@ -29,12 +29,12 @@ function golpes(p: Pattern): { en: number; pasos: number; fuerza: number }[] {
 
 export function Anillo() {
   /** The ring is as many steps as every pattern needs to come round. */
-  const pasos = createMemo(() =>
-    Math.min(
-      96,
-      patrones().reduce((n, p) => (n * p.length) / mcd(n, p.length), 16),
-    ),
-  );
+  const larga = createMemo(() => [...patrones()].sort((a, b) => b.length - a.length)[0]);
+  const pasos = createMemo(() => {
+    const vuelta = patrones().reduce((n, p) => (n * p.length) / mcd(n, p.length), 16);
+    // Too long to read: the longest pattern once, the others cut to it.
+    return vuelta <= 96 ? vuelta : (larga()?.length ?? 16);
+  });
   const largoNota = () => 0.35 + (sonido().largo / MAX) * 0.6;
 
   let aguja!: SVGGElement;
@@ -43,9 +43,9 @@ export function Anillo() {
   createEffect(() => {
     const q = posicion();
     if (!q) return;
-    const larga = [...patrones()].sort((a, b) => b.length - a.length)[0];
-    const enPatron = larga ? (q.tracks[larga.track] ?? 0) : q.step;
-    const nuevo = larga && larga.length < pasos() ? q.step % pasos() : enPatron;
+    const l = larga();
+    // `step` is the song's next one, not the one sounding.
+    const nuevo = l?.length === pasos() ? (q.tracks[l.track] ?? 0) : Math.max(0, q.step - 1) % pasos();
     if (nuevo !== paso) {
       paso = nuevo;
       desde = performance.now();
@@ -78,7 +78,7 @@ export function Anillo() {
               <circle cx={C} cy={C} r={r} />
               <For each={Array.from({ length: Math.ceil(pasos() / p.length) }, (_, v) => v * p.length)}>
                 {(corrido) => (
-                  <For each={golpes(p)}>
+                  <For each={golpes(p).filter((g) => corrido + g.en < pasos())}>
                     {(g) => {
                       const a = (corrido + g.en) * vuelta;
                       const l = () => vuelta * (mia ? g.pasos - 1 + largoNota() : g.pasos * 0.6);
@@ -107,7 +107,7 @@ export function Anillo() {
         {NOMBRE}
       </text>
       <text class="bajo-centro" x={C} y={C + 24}>
-        {notas().length || manual() ? "tocás vos" : tocando() ? `${pasos() / 16} compases` : "en pausa"}
+        {notas().length || manual() ? "tocás vos" : tocando() ? `${Math.round((pasos() / 16) * 10) / 10} compases` : "en pausa"}
       </text>
     </svg>
   );

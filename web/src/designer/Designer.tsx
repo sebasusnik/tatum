@@ -36,6 +36,13 @@ import { ORDEN, ORIGINAL, enPalabras, iguales, numero, perilla } from "./perilla
 
 const mayuscula = (s: string) => s[0].toUpperCase() + s.slice(1);
 
+/** A button clicked keeps no focus: the space bar stays play and pause. */
+function sinFoco(e: MouseEvent): void {
+  if (!(e.target instanceof Element && e.target.closest("button"))) return;
+  e.preventDefault();
+  if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+}
+
 export function Designer() {
   const sugerida = createMemo(() => (tocando() ? (ORDEN.find((id) => !tocadas().includes(id)) ?? null) : null));
   onMount(() => {
@@ -62,7 +69,7 @@ export function Designer() {
   });
 
   return (
-    <div class="designer">
+    <div class="designer" onMouseDown={sinFoco}>
       <header>
         <button class="tocar" classList={{ llama: !tocando() }} onClick={() => void tocar()}>
           {estado() === "cargando" ? "Cargando" : tocando() ? "Pausa" : "Tocar"}

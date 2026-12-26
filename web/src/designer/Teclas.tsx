@@ -23,6 +23,8 @@ export function Teclas() {
     apretar(teclas()[i], FUERZA_LETRA);
   };
   const sube = (e: KeyboardEvent) => {
+    // Under Cmd a Mac never says a letter was let go.
+    if (e.key === "Meta") return todas();
     const n = abajo.get(e.code);
     if (n === undefined) return;
     abajo.delete(e.code);
