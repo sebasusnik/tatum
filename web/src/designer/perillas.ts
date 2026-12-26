@@ -21,20 +21,6 @@ export type Sonido = Record<Id, number>;
 export const IDS = PERILLAS.map((p) => p.id) as Id[];
 export const MAX = 127;
 
-export const ORIGINAL: Sonido = {
-  brillo: 42,
-  cuerpo: 64,
-  golpe: 45,
-  largo: 35,
-  movimiento: 20,
-  suciedad: 28,
-  espacio: 8,
-  rareza: 0,
-};
-
-/** What to try first on a bass: the weight, the length, then the tone. */
-export const ORDEN: Id[] = ["cuerpo", "largo", "brillo", "golpe"];
-
 export const perilla = (id: Id) => PERILLAS.find((p) => p.id === id)!;
 export const numero = (id: Id) => IDS.indexOf(id) + 1;
 export const limitar = (v: number) => Math.max(0, Math.min(MAX, Math.round(v)));
@@ -91,22 +77,25 @@ export function variantes(base: Sonido, vuelta: number): Variante[] {
   });
 }
 
+const PASO_MAX = 4;
+
 /**
  * Where the screen goes when the keyboard's knob moves from `antes` to
  * `ahora`. The two seldom agree: a variant, the undo or the mouse moved the
  * screen and not the metal. Taking the knob's number would jump the sound;
  * waiting until they meet would feel like a dead knob. So the screen moves
- * the way the hand does, at the pace that brings both to the end together.
+ * the way the hand does, at the pace that brings both to the end together, but
+ * never more than four times the hand's: a knob resting by its end would jump.
  * The first message says where the knob is and moves nothing.
  */
 export function seguir(pantalla: number, antes: number | undefined, ahora: number): number {
   if (antes === undefined) return pantalla;
-  if (ahora === 0 || ahora === MAX) return ahora;
   if (antes === ahora) return pantalla;
+  const paso = Math.abs(ahora - antes);
   const v =
     ahora > antes
-      ? pantalla + ((MAX - pantalla) * (ahora - antes)) / (MAX - antes)
-      : pantalla - (pantalla * (antes - ahora)) / antes;
+      ? pantalla + paso * Math.min(PASO_MAX, (MAX - pantalla) / (MAX - antes))
+      : pantalla - paso * Math.min(PASO_MAX, pantalla / antes);
   return Math.max(0, Math.min(MAX, v));
 }
 

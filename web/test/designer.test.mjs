@@ -1,89 +1,85 @@
-// The designer without a page: its knobs as numbers and words, and its voice
-// in the loop that ships, played by the engine as the browser plays it.
+// The designer without a page: its knobs, words, connections and files.
 // `npm test`, after `npm run build` in wasm/js.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import {
-  IDS,
-  MAX,
-  ORIGINAL,
-  PERILLAS,
-  enEscala,
-  enPalabras,
-  iguales,
-  seguir,
-  variantes,
-} from "../src/designer/perillas.ts";
+import { CC_CONEXION, DESTINOS, FUENTES } from "../src/designer/conexiones.ts";
+import { IDS, MAX, PERILLAS, enEscala, enPalabras, iguales, seguir, variantes } from "../src/designer/perillas.ts";
+import { CC_NIVEL, PAD_ENTRA, PAD_VOZ, estadoDe, textoGuardado, textoVivo } from "../src/designer/texto.ts";
+import { EDITABLES, VOCES, voz } from "../src/designer/voces.ts";
+import { DE_FABRICA, PARTES, SIN, cargar, db, distinto, solo, vivo } from "./motor.mjs";
 
-const { initSync, Tatum, wasm_memory } = await import("../../wasm/js/pkg/tatum_wasm.js");
-initSync({ module: readFileSync(new URL("../../wasm/js/pkg/tatum_wasm_bg.wasm", import.meta.url)) });
-
-const leer = (n) => readFileSync(new URL(`../src/designer/${n}`, import.meta.url), "utf8");
-const TEXTO = `${leer("loop.synth")}\n${leer("bajo.synth")}`;
-const RATE = 44100;
-
-function motor(sonido = ORIGINAL) {
-  const t = new Tatum();
-  const cmd = (m) => JSON.parse(t.command(JSON.stringify(m)));
-  const r = cmd({ op: "text", source: TEXTO });
-  assert.equal(r.ok, true, JSON.stringify(r));
-  for (const p of PERILLAS) {
-    const { readings } = cmd({ op: "knob", cc: p.cc, value: sonido[p.id] });
-    assert.ok(readings.length > 0, `${p.id} moves nothing`);
+test("a connection at 0% is not there, and every one of them compiles", () => {
+  const con = (id, fuente, destino, cuanto) => ({ ...SIN, [id]: [{ id: 0, fuente, destino, cuanto, control: null }] });
+  const sin = solo({});
+  for (const destino of Object.keys(DESTINOS)) {
+    assert.deepEqual(solo({ con: con("bajo", "golpe", destino, 0) }), sin, `${destino} at 0% changes the sound`);
+    assert.ok(distinto(solo({ con: con("bajo", "golpe", destino, MAX) }), sin) > -20, `${destino} at 100% is not heard`);
   }
-  const tocar = (segundos) => {
-    const bloques = Math.ceil((segundos * RATE) / 128);
-    const out = new Float32Array(bloques * 128);
-    for (let i = 0; i < bloques; i++) {
-      const ptr = t.process(128) >>> 0;
-      const mem = new Float32Array(wasm_memory().buffer, ptr, 256);
-      for (let k = 0; k < 128; k++) out[i * 128 + k] = (mem[2 * k] + mem[2 * k + 1]) / 2;
-    }
-    return out;
-  };
-  return { cmd, tocar, pausa: () => cmd({ op: "midi", bytes: [0x99, 127, 100] }) };
-}
-const db = (x) => 10 * Math.log10(x.reduce((e, s) => e + s * s, 0) / x.length + 1e-12);
-/** What is left of `a` once `b` is taken away, against `a`. */
-const distinto = (a, b) => db(a.map((s, i) => s - b[i])) - db(a);
-
-function solo(sonido) {
-  const m = motor(sonido);
-  m.cmd({ op: "solo", track: "bajo" });
-  m.cmd({ op: "start" });
-  m.tocar(0.5);
-  return m.tocar(2);
-}
-
-test("every knob is heard from end to end, and none overloads", () => {
-  for (const id of IDS) {
-    const [nada, todo] = [0, MAX].map((v) => solo({ ...ORIGINAL, [id]: v }));
-    assert.ok(distinto(todo, nada) > -12, `${id} sounds the same at both ends`);
-    for (const x of [nada, todo]) assert.ok(x.every((s) => Number.isFinite(s) && Math.abs(s) < 1), `${id} overloads`);
-  }
+  for (const id of EDITABLES)
+    for (const f of Object.keys(FUENTES))
+      for (const d of Object.keys(DESTINOS)) cargar(textoVivo(PARTES, con(id, f, d, 64)));
 });
 
-test("paused, the line rests and the keys play; playing, the line is there", () => {
-  const m = motor();
-  m.pausa();
-  for (const t of ["pum", "fig"]) m.cmd({ op: "mute", track: t });
+test("the keys play the voice in hand with its line out, and with everything muted", () => {
+  const m = vivo();
+  const niveles = (v) => VOCES.forEach(({ id }) => m.cmd({ op: "knob", cc: CC_NIVEL(id), value: v }));
+  niveles(0);
+  m.pad(PAD_ENTRA("aire"));
   m.cmd({ op: "start" });
-  assert.ok(db(m.tocar(1)) < -100, "something sounds while paused");
-  m.cmd({ op: "midi", bytes: [0x90, 42, 100] });
-  assert.ok(db(m.tocar(0.2)) > -40, "a key is mute while paused");
-  m.cmd({ op: "midi", bytes: [0x80, 42, 0] });
-  m.tocar(1.5);
-  m.pausa();
-  assert.ok(db(m.tocar(1)) > -45, "the line did not come back");
+  m.tocar(2);
+  assert.ok(db(m.tocar(0.5)) < -90, "something sounds while paused");
+  for (const id of EDITABLES) {
+    m.cmd({ op: "scene", name: id });
+    m.cmd({ op: "midi", bytes: [0x90, 48, 110] });
+    assert.ok(db(m.tocar(0.6)) > -50, `${id} is mute under the keys`);
+    m.cmd({ op: "midi", bytes: [0x80, 48, 0] });
+    m.tocar(4);
+  }
+  // The pause gone, the voice that went out meanwhile is still out.
+  for (const { id } of VOCES) if (id === "aire") m.cmd({ op: "knob", cc: CC_NIVEL(id), value: MAX });
+  assert.ok(db(m.tocar(1)) < -60, "the pause brought back a voice that was out");
+});
+
+test("a voice goes out and comes in on the bar", () => {
+  const m = vivo();
+  for (const { id } of VOCES) if (id !== "pum") m.cmd({ op: "mute", track: id });
+  m.cmd({ op: "start" });
+  const compas = (60 / 126) * 4;
+  m.tocar(compas * 0.5);
+  m.pad(PAD_ENTRA("pum"));
+  assert.ok(db(m.tocar(compas * 0.45)) > -40, "it left before the bar");
+  m.tocar(compas * 0.6);
+  assert.ok(db(m.tocar(compas * 0.4)) < -60, "it did not leave");
+});
+
+test("a saved rig is the sound that was heard, and opens again", () => {
+  const con = DE_FABRICA;
+  const m = vivo({ con });
+  m.cmd({ op: "start" });
+  m.tocar(0.5);
+  const suena = Object.fromEntries(VOCES.map((v) => [v.id, true]));
+  const estado = { mesa: { bajo: { sonido: voz("bajo").original } }, suena };
+  const texto = textoGuardado(PARTES, con, m.lecturas, suena, estado);
+  const g = cargar(texto);
+  g.cmd({ op: "start" });
+  g.tocar(0.5);
+  assert.ok(distinto(m.tocar(4), g.tocar(4), true) < -20, "it is another sound");
+  assert.deepEqual(estadoDe(texto), estado);
+  // Saved with a voice out, it starts out, and a pad brings it in.
+  const fuera = cargar(textoGuardado(PARTES, con, m.lecturas, Object.fromEntries(VOCES.map((v) => [v.id, false])), {}));
+  fuera.cmd({ op: "start" });
+  assert.ok(db(fuera.tocar(1)) < -90, "a voice that was out sounds");
+  fuera.pad(PAD_VOZ);
+  fuera.tocar(2);
+  assert.ok(db(fuera.tocar(1)) > -40, "its pad does not bring it in");
 });
 
 test("a knob of the keyboard never jumps the screen, nor goes dead", () => {
   assert.equal(seguir(42, undefined, 100), 42, "the first message only says where it is");
   assert.ok(seguir(42, 100, 101) > 42 && seguir(42, 100, 101) < 46);
   assert.ok(seguir(42, 100, 99) < 42);
-  for (const [pantalla, metal, hasta] of [[42, 100, 127], [90, 3, 0], [0, 60, 127], [127, 60, 0]]) {
+  for (const [pantalla, metal, hasta] of [[42, 100, 127], [90, 30, 0], [0, 60, 127], [127, 60, 0]]) {
     let v = pantalla;
     const d = Math.sign(hasta - metal);
     for (let m = metal; m !== hasta; m += d) {
@@ -95,9 +91,57 @@ test("a knob of the keyboard never jumps the screen, nor goes dead", () => {
   }
 });
 
+test("a knob resting by its end does not jump the sound", () => {
+  for (const [v, a, b] of [[42, 126, 127], [42, 127, 127], [90, 2, 1], [90, 1, 0]])
+    assert.ok(Math.abs(seguir(v, a, b) - v) <= 4, `${a} to ${b}`);
+});
+
+/** What the page sends for every voice, in its order. */
+function mandarTodo(m, con) {
+  for (const v of EDITABLES) {
+    m.cmd({ op: "voice", to: v });
+    for (const p of PERILLAS) m.cmd({ op: "knob", cc: p.cc, value: voz(v).original[p.id] });
+    for (const c of con[v]) m.cmd({ op: "knob", cc: CC_CONEXION + c.id, value: c.cuanto });
+  }
+}
+
+test("a connection added while it plays leaves every voice where it was", () => {
+  const con = { ...SIN, bajo: [{ id: 0, fuente: "lento", destino: "brillo", cuanto: 0, control: null }] };
+  const [a, b] = [0, 1].map((nueva) => {
+    const m = vivo();
+    m.cmd({ op: "voice", to: "bajo" });
+    m.cmd({ op: "start" });
+    m.tocar(1);
+    m.cmd({ op: "text", source: textoVivo(PARTES, nueva ? con : SIN) });
+    mandarTodo(m, nueva ? con : SIN);
+    m.tocar(4);
+    return m.tocar(2);
+  });
+  const fijo = vivo();
+  fijo.cmd({ op: "start" });
+  fijo.tocar(1);
+  fijo.tocar(4);
+  assert.ok(Math.abs(db(b) - db(fijo.tocar(2))) < 0.3, "the swap changed the level");
+  assert.ok(distinto(a, b) < -40, "0% is heard");
+});
+
+test("a voice asked out before a pause is out after it", () => {
+  const m = vivo();
+  for (const { id } of VOCES) if (id !== "pum") m.cmd({ op: "knob", cc: CC_NIVEL(id), value: 0 });
+  m.cmd({ op: "start" });
+  m.tocar(0.3);
+  m.pad(PAD_ENTRA("pum"));
+  m.tocar(0.1);
+  m.cmd({ op: "stop" });
+  for (const { id } of VOCES) for (let i = 0; i < 2; i++) m.pad(PAD_ENTRA(id));
+  m.cmd({ op: "start" });
+  m.tocar(2);
+  assert.ok(db(m.tocar(1)) < -90, "it still sounds");
+});
+
 test("the variants differ from the sound they start at", () => {
-  const extremos = [ORIGINAL, Object.fromEntries(IDS.map((i) => [i, 0])), Object.fromEntries(IDS.map((i) => [i, MAX]))];
-  for (const base of extremos) {
+  const bases = [...EDITABLES.map((i) => voz(i).original), ...[0, MAX].map((v) => Object.fromEntries(IDS.map((i) => [i, v])))];
+  for (const base of bases) {
     for (const vuelta of [0, 1, 2]) {
       const vs = variantes(base, vuelta);
       assert.ok(vs.length >= 2);

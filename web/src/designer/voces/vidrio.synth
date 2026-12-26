@@ -1,0 +1,66 @@
+# A short glassy hit, always on the grid: every three sixteenths against the
+# four of the kick, so the figure turns under the beat and comes round every
+# three bars.
+pattern gota { F#4:0.8 - - F#4:0.5 - - C#5:0.7 - - F#4:0.5 - - }
+instrument vidrio {
+  gain 0.6
+  osc sine(440) as a
+  osc sine(440, pitch=24.2) as metal
+  osc sine(440, pitch=-12) as abajo
+  gain(0.7) as la
+  gain(0.2) as sub
+  perc(0.001, 0.05) as chispa
+  gain(1.2) as torcer
+  perc(0.0005, 0.02) as pellizco
+  gain(1) as golpe
+  gain(0) as raro
+  lfo(1, 1, bars=3) as vuelta
+  gain(0.4) as mueve
+  gain(0.3) as girar
+  svf(3000hz, 0.15) as filt
+  gain(1) as empuje
+  saturate(0.6) as drv
+  gain(1) as nivel
+  gain(1) as todo
+  perc(0.001, 0.16) as amp
+
+  metal > chispa
+  chispa > torcer
+  torcer > a.fm
+  a > la
+  abajo > sub
+  la > mix
+  sub > mix
+  mix > filt
+  pellizco > golpe
+  golpe > filt.cutoff
+  vuelta > mueve
+  mueve > filt.cutoff
+  vuelta > girar
+  girar > torcer.amount
+  filt > empuje
+  empuje > drv
+  metal > raro
+  raro > drv
+  drv > nivel
+  nivel > todo
+  todo > amp
+  amp > out
+}
+track vidrio { play gota using vidrio level 0.9 velocity 1.0 pan 0.25 reverb_send 0.2 delay_send 0.3 sidechain 0.3 from=pum }
+
+page vidrio {
+  cc 74 > vidrio filt cutoff 300hz..9khz           # brillo
+  cc 71 > vidrio sub amount 0..0.9                 # cuerpo
+  cc 76 > vidrio golpe amount 0..4                 # golpe
+  cc 76 > vidrio torcer amount 0.2..4
+  cc 77 > vidrio amp decay 0.03..1.6               # largo
+  cc 77 > vidrio chispa decay 0.01..0.5
+  cc 93 > vidrio mueve amount 0..2.5               # movimiento
+  cc 93 > vidrio girar amount 0..1
+  cc 18 > vidrio drv drive 0.1..8                  # suciedad
+  cc 18 > vidrio nivel amount 1.0..0.5
+  cc 19 > vidrio reverb_send 0..0.7                # espacio
+  cc 19 > vidrio delay_send 0..0.6
+  cc 16 > vidrio raro amount 0..0.7                # rareza
+}

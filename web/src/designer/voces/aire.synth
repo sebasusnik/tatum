@@ -1,0 +1,72 @@
+# A held texture: two saws and a breath of noise through one filter that
+# wanders. It stays over the bass (the highpass of its track) and leans away
+# from the kick.
+pattern soplo { F#3:0.8 ..*23 C#4:0.7 ..*23 }
+instrument aire {
+  gain 0.5
+  analog 30%
+  osc saw(220, glide=300ms) as a
+  osc saw(220, pitch=0.12, glide=300ms) as b
+  osc saw(220, pitch=-12, glide=300ms) as abajo
+  osc sine(220, pitch=17.1, glide=300ms) as metal
+  noise() as viento
+  gain(0.3) as la
+  gain(0.3) as lb
+  gain(0.2) as sub
+  gain(0.12) as lv
+  gain(0) as torcer
+  gain(0) as raro
+  lfo(1, 1, bars=8) as vuelta
+  gain(0.4) as mueve
+  wander(0.3hz, 1) as deriva
+  gain(0.4) as derivar
+  svf(900hz, 0.3) as filt
+  gain(1) as empuje
+  saturate(0.8) as drv
+  gain(1) as nivel
+  gain(1) as todo
+  adsr(1.2, 0.8, 0.8, 1.5) as amp
+
+  metal > torcer
+  torcer > a.fm
+  a > la
+  b > lb
+  abajo > sub
+  viento > lv
+  la > mix
+  lb > mix
+  sub > mix
+  lv > mix
+  mix > filt
+  vuelta > mueve
+  mueve > filt.cutoff
+  deriva > derivar
+  derivar > filt.cutoff
+  filt > empuje
+  empuje > drv
+  metal > raro
+  raro > drv
+  drv > nivel
+  nivel > todo
+  todo > amp
+  amp > out
+}
+track aire { play soplo using aire level 0.9 velocity 1.0 gate 1 reverb_send 0.3 delay_send 0.1 sidechain 0.5 from=pum
+             out > highpass(170hz) > master }
+
+page aire {
+  cc 74 > aire filt cutoff 180hz..6khz             # brillo
+  cc 71 > aire sub amount 0..0.8                   # cuerpo
+  cc 76 > aire amp attack 3..0.005                 # golpe
+  cc 77 > aire amp release 0.15..6                 # largo
+  cc 77 > aire amp sustain 0.1..1
+  cc 77 > aire amp decay 0.2..4
+  cc 93 > aire mueve amount 0..2                   # movimiento
+  cc 93 > aire derivar amount 0..2
+  cc 18 > aire drv drive 0.2..8                    # suciedad
+  cc 18 > aire nivel amount 1.0..0.45
+  cc 19 > aire reverb_send 0..0.9                  # espacio
+  cc 19 > aire delay_send 0..0.4
+  cc 16 > aire torcer amount 0..0.7                # rareza
+  cc 16 > aire raro amount 0..0.35
+}
