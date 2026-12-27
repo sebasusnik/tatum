@@ -957,10 +957,12 @@ pub fn json() -> String {
             .iter()
             .map(|p| format!("{{\"name\": \"{}\", \"doc\": \"{}\"}}", p.name, p.doc.replace('"', "\\\"")))
             .collect();
+        let moves: Vec<String> =
+            crate::dsl::compiler::reach::movable_args(n.name).iter().map(|a| format!("\"{}\"", a)).collect();
         out.push_str(&format!(
-            "  {{\"name\": \"{}\", \"aliases\": [{}], \"category\": \"{}\", \"in_chains\": {}, \"waveform\": {}, \"rhythm\": {}, \"positional\": [{}], \"named\": [{}], \"ports\": [{}], \"doc\": \"{}\"}}{}\n",
+            "  {{\"name\": \"{}\", \"aliases\": [{}], \"category\": \"{}\", \"in_chains\": {}, \"waveform\": {}, \"rhythm\": {}, \"positional\": [{}], \"named\": [{}], \"ports\": [{}], \"moves\": [{}], \"doc\": \"{}\"}}{}\n",
             n.name, aliases.join(", "), n.category.as_str(), n.in_chains, n.waveform, n.rhythm,
-            pos.join(", "), named.join(", "), ports.join(", "), n.doc.replace('"', "\\\""),
+            pos.join(", "), named.join(", "), ports.join(", "), moves.join(", "), n.doc.replace('"', "\\\""),
             ","
         ));
     }

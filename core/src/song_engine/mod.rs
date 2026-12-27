@@ -37,7 +37,7 @@ mod track;
 mod transport;
 
 pub use automation::INLINE_NAME_CAP;
-pub use meters::{TapBlock, Taps};
+pub use meters::{Survey, TapBlock, Taps};
 pub use track::MAX_TRACK_LEVEL;
 
 use automation::ActiveAutomation;
@@ -230,4 +230,7 @@ pub struct SongEngine {
     taps_first: Option<Box<Taps>>,
 
     running: bool,
+    /// Stopped, but its voices and effects sound: for keys played over a
+    /// song that stands still. See [`Self::stand_at`].
+    standing: bool,
 }

@@ -86,6 +86,15 @@ impl Taps {
     }
 }
 
+/// What [`SongEngine::survey`] finds: everything a map of the song needs.
+pub struct Survey {
+    pub lufs: Option<f32>,
+    /// RMS of the mix, bar by bar.
+    pub mix: Vec<f32>,
+    /// Per track, bar by bar: its RMS and its share of `analysis::BAND_NAMES`.
+    pub tracks: Vec<Vec<(f32, [f32; 5])>>,
+}
+
 impl SongEngine {
     // ── Metering (for mix reports) ──
 
@@ -256,6 +265,48 @@ impl SongEngine {
             done += n;
         }
         meter.lufs()
+    }
+
+    /// `song` rendered once to be drawn: its loudness, and per bar the level
+    /// of each track and where in the spectrum it sits.
+    pub fn survey(song: CompiledSong) -> Survey {
+        let mut engine = Self::from_compiled(song);
+        engine.output.bypass = true;
+        engine.set_band_metering(true);
+        let bars = match engine.arrangement_bars() {
+            0 => 4,
+            n => n as usize,
+        };
+        let tracks = engine.track_count();
+        let mut out = Survey { lufs: None, mix: Vec::with_capacity(bars), tracks: vec![Vec::new(); tracks] };
+        // The same blocks `loudness` renders, so the same number comes out.
+        let total = (bars as f32 * engine.steps_per_bar as f32 * engine.samples_per_step) as usize;
+        engine.start();
+        let mut meter = Loudness::new();
+        let (mut l, mut r) = ([0.0f32; BLOCK_SIZE], [0.0f32; BLOCK_SIZE]);
+        let (mut done, mut sum, mut count) = (0, 0.0f64, 0usize);
+        while done < total && engine.running {
+            let n = (total - done).min(BLOCK_SIZE);
+            engine.process_block_stereo(&mut l[..n], &mut r[..n]);
+            for i in 0..n {
+                meter.push(l[i], r[i]);
+                sum += (l[i] * l[i] + r[i] * r[i]) as f64 / 2.0;
+            }
+            done += n;
+            count += n;
+            // The step that sounds, not the next one, says which bar this is.
+            let bar = engine.global_step.saturating_sub(1) / engine.steps_per_bar.max(1);
+            if bar > out.mix.len() || done >= total || !engine.running {
+                out.mix.push(math::sqrt((sum / count.max(1) as f64) as f32));
+                for (i, t) in out.tracks.iter_mut().enumerate() {
+                    t.push((engine.track_rms(i), engine.track_bands(i)));
+                }
+                engine.reset_meters();
+                (sum, count) = (0.0, 0);
+            }
+        }
+        out.lufs = meter.lufs();
+        out
     }
 
     /// The gain the output stage puts on the song, linear. 1.0 until the

@@ -142,7 +142,7 @@ impl SongEngine {
             output_r[i] = 0.0;
         }
 
-        if !self.running {
+        if !self.running && !self.standing {
             return;
         }
         let mut taps = self.taps.take();
@@ -170,7 +170,9 @@ impl SongEngine {
         // to 2.9 ms early, so hits a beat apart came 22016 and 22144 samples
         // apart instead of 22050.
         let mut rendered = 0;
-        for s in 0..len {
+        // Standing still, there is no clock: only what the keys started.
+        let steps = if self.running { len } else { 0 };
+        for s in 0..steps {
             if s > rendered && self.event_due() {
                 self.render_tracks(&mut track_bufs_l, &mut track_bufs_r, rendered..s, taps.as_deref_mut(), false);
                 rendered = s;

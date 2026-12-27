@@ -462,6 +462,7 @@ impl SongEngine {
             taps: None,
             taps_first: None,
             running: false,
+            standing: false,
         };
         engine.retune_fx(tempo);
         engine.resolve_sidechain_sources(usize::MAX);

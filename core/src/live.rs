@@ -2044,6 +2044,65 @@ impl LivePlanner {
         turn
     }
 
+    /// A key on the instrument of the track called `track`, whatever the
+    /// song's own `midi` block says of the keys; velocity 0 lets it go.
+    pub fn play_on(&mut self, track: &str, note: u8, velocity: u8, playing: Generation) -> Vec<Plan> {
+        self.catch_up(playing);
+        let velocity = velocity.min(127) as f32 / 127.0;
+        self.known()
+            .filter_map(|known| {
+                let track = known.tracks.iter().position(|t| t == track)?;
+                let op = if velocity > 0.0 {
+                    FastOp::NoteOn { track, note, velocity }
+                } else {
+                    FastOp::NoteOff { track, note }
+                };
+                Some(Plan::Play { base: known.generation, op })
+            })
+            .collect()
+    }
+
+    /// `target` put at `value` as the engine reads it, at once and until the
+    /// text or a lane says otherwise. Nothing when no such target moves.
+    pub fn put(&mut self, target: &str, value: f32, playing: Generation) -> Vec<Plan> {
+        self.catch_up(playing);
+        let mut plans = Vec::new();
+        for known in self.known() {
+            let knob = midi::Knob {
+                cc: 0,
+                target: target.into(),
+                moves: midi::resolve(&known.ast, &known.names(), target),
+                span: None,
+                guard: false,
+            };
+            plans.extend(knob.exact_ops(value).map(|op| Plan::Control { base: known.generation, op }));
+        }
+        plans
+    }
+
+    /// Let go of `target`: back to what the text gives it, and to the lane
+    /// that moves it if there is one.
+    pub fn let_go(&mut self, target: &str, playing: Generation) -> Vec<Plan> {
+        self.catch_up(playing);
+        let mut plans = Vec::new();
+        for known in self.known() {
+            let knob = midi::Knob {
+                cc: 0,
+                target: target.into(),
+                moves: midi::resolve(&known.ast, &known.names(), target),
+                span: None,
+                guard: false,
+            };
+            // Bar 0 is always behind: it acts at once.
+            plans.extend(
+                knob.rest_ops(&known.ast)
+                    .into_iter()
+                    .map(|op| Plan::AtBar { bar: 0, inner: Deferred::Set { base: known.generation, op } }),
+            );
+        }
+        plans
+    }
+
     /// A knob on `target` (`bass.cutoff`) as a `midi` line would resolve it
     /// against the latest text, without one: what a screen that turns
     /// parameters by name reads them through -- where the text leaves them,
@@ -2622,6 +2681,12 @@ pub struct LivePlayer {
     pressed: [Option<(u64, u64)>; 256],
     /// Actions waiting for the start of a bar, by the bar's number.
     at_bar: [Option<(usize, Deferred)>; MAX_WAITING],
+    /// Bars played over and over, the second not included.
+    looped: Option<(usize, usize)>,
+    /// The bar the next start plays from, asked for while stopped.
+    from: Option<usize>,
+    /// The bar to go on from when the one playing ends.
+    jump: Option<usize>,
 }
 
 impl Default for LivePlayer {
@@ -2648,6 +2713,9 @@ impl LivePlayer {
             waiting: [None; MAX_WAITING],
             pressed: [None; 256],
             at_bar: [None; MAX_WAITING],
+            from: None,
+            jump: None,
+            looped: None,
         }
     }
 
@@ -2938,9 +3006,52 @@ impl LivePlayer {
     }
 
     pub fn start(&mut self) {
+        let from = self.from.take();
         if let Some(e) = self.engine.as_mut() {
             e.start();
+            if let Some(bar) = from {
+                e.start_from_bar(bar);
+            }
         }
+    }
+
+    /// Play from `bar` on: at once when it plays, else from the next start. Pads waiting for a
+    /// line of the bars left behind are dropped, as a stop drops them.
+    pub fn seek(&mut self, bar: usize) {
+        self.waiting = [None; MAX_WAITING];
+        self.at_bar = [None; MAX_WAITING];
+        self.jump = None;
+        if let Some(e) = self.engine.as_mut() {
+            if e.running() {
+                e.jump_to_bar(bar);
+            } else {
+                self.from = Some(bar);
+            }
+        }
+    }
+
+    /// Play from `bar` on once the bar playing ends; the last one asked for
+    /// wins. Stopped, it is a `seek`.
+    pub fn seek_on_bar(&mut self, bar: usize) {
+        if self.running() {
+            self.jump = Some(bar);
+        } else {
+            self.seek(bar);
+        }
+    }
+
+    /// Stopped at `bar` with the keys heard, on the sounds and levels the
+    /// song has there. Playing, it does nothing.
+    pub fn stand_at(&mut self, bar: usize) {
+        if let Some(e) = self.engine.as_mut().filter(|e| !e.running()) {
+            e.stand_at(bar);
+        }
+    }
+
+    /// Play the bars from `from` up to `to`, not included, again and again:
+    /// on the line where `to` would start, `from` does. `None` goes on.
+    pub fn set_loop(&mut self, bars: Option<(usize, usize)>) {
+        self.looped = bars.filter(|(from, to)| from < to);
     }
 
     /// Stop. A queued engine takes over at once, with nothing to inherit.
@@ -2950,6 +3061,7 @@ impl LivePlayer {
         self.waiting = [None; MAX_WAITING];
         self.pressed = [None; 256];
         self.at_bar = [None; MAX_WAITING];
+        self.jump = None;
         if let Some(e) = self.engine.as_mut() {
             e.reset();
         }
@@ -3011,7 +3123,17 @@ impl LivePlayer {
         }
         let engine = self.engine.as_mut().expect("engine present");
         let (step, into_bar) = engine.step_timing();
-        engine.process_block_stereo(out_l, out_r);
+        let back = self.looped.filter(|&(_, to)| engine.bar_of_next_step() == to).map(|(from, _)| from);
+        let to = self.jump.or(back).filter(|_| engine.running());
+        match to.map(|bar| (bar, engine.samples_until_bar())).filter(|&(_, until)| until < len) {
+            Some((from, until)) => {
+                self.jump = None;
+                engine.process_block_stereo(&mut out_l[..until], &mut out_r[..until]);
+                engine.jump_to_bar(from);
+                engine.process_block_stereo(&mut out_l[until..], &mut out_r[until..]);
+            }
+            None => engine.process_block_stereo(out_l, out_r),
+        }
         // What the previous engine still owns fades out on top.
         self.render_fade(out_l, out_r);
         self.render_blend(out_l, out_r);

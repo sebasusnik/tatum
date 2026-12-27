@@ -174,6 +174,40 @@ impl Live {
                 self.send(turn.plans);
                 Ok(ok().strs("readings", &turn.readings).finish())
             }
+            // A target put at a value as the engine reads it: a hand on a graph.
+            "put" => {
+                let target = msg.get("target").and_then(Value::str).ok_or("put takes a target")?.to_string();
+                let value = msg.get("value").and_then(Value::num).ok_or("put takes a value")? as f32;
+                if !value.is_finite() {
+                    return Err("put takes a finite value".into());
+                }
+                let plans = self.planner.put(&target, value, generation);
+                let found = !plans.is_empty();
+                self.send(plans);
+                Ok(ok().bool("found", found).finish())
+            }
+            // `{"bar"}`: stopped there, with the keys heard.
+            "stand" => {
+                self.player.stand_at(int(&msg, "bar")?.max(0) as usize);
+                Ok(ok().finish())
+            }
+            // A key on one track's instrument, by the track's name.
+            "note" => {
+                let track = msg.get("track").and_then(Value::str).ok_or("note takes a track")?.to_string();
+                let note = int(&msg, "note")?.clamp(0, 127) as u8;
+                let velocity = int(&msg, "velocity")?.clamp(0, 127) as u8;
+                let plans = self.planner.play_on(&track, note, velocity, generation);
+                let found = !plans.is_empty();
+                self.send(plans);
+                Ok(ok().bool("found", found).finish())
+            }
+            // The hand off a target: back to the text, and to its lane.
+            "let_go" => {
+                let target = msg.get("target").and_then(Value::str).ok_or("let_go takes a target")?.to_string();
+                let plans = self.planner.let_go(&target, generation);
+                self.send(plans);
+                Ok(ok().finish())
+            }
             // Where the text leaves a target and what it reads there.
             "probe_knob" => {
                 let target = msg.get("target").and_then(Value::str).ok_or("probe_knob takes a target")?;
@@ -265,6 +299,59 @@ impl Live {
                     .bool("running", self.player.running())
                     .int("swaps", self.player.swaps() as i64)
                     .finish())
+            }
+            // `{"gain"}`: the song's output gain, measured before by `survey`.
+            // Without it the first load renders the whole song to find it.
+            "output_gain" => {
+                let gain = msg.get("gain").and_then(Value::num).ok_or("output_gain takes a gain")?;
+                self.planner.set_output_gain(gain as f32);
+                Ok(ok().finish())
+            }
+            // `{"bar"}`: play from there; with `"on_bar": true`, when the
+            // bar playing ends.
+            "seek" => {
+                let bar = int(&msg, "bar")?.max(0) as usize;
+                if msg.get("on_bar").and_then(Value::bool) == Some(true) {
+                    self.player.seek_on_bar(bar);
+                } else {
+                    self.player.seek(bar);
+                }
+                Ok(ok().finish())
+            }
+            // `{"from", "to"}`: those bars again and again, `to` not
+            // included; without them, on to the end.
+            "loop" => {
+                let bar = |k| msg.get(k).and_then(Value::int).map(|b| b.max(0) as usize);
+                self.player.set_loop(bar("from").zip(bar("to")));
+                Ok(ok().finish())
+            }
+            // `{"source"}`: the song rendered once, off the live one, to be
+            // drawn: its gain, and levels per bar. Takes a fraction of its
+            // length, so a shell asks a second engine, off the audio thread.
+            "survey" => {
+                let source = msg.get("source").and_then(Value::str).ok_or("survey takes a source")?;
+                survey_json(source)
+            }
+            // Every parameter, node, effect and option there is, with its
+            // range and what it does: what `tatum params --json` prints.
+            "catalog" => {
+                use crate::params::ModuleKind::*;
+                Ok(ok()
+                    .raw("modules", &crate::params::json(&[Bass, Fm, Keys, Beats]))
+                    .raw("nodes", &crate::nodes::json())
+                    .raw("track", &crate::params::track_json())
+                    .finish())
+            }
+            // The peak of each track since it was last asked.
+            "meters" => {
+                let mut peaks = Obj::new();
+                if let Some(e) = self.player.engine_mut() {
+                    for i in 0..e.track_count() {
+                        peaks = peaks.num(e.track_name(i), e.track_peak(i) as f64);
+                    }
+                    e.reset_meters();
+                }
+                Ok(ok().raw("peaks", &peaks.finish()).finish())
             }
             "song" => self.song(),
             // The loop: the library is every `grooves/*.synth` and
@@ -991,6 +1078,37 @@ fn int(msg: &Value, key: &str) -> Result<i64, String> {
     msg.get(key).and_then(Value::int).ok_or_else(|| format!("{} takes a number", key))
 }
 
+/// [`SongEngine::survey`] as JSON: levels in dB with one decimal, so that a
+/// song of hundreds of bars stays small.
+fn survey_json(source: &str) -> Result<String, String> {
+    let ast = crate::dsl::parse(source).map_err(|e| errors_json(&DslError::Parse(e)))?;
+    let compiled = crate::dsl::compiler::compile(&ast).map_err(|e| errors_json(&DslError::Compile(e)))?;
+    let names: Vec<String> = compiled.tracks.iter().map(|t| t.name.clone()).collect();
+    let s = crate::song_engine::SongEngine::survey(compiled);
+    let db = |v: f32| {
+        let d = if v > 1e-6 { 20.0 * crate::math::log10(v) } else { -120.0 };
+        json::number(crate::math::floor(d * 10.0 + 0.5) as f64 / 10.0)
+    };
+    let mix: Vec<String> = s.mix.iter().map(|&v| db(v)).collect();
+    let mut tracks = Obj::new();
+    for (name, bars) in names.iter().zip(&s.tracks) {
+        let level: Vec<String> = bars.iter().map(|b| db(b.0)).collect();
+        let bands: Vec<String> = bars
+            .iter()
+            .map(|b| {
+                json::array(&b.1.iter().map(|&p| json::number(crate::math::floor(p + 0.5) as f64)).collect::<Vec<_>>())
+            })
+            .collect();
+        tracks = tracks
+            .raw(name, &Obj::new().raw("level", &json::array(&level)).raw("bands", &json::array(&bands)).finish());
+    }
+    Ok(ok()
+        .num("gain", crate::output::gain_for(s.lufs) as f64)
+        .raw("mix", &json::array(&mix))
+        .raw("tracks", &tracks.finish())
+        .finish())
+}
+
 fn applied_word(applied: &Applied) -> &'static str {
     match applied {
         Applied::Unchanged => "unchanged",
@@ -1510,5 +1628,169 @@ mod tests {
 
     fn writes_text(answer: &Value) -> String {
         answer.get("writes").unwrap().arr().unwrap()[0].get("text").unwrap().str().unwrap().to_string()
+    }
+
+    const PARTS: &str =
+        "tempo 120\nmodule bass b { cutoff 0.8 }\npattern low { C2 - - - }\npattern high { C4 - - - }\n\
+        track a { play low using b }\nscene one { track a { play low using b } }\n\
+        scene two { track a { play high using b } }\narrange { one x4 two x4 }\n";
+
+    fn said(live: &mut Live, m: &str) -> Value {
+        let v = Value::parse(&live.command(m)).unwrap();
+        assert_eq!(v.get("ok").and_then(Value::bool), Some(true), "{m}: {v:?}");
+        v
+    }
+    fn parts() -> Live {
+        let mut live = Live::new();
+        said(&mut live, &Obj::new().str("op", "text").str("source", PARTS).finish());
+        live
+    }
+    fn bars(live: &mut Live, n: f32) -> Vec<f32> {
+        let (mut l, mut r) = ([0.0; 128], [0.0; 128]);
+        let mut out = Vec::new();
+        while (out.len() as f32) < n * 88200.0 {
+            live.process(&mut l, &mut r);
+            out.extend_from_slice(&l);
+        }
+        out
+    }
+    fn bar(live: &mut Live) -> i64 {
+        said(live, "{\"op\":\"position\"}").get("bar").and_then(Value::int).unwrap()
+    }
+
+    #[test]
+    fn a_seek_lands_in_the_scene_of_its_bar() {
+        let mut live = parts();
+        said(&mut live, "{\"op\":\"seek\",\"bar\":5}");
+        said(&mut live, "{\"op\":\"start\"}");
+        let far = bars(&mut live, 0.9);
+        assert_eq!(bar(&mut live), 5);
+        let mut whole = parts();
+        said(&mut whole, "{\"op\":\"start\"}");
+        let whole = bars(&mut whole, 7.0);
+        let rms = |x: &[f32]| crate::math::sqrt(x.iter().map(|s| s * s).sum::<f32>() / x.len() as f32);
+        let (a, b) = (rms(&far), rms(&whole[5 * 88200..5 * 88200 + far.len()]));
+        assert!((a / b - 1.0).abs() < 0.05, "{a} against {b}");
+        // And from there, while it plays, back to the first part.
+        said(&mut live, "{\"op\":\"seek\",\"bar\":0}");
+        bars(&mut live, 0.5);
+        assert_eq!(bar(&mut live), 0);
+    }
+
+    #[test]
+    fn a_loop_goes_round_on_the_line_and_keeps_its_length() {
+        let mut live = parts();
+        said(&mut live, "{\"op\":\"loop\",\"from\":2,\"to\":4}");
+        said(&mut live, "{\"op\":\"seek\",\"bar\":2}");
+        said(&mut live, "{\"op\":\"start\"}");
+        for round in 0..3 {
+            bars(&mut live, 0.5);
+            assert_eq!(bar(&mut live), 2, "round {round}");
+            bars(&mut live, 1.0);
+            assert_eq!(bar(&mut live), 3, "round {round}");
+            bars(&mut live, 0.5);
+        }
+        // An edit while it goes round takes over and stays inside it.
+        let louder = PARTS.replace("C2 - - -", "C2 - C2 -");
+        said(&mut live, &Obj::new().str("op", "text").str("source", &louder).finish());
+        for _ in 0..6 {
+            bars(&mut live, 1.0);
+            assert!((2..4).contains(&bar(&mut live)));
+        }
+        said(&mut live, "{\"op\":\"loop\"}");
+        bars(&mut live, 3.0);
+        assert!(bar(&mut live) >= 4);
+    }
+
+    #[test]
+    fn a_jump_asked_for_on_the_bar_waits_for_the_line() {
+        let mut live = parts();
+        said(&mut live, "{\"op\":\"start\"}");
+        bars(&mut live, 0.5);
+        said(&mut live, "{\"op\":\"seek\",\"bar\":3,\"on_bar\":true}");
+        said(&mut live, "{\"op\":\"seek\",\"bar\":2,\"on_bar\":true}");
+        bars(&mut live, 0.4);
+        assert_eq!(bar(&mut live), 0, "the bar playing ends first");
+        bars(&mut live, 0.2);
+        assert_eq!(bar(&mut live), 2, "the last one asked for");
+        bars(&mut live, 1.0);
+        assert_eq!(bar(&mut live), 3, "and on from there");
+        // A jump at once forgets the one that waited, and so does a stop.
+        said(&mut live, "{\"op\":\"seek\",\"bar\":3,\"on_bar\":true}");
+        said(&mut live, "{\"op\":\"seek\",\"bar\":0}");
+        bars(&mut live, 1.1);
+        assert_eq!(bar(&mut live), 1);
+        said(&mut live, "{\"op\":\"seek\",\"bar\":3,\"on_bar\":true}");
+        said(&mut live, "{\"op\":\"stop\"}");
+        said(&mut live, "{\"op\":\"start\"}");
+        bars(&mut live, 1.1);
+        assert_eq!(bar(&mut live), 1);
+    }
+
+    #[test]
+    fn a_target_put_by_hand_goes_back_to_its_lane_when_let_go() {
+        let song = PARTS.replace("scene one { ", "scene one { auto b cutoff 0.2 > 0.2 auto a level 0.5 > 0.5 ");
+        let level = |live: &mut Live| {
+            let x = bars(live, 1.0);
+            crate::math::sqrt(x.iter().map(|s| s * s).sum::<f32>() / x.len() as f32)
+        };
+        let mut live = Live::new();
+        said(&mut live, &Obj::new().str("op", "text").str("source", &song).finish());
+        said(&mut live, "{\"op\":\"loop\",\"from\":0,\"to\":4}");
+        said(&mut live, "{\"op\":\"start\"}");
+        bars(&mut live, 1.0);
+        let before = level(&mut live);
+        let put = said(&mut live, "{\"op\":\"put\",\"target\":\"a.level\",\"value\":0.05}");
+        assert_eq!(put.get("found").and_then(Value::bool), Some(true));
+        bars(&mut live, 1.0);
+        assert!(level(&mut live) < before * 0.2, "the hand wins over the lane");
+        said(&mut live, "{\"op\":\"let_go\",\"target\":\"a.level\"}");
+        bars(&mut live, 1.0);
+        let after = level(&mut live);
+        assert!((after / before - 1.0).abs() < 0.05, "{after} against {before}");
+    }
+
+    #[test]
+    fn a_note_sounds_on_the_track_it_names() {
+        let mut live = Live::new();
+        let song = "tempo 120\nmodule bass b { cutoff 0.8 }\npattern p { - }\npattern q { - }\n\
+                    track quiet { play p using b }\ntrack a { play q using b }\n";
+        said(&mut live, &Obj::new().str("op", "text").str("source", song).finish());
+        said(&mut live, "{\"op\":\"start\"}");
+        let loud = |live: &mut Live| bars(live, 0.25).iter().fold(0.0f32, |m, x| m.max(x.abs()));
+        assert!(loud(&mut live) < 1e-4);
+        let on = said(&mut live, "{\"op\":\"note\",\"track\":\"a\",\"note\":45,\"velocity\":100}");
+        assert_eq!(on.get("found").and_then(Value::bool), Some(true));
+        assert!(loud(&mut live) > 1e-3);
+        said(&mut live, "{\"op\":\"note\",\"track\":\"a\",\"note\":45,\"velocity\":0}");
+        bars(&mut live, 2.0);
+        assert!(loud(&mut live) < 1e-3);
+        // Stopped, only standing somewhere lets a key be heard, and no bar goes by.
+        said(&mut live, "{\"op\":\"stop\"}");
+        let press = "{\"op\":\"note\",\"track\":\"a\",\"note\":45,\"velocity\":100}";
+        said(&mut live, press);
+        assert_eq!(loud(&mut live), 0.0);
+        said(&mut live, "{\"op\":\"stand\",\"bar\":2}");
+        said(&mut live, press);
+        assert!(loud(&mut live) > 1e-3);
+        bars(&mut live, 2.0);
+        assert_eq!(bar(&mut live), 2);
+        said(&mut live, "{\"op\":\"stop\"}");
+        assert_eq!(loud(&mut live), 0.0);
+        let no = said(&mut live, "{\"op\":\"note\",\"track\":\"zz\",\"note\":45,\"velocity\":100}");
+        assert_eq!(no.get("found").and_then(Value::bool), Some(false));
+    }
+
+    #[test]
+    fn a_survey_measures_what_a_load_measures_bar_by_bar() {
+        let mut live = Live::new();
+        let s = said(&mut live, &Obj::new().str("op", "survey").str("source", PARTS).finish());
+        assert_eq!(s.get("mix").unwrap().arr().unwrap().len(), 8);
+        let a = s.get("tracks").unwrap().get("a").unwrap();
+        assert_eq!(a.get("level").unwrap().arr().unwrap().len(), 8);
+        let gain = s.get("gain").and_then(Value::num).unwrap() as f32;
+        let played = parts();
+        let measured = played.player().engine().unwrap().output_gain();
+        assert!((gain / measured - 1.0).abs() < 1e-3, "{gain} against {measured}");
     }
 }

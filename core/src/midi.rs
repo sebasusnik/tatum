@@ -252,6 +252,13 @@ impl Knob {
         self.moves.iter().map(move |m| op(m, scaled(m, value, self.span)))
     }
 
+    /// The operations that put every target of this knob at `value` as the
+    /// engine reads it (Hz, a share, a gain): what a hand on a graph asks
+    /// for, finer than a knob's 128 places.
+    pub fn exact_ops(&self, value: f32) -> impl Iterator<Item = FastOp> + '_ {
+        self.moves.iter().map(move |m| op(m, value))
+    }
+
     /// Where on its travel (0..127) this knob puts `target` at `value`, the
     /// value as the engine reads it: what a knob has to reach to take over
     /// a target it does not move yet. `None` when it cannot reach it.
