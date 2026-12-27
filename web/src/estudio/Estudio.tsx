@@ -7,12 +7,13 @@ import { Tira } from "./Tira";
 import { Voz } from "./Voz";
 import { conectarSiPuede, descartarGrabado, grabado, grabando, grabar, olvidarGrabado } from "./teclado";
 import { CampoPedir, Pedir, pedidoAbierto, setPedidoAbierto } from "./Pedir";
+import { Cambios, cambiosHechos, cuantos, setViendoCambios, viendoCambios } from "./Cambios";
 import { Nueva, creando, setCreando } from "./Nueva";
 import { fundir } from "./pedidos";
 import { Salida } from "./Salida";
 import { SALIDA, minutos } from "./cancion";
 import {
-  abrir, aviso, calladas, cancion, compas, darVueltas, deshacer, despertar, ejemplo, empezar, estado, falla, foco, futuros, guardado, guardar,
+  abrir, aviso, callar, calladas, elegirParte, repetir, repite, cancion, compas, darVueltas, deshacer, despertar, ejemplo, empezar, estado, falla, foco, futuros, guardado, guardar,
   listas, mirar, nombre, nueva, parar, parteDe, parteElegida, pasados, probando, probar, rehacer, tocando, vuelta,
 } from "./motor";
 
@@ -70,6 +71,9 @@ export function Estudio() {
       <Show when={creando()}>
         <Nueva />
       </Show>
+      <Show when={viendoCambios()}>
+        <Cambios />
+      </Show>
     </div>
   );
 }
@@ -84,6 +88,7 @@ function alComienzo() {
   if (!voz) return;
   const parte = c.partes.filter((q) => q.escena.pistas.some((t) => t.nombre === voz)).sort((a, b) => b.escena.pistas.length - a.escena.pistas.length)[0];
   setCara("tocar");
+  if (parte) elegirParte(parte);
   mirar({ voz, parte: parte?.k ?? null, adentro: true, nodo: null });
 }
 
@@ -116,7 +121,8 @@ function Grabacion() {
 /** One step back out: the node, the voice, the part, the song. */
 function subir() {
   const f = foco();
-  if (creando()) setCreando(false);
+  if (viendoCambios()) setViendoCambios(false);
+  else if (creando()) setCreando(false);
   else if (pedidoAbierto()) setPedidoAbierto(false);
   else if (textoAbierto()) setTextoAbierto(false);
   else if (f.nodo) mirar({ nodo: null });
@@ -166,13 +172,11 @@ function Arriba() {
       <Show when={probando()}>
         {(x) => <button aria-pressed="true" onClick={() => probar(null)}>Escuchando {x().que}: volver</button>}
       </Show>
-      <Show when={vuelta()}>
-        <button aria-pressed="true" onClick={() => darVueltas(null)}>
-          Dando vueltas: soltar
-        </button>
+      <Show when={foco().adentro && foco().voz !== SALIDA} fallback={<Show when={vuelta()}><button aria-pressed="true" onClick={() => darVueltas(null)}>Repitiendo una parte: seguir</button></Show>}>
+        <button aria-pressed={repite()} title="Prendido, la parte se repite. Apagado, la canción sigue." onClick={() => repetir(!repite())}>Repetir esta parte</button>
       </Show>
       <Show when={calladas().size}>
-        <span class="tenue">Calladas: {[...calladas()].join(", ")}</span>
+        <button class="callan" title="Volver a oírlas" onClick={() => [...calladas()].forEach((v) => void callar(v))}>Calladas: {[...calladas()].join(", ")}. Que vuelvan</button>
       </Show>
       <span class="aire" />
       <Show when={estado() === "error"}>
@@ -181,7 +185,6 @@ function Arriba() {
       <Show when={aviso()}>{(a) => <span role="status" classList={{ malo: a().malo }} class="aviso" title={a().t}>{a().t}</span>}</Show>
       <button disabled={!pasados().length} title={pasados().at(-1)?.que} onClick={deshacer}>Deshacer</button>
       <button disabled={!futuros().length} title={futuros().at(-1)?.que} onClick={rehacer}>Rehacer</button>
-      <button aria-pressed={textoAbierto()} onClick={() => setTextoAbierto(!textoAbierto())}>Texto</button>
       <span class="tenue guardado">{guardado() === "no" ? "Sin guardar" : guardado() === "guardando" ? "Guardando" : ejemplo() ? "Ejemplo" : "Guardado"}</span>
     </header>
   );
@@ -216,6 +219,7 @@ function Canciones(p: { cerrar: () => void }) {
         <Show when={viejas()?.length}>
           <button title="La primera que se guardó. Se puede deshacer." onClick={() => void volverA(viejas()!.at(-1)!.cual)}>Volver a como empezó</button>
         </Show>
+        <button onClick={() => (p.cerrar(), setTextoAbierto(true))}>Ver el texto</button>
         <button disabled={exportando()} onClick={() => void exportar()}>{exportando() ? "Exportando" : "Exportar a WAV"}</button>
       </div>
       <Show when={viejas()?.length}>
@@ -268,6 +272,9 @@ function Camino() {
       <button onClick={() => (setPedidoAbierto(false), setCreando(!creando()))}>Voz nueva</button>
       <Show when={!(foco().adentro && foco().voz === SALIDA)}>
         <button onClick={() => mirar({ voz: SALIDA, adentro: true, nodo: null })}>Mesa y salida</button>
+      </Show>
+      <Show when={!foco().adentro && cambiosHechos().length}>
+        <button aria-pressed={viendoCambios()} onClick={() => setViendoCambios(!viendoCambios())}>Lo que cambiaste ({cuantos()})</button>
       </Show>
       <Show when={!foco().adentro && deCerca()}>
         <button onClick={verTodo}>Ver toda la canción</button>

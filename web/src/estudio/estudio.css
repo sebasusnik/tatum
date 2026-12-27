@@ -333,3 +333,25 @@ details p { font-size: 13px; margin-top: 6px; }
 .explica { font-size: 12.5px; color: var(--tenue); margin: -3px 0 6px 140px; }
 .grabacion { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 14px; background: var(--mas-alto); border-top: 1px solid var(--linea); }
 .grabacion.viva { background: #2a0d12; color: #ffc4ca; }
+
+.partecitas { display: flex; flex: none; gap: 6px; max-width: none; align-items: end; }
+.tramo { display: grid; gap: 4px; flex: 1 1 0; }
+.tramo > span { font-size: 12.5px; color: var(--tenue); overflow: hidden; text-overflow: ellipsis; }
+.tramo.aca > span { color: var(--cyan); overflow: visible; white-space: nowrap; }
+.tramo > div { display: flex; gap: 2px; }
+.partecitas button { height: 26px; min-height: 26px; position: relative; }
+.partecitas button.va { outline: 2px dashed var(--cyan); outline-offset: 1px; }
+.partecitas button.cambiada::after, .marca { content: ""; background: #ffb454; }
+.partecitas button.cambiada::after { position: absolute; left: 0; right: 0; bottom: -5px; height: 3px; }
+.marca { display: inline-block; width: 6px; height: 6px; border-radius: 50%; margin-left: 5px; vertical-align: middle; }
+button.hay { border-color: #7a5a2c; color: #ffb454; }
+.voces { align-items: center; }
+.voces > .tenue { margin-right: 6px; }
+.voces .mas-voces { min-height: 42px; color: var(--tenue); }
+.falta { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 10px 12px; background: var(--mas-alto); }
+.cambios .grupo { display: grid; gap: 4px; padding-bottom: 8px; border-bottom: 1px solid var(--linea); }
+.cambios .lugar { padding: 0; background: none; border: 0; color: var(--cyan); font-weight: 600; }
+.cambio { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: center; }
+.cambio strong { font-weight: 500; }
+.cambio small { display: block; color: var(--tenue); font-size: 12.5px; }
+.pie-cambios { position: sticky; bottom: -14px; padding: 10px 0; background: var(--fondo); }

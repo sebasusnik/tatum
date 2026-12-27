@@ -4,10 +4,10 @@
 
 import { createEffect, createRoot, createSignal } from "solid-js";
 import { aplicar, type Cambio } from "./archivo";
-import { PIEZAS, ajustesDeModulo, ajustesDeNodo, ajustesDePista, type Ajuste, type Sitio } from "./ajustables";
+import { PIEZAS, ajustesDeModulo, ajustesDeNodo, ajustesDePista, numeroDe, type Ajuste, type Sitio } from "./ajustables";
 import { aLugar, deLugar, enCurva, enParte, nodoDe, pasosDe, patronDe, sonidoDe, type Escala, type Parte } from "./cancion";
-import { cadenasDe, ponerCurva } from "./ediciones";
-import { cancion, catalogo, compas, nombre, parteDe, texto, tocando } from "./motor";
+import { alDia, cadenasDe, ponerCurva, ponerEnLaPista, quitarCurva } from "./ediciones";
+import { cambiar, cancion, catalogo, compas, nombre, parteDe, texto, tocando } from "./motor";
 import { juntar } from "./Nodo";
 import { tipoEnPalabras } from "./palabras";
 
@@ -89,10 +89,22 @@ interface Rastro {
   de: number[];
   /** Undone or done again, the knob goes back with them. */
   fue: number[];
+  /** The part had no curve of its own: back at the middle, it has none again. */
+  nueva?: boolean;
 }
 /** Whether the knobs change the voice everywhere it plays, or in this part alone. */
-const [soloParte, setSoloParte] = createSignal(false);
+const [soloParte, setSoloParte] = createSignal(true);
 export { setSoloParte, soloParte };
+/** The part a hand began in: the song may have gone on to the next before it lets go. */
+let sujeta: Parte | undefined;
+export function enLaParte<T>(q: Parte | undefined, f: () => T): T {
+  sujeta = q;
+  try {
+    return f();
+  } finally {
+    sujeta = undefined;
+  }
+}
 const LLAVE = "tatum.perillas.";
 const [rastros, setRastros] = createSignal<Readonly<Record<string, Rastro>>>({});
 // They outlive the page: the middle of a knob is the sound as it was found, not as it was last left.
@@ -130,6 +142,8 @@ function llega(m: Mueve, de: number, q: number): number {
   const v = deLugar(m.a.escala, de);
   return topado(aLugar(m.a.escala, Math.max(v, q * m.peso > 0 ? 0.004 : 0) * 8 ** (q * Math.sign(m.peso))));
 }
+/** What one part can have its own of. A filter no blow opens has nothing for a curve to move. */
+const porPartes = (m: Mueve) => m.a.sinCurva || (!!m.a.destino && !(m.a.id === "edepth" && !m.a.puesto()));
 function comoAjuste(voz: string, p: Palabra, que: string): Ajuste {
   const k = `palabra/${voz}/${p.palabra}`;
   interface Lugarcito {
@@ -141,29 +155,39 @@ function comoAjuste(voz: string, p: Palabra, que: string): Ajuste {
     de: number[];
     q: number;
     fue: number[];
+    nueva: boolean;
   }
   /** Every place that says a control: its value, and its curve in each part that has one. */
   const cosas = (): Lugarcito[] => {
     const vistos = new Map<string, number>();
     const c = cancion();
-    const aca = parteDe();
+    const aca = sujeta ?? parteDe();
     return p.mueve.flatMap((m) => {
       const cual = `${m.donde}/${m.a.id}`;
       const vez = vistos.get(cual) ?? 0;
       vistos.set(cual, vez + 1);
-      const uno = (parte: Parte | null, valores: number[]): Lugarcito => {
+      const uno = (parte: Parte | null, valores: number[], nueva = false): Lugarcito => {
         const llave = `${k}/${cual}/${vez}/${parte?.escena.nombre ?? ""}`;
         const ahora = valores.map((v) => aLugar(m.a.escala, v));
         const r = rastros()[llave];
         const q = !r ? undefined : (r.fue.findLast((x) => mismos(r.de.map((y) => llega(m, y, x)), ahora)) ?? (mismos(r.de, ahora) ? 0 : undefined));
-        return { m, llave, parte, de: q === undefined ? ahora : r.de, q: q ?? 0, fue: q === undefined ? [] : r.fue };
+        return { m, llave, parte, de: q === undefined ? ahora : r.de, q: q ?? 0, fue: q === undefined ? [] : r.fue, nueva: q === undefined ? nueva : !!r.nueva };
       };
       const fijo = m.a.fijo?.valor() ?? m.a.valor();
+      if (m.a.sinCurva) {
+        // Said on the part's own line of the voice, where it has one.
+        const enEsta = (q: Parte) => q.escena.pistas.findLast((t) => t.nombre === voz);
+        const dicho = (q: Parte) => numeroDe(enEsta(q)?.opciones.findLast((o) => o.clave === m.a.id), m.a.escala);
+        if (soloParte()) return aca && enEsta(aca) ? [uno(aca, [dicho(aca) ?? fijo], dicho(aca) === null)] : [];
+        const suyas = c.partes.filter((q, i) => dicho(q) !== null && c.partes.findIndex((x) => x.escena.nombre === q.escena.nombre) === i);
+        return [uno(null, [fijo]), ...suyas.map((q) => uno(q, [dicho(q)!]))];
+      }
       const tramos = (m.a.destino ? c.lineas.find((l) => l.destino === m.a.destino)?.tramos : undefined) ?? [];
       const suyos = tramos.filter((t) => t !== null);
       if (soloParte()) {
-        if (!aca || !m.a.destino) return [];
-        return [uno(aca, suyos.find((t) => t.parte.escena.nombre === aca.escena.nombre)?.puntos ?? [fijo, fijo])];
+        if (!aca || !porPartes(m)) return [];
+        const suya = suyos.find((t) => t.parte.escena.nombre === aca.escena.nombre);
+        return [uno(aca, suya?.puntos ?? [fijo, fijo], !suya)];
       }
       const distintos = suyos.filter((t, i) => suyos.findIndex((x) => x.parte.escena.nombre === t.parte.escena.nombre) === i);
       return [uno(null, [fijo]), ...distintos.map((t) => uno(t.parte, t.puntos))];
@@ -195,9 +219,14 @@ function comoAjuste(voz: string, p: Palabra, que: string): Ajuste {
     poner: (q0) => {
       const q = Math.abs(q0) < 0.015 ? 0 : q0;
       const nuevos: Record<string, Rastro> = {};
-      const cambios = cosas().flatMap(({ m, llave, parte, de, fue }) => {
-        nuevos[llave] = { de, fue: [...fue.filter((x) => x !== q), q].slice(-12) };
+      const cambios = cosas().flatMap(({ m, llave, parte, de, fue, nueva }) => {
+        nuevos[llave] = { de, fue: [...fue.filter((x) => x !== q), q].slice(-12), nueva };
         const valores = de.map((x) => deLugar(m.a.escala, llega(m, x, q)));
+        if (parte && m.a.sinCurva) {
+          const t = alDia(cancion(), parte).escena.pistas.findLast((x) => x.nombre === voz);
+          return t ? ponerEnLaPista(t, m.a.id, nueva && q === 0 ? null : m.a.escala.escribir(valores[0])) : [];
+        }
+        if (parte && nueva && q === 0) return quitarCurva(cancion(), m.a.destino!, parte);
         // A default no word moved stays unwritten.
         if (!parte && q === 0 && !m.a.puesto()) return [];
         return parte ? ponerCurva(cancion(), { destino: m.a.destino! }, parte, valores) : (m.a.fijo?.poner ?? m.a.poner)(valores[0]);
@@ -209,6 +238,18 @@ function comoAjuste(voz: string, p: Palabra, que: string): Ajuste {
 }
 /** Whether any word of this voice is turned. */
 export const girada = (voz: string, sonido: string): boolean => fijas(voz, sonido).some((f) => !!f.a?.id.startsWith("palabra/") && f.a.valor() !== 0);
+/** What this part has turned, taken to the whole song: the part back at its middle, and all of it turned as much. */
+export async function llevarATodo(voz: string, sonido: string): Promise<void> {
+  const giradas = fijas(voz, sonido).flatMap((f) => (f.a?.id.startsWith("palabra/") && f.a.valor() !== 0 ? [{ k: f.palabra, q: f.a.valor() }] : []));
+  const de = (k: string) => fijas(voz, sonido).find((f) => f.palabra === k)?.a;
+  const aca = parteDe();
+  const que = `${voz}: ${giradas.map((g) => g.k).join(", ")} en toda la canción`;
+  for (const { k, q } of giradas) {
+    await cambiar(que, () => enLaParte(aca, () => (setSoloParte(true), de(k)?.poner(0) ?? [])));
+    await cambiar(que, () => enLaParte(aca, () => (setSoloParte(false), de(k)?.poner(q) ?? [])));
+  }
+  setSoloParte(false);
+}
 /** The song with every word of this voice back at its middle, in this part; null when they are. */
 export function comoEra(voz: string, sonido: string): string | null {
   const giradas = fijas(voz, sonido).filter((f) => f.a?.id.startsWith("palabra/") && f.a.valor() !== 0);
@@ -224,6 +265,8 @@ export interface Fija {
   mueve: Mueve[];
   /** Where there is none: the effect that would give it one. */
   agrega: { tipo: string; escrito: string; que: string } | null;
+  /** It has what to move, but not in one part alone. */
+  soloEntera: boolean;
 }
 /** What answers a word in a voice that has nothing to. Each begins gentle, and none adds hiss. */
 const AGREGA: Record<string, Fija["agrega"]> = {
@@ -251,7 +294,8 @@ export function fijas(voz: string, sonido: string): Fija[] {
   return REGLAS.map((r): Fija => {
       const p = hay.find((x) => x.palabra === r.palabra);
       const oir = tenida && /^(golpe|largo)$/.test(r.palabra) ? sostenida : (OIR[r.palabra] ?? "");
-      return { palabra: r.palabra, menos: r.menos, mas: r.mas, oir, a: p ? comoAjuste(voz, p, oir) : null, mueve: p?.mueve ?? [], agrega: p || (r.palabra === "movimiento" && conKick) ? null : (AGREGA[r.palabra] ?? null) };
+      const soloEntera = !!p && soloParte() && !p.mueve.some((m) => porPartes(m) && !(conKick && m.a.id === "gate"));
+      return { palabra: r.palabra, menos: r.menos, mas: r.mas, oir, soloEntera, a: p && !soloEntera ? comoAjuste(voz, p, oir) : null, mueve: p?.mueve ?? [], agrega: p || (r.palabra === "movimiento" && conKick) ? null : (AGREGA[r.palabra] ?? null) };
     });
 }
 

@@ -4,14 +4,23 @@
 
 import { For, Show, createEffect, createMemo, createSignal, on } from "solid-js";
 import { aplicar } from "./archivo";
-import { comoEra, fijas, girada, setSoloParte, soloParte, variante, type Fija } from "./ayudas";
+import { comoEra, fijas, girada, llevarATodo, setSoloParte, soloParte, variante, type Fija } from "./ayudas";
 import { aLugar } from "./cancion";
 import { meterEfecto } from "./ediciones";
-import { cambiar, cancion, catalogo, estado, escuchar, objeciones, probando, probar, setAviso, setCara, soltarOidos, texto, tocando } from "./motor";
-import { llevar, manoDe, ultimo } from "./teclado";
+import { cambiar, cancion, catalogo, estado, escuchar, objeciones, parteDe, probando, probar, setAviso, setCara, soltarOidos, texto, tocando } from "./motor";
+import { llevar, manoDe, setUltimo, ultimo } from "./teclado";
 
 export function EnPalabras(p: { voz: string; sonido: string }) {
   const ocho = createMemo(() => fijas(p.voz, p.sonido));
+  const giro = createMemo(() => girada(p.voz, p.sonido));
+  /** The sound before the knobs, to hear beside the one there is. */
+  const antes = () => {
+    const t = comoEra(p.voz, p.sonido);
+    return t ? { que: "antes", texto: t } : null;
+  };
+  // What was said of another voice or another part is not true of this one.
+  const lugar = createMemo(() => `${p.voz}/${parteDe()?.k}`);
+  createEffect(on(lugar, () => setUltimo(null)));
   const [tanda, setTanda] = createSignal(1);
   const [versiones, setVersiones] = createSignal<{ que: string; texto: string }[]>([]);
   // Each is the whole song with this sound changed: after any other change they are of a song that is no more.
@@ -38,32 +47,29 @@ export function EnPalabras(p: { voz: string; sonido: string }) {
     probar(x);
     if (!tocando()) void escuchar();
   };
-  const giro = createMemo(() => girada(p.voz, p.sonido));
-  /** The sound before the knobs, to hear beside the one there is. */
-  const antes = () => {
-    const t = comoEra(p.voz, p.sonido);
-    return t ? { que: "antes", texto: t } : null;
-  };
   return (
     <section class="palabras">
       <p class="dicho" role="status">
         <Show
           when={ultimo()}
-          fallback={<span class="tenue">{tocando() ? "Girá una perilla, en el teclado o acá, y escuchá qué cambia." : estado() === "cargando" ? "Preparando el sonido." : "Apretá Escuchar y girá una perilla, en el teclado o acá."}</span>}
+          fallback={<span class="tenue">{tocando() ? "Girá una perilla, en el teclado o acá, y escuchá qué cambia." : estado() === "cargando" ? "Preparando el sonido." : "Girá una perilla, en el teclado o acá. Para oírla, apretá Escuchar."}</span>}
         >
-          {(u) => <><strong>{u().nombre}</strong> <output>{u().dice}</output> <span>{u().que}</span></>}
+          {(u) => <><strong>{u().nombre}</strong> <output>{u().dice}</output> <span>{u().que}</span>{tocando() ? "" : <span class="tenue"> En pausa: apretá Escuchar para oírlo.</span>}</>}
         </Show>
       </p>
       <div class="fila alcance" role="group" aria-label="Dónde cambian las perillas">
-        <span class="tenue">Las perillas cambian {p.voz} en</span>
-        <button class="chico" aria-pressed={!soloParte()} onClick={() => setSoloParte(false)}>toda la canción</button>
-        <button class="chico" aria-pressed={soloParte()} onClick={() => setSoloParte(true)}>solo esta parte</button>
+        <span>Las perillas cambian {p.voz}</span>
+        <button class="chico" aria-pressed={!soloParte()} onClick={() => setSoloParte(false)}>en toda la canción</button>
+        <button class="chico" aria-pressed={soloParte()} onClick={() => setSoloParte(true)}>solo en {parteDe()?.escena.nombre}</button>
+        <Show when={soloParte() && giro()}>
+          <button class="chico" onClick={() => void llevarATodo(p.voz, p.sonido).then(soltarOidos)}>Llevar lo girado a toda la canción</button>
+        </Show>
       </div>
       <div class="perillas">
         <For each={ocho()}>{(f, i) => <Perilla n={i() + 1} f={f} voz={p.voz} />}</For>
       </div>
       <div class="fila">
-        <Show when={giro() || probando()?.que === "antes"} fallback={<span class="tenue">Lo que gires se guarda solo, y siempre podés volver.</span>}>
+        <Show when={giro() || probando()?.que === "antes"} >
           <button aria-pressed={probando()?.que === "antes"} onClick={() => oir(probando()?.que === "antes" ? null : antes())}>
             {probando()?.que === "antes" ? "Escuchar como está ahora" : "Escuchar como era antes"}
           </button>
@@ -115,14 +121,14 @@ function Perilla(p: { n: number; f: Fija; voz: string }) {
   let toma: { y: number; x: number; q: number } | null = null;
   const ir = (q: number) => p.f.a && llevar(p.f.a, p.voz, Math.max(0, Math.min(1, q)));
   return (
-    <div class="perilla" classList={{ viva: !!p.f.a && manoDe(p.f.a) !== undefined, nada: !p.f.a && !p.f.agrega }}>
+    <div class="perilla" title={p.f.oir} classList={{ viva: !!p.f.a && manoDe(p.f.a) !== undefined, nada: !p.f.a && !p.f.agrega }}>
       <span class="numero">{p.n}</span>
       <strong>{p.f.palabra}</strong>
       <Show when={p.f.a} fallback={
-        <Show when={p.f.agrega} fallback={<p class="tenue">Esta voz no tiene qué mover con esta palabra.</p>}>
+        <Show when={p.f.agrega} fallback={<p class="tenue">{p.f.soloEntera ? "Esto solo se puede cambiar en toda la canción." : "Esta voz no tiene qué mover."}</p>}>
           {(x) => (
             <>
-              <p class="tenue">Esta voz no tiene con qué. Le puedo sumar {x().que}: cambia un poco el sonido, y lo podés deshacer.</p>
+              <p class="tenue">No tiene. Le puedo sumar {x().que}, en toda la canción.</p>
               <button onClick={() => {
                 const y = x();
                 void cambiar(`${p.voz}: agregar ${y.que}`, () => meterEfecto(cancion(), catalogo(), p.voz, 999, y.tipo, y.escrito));
@@ -138,10 +144,7 @@ function Perilla(p: { n: number; f: Fija; voz: string }) {
             toma = { x: e.clientX, y: e.clientY, q: lugar() };
           }}
           onPointerMove={(e) => toma && ir(toma.q + (e.clientX - toma.x + toma.y - e.clientY) / (e.shiftKey ? 900 : 200))}
-          onPointerUp={() => {
-            toma = null;
-            if (!tocando()) void escuchar();
-          }}
+          onPointerUp={() => (toma = null)}
           onPointerCancel={() => (toma = null)}
           onDblClick={() => ir(0.5)}
           onKeyDown={(e) => {
@@ -159,7 +162,6 @@ function Perilla(p: { n: number; f: Fija; voz: string }) {
           <output>{p.f.a!.escala.decir(v())}</output>
         </div>
         <div class="puntas"><span>{p.f.menos}</span><span>{p.f.mas}</span></div>
-        <p class="tenue">{p.f.oir}</p>
         <Show when={p.f.mueve.length}>
           <details>
             <summary>Qué mueve</summary>

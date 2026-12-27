@@ -2,7 +2,7 @@
 // that plays it. The text is the only truth; the screen reads it and every
 // change is a change to it, taken by the engine or not at all.
 
-import { batch, createMemo, createRoot, createSignal } from "solid-js";
+import { batch, createEffect, createMemo, createRoot, createSignal, untrack } from "solid-js";
 import { Tatum, type Answer, type Catalog, type Position } from "@tatum/engine";
 import { aplicar, type Cambio } from "./archivo";
 import { entender, type Parte } from "./cancion";
@@ -170,12 +170,36 @@ export async function tocar(desde = Math.floor(cabezal())): Promise<void> {
   await motor.start();
   setTocando(true);
 }
-/** Play what is looked at: inside a voice, its part round and round; else from where one is. */
+/** Whether a voice is heard with its part round and round, or as the song goes on. */
+const [repite, setRepite] = createSignal(true);
+export { repite };
+/** The part that sounds now. */
+export const suena = (): Parte | undefined => (tocando() ? cancion().partes.findLast((p) => p.desde <= compas()) : undefined);
+export function repetir(si: boolean): void {
+  setRepite(si);
+  const q = parteDe();
+  if (tocando()) darVueltas(si && q ? [q.desde, q.desde + q.compases] : null);
+}
+/** To another part, because one asked for it: at the next bar if it plays, and there it stays put if it does not. */
+export function elegirParte(q: Parte): void {
+  mirar({ parte: q.k, nodo: null });
+  if (!tocando()) {
+    setPosicion(null);
+    return void setCabezal(q.desde);
+  }
+  if (vuelta()) {
+    setVuelta([q.desde, q.desde + q.compases]);
+    void motor?.loop(q.desde, q.desde + q.compases);
+  }
+  if (suena()?.k !== q.k) irA(q.desde, true);
+}
+/** Play what is looked at: inside a voice, its part; else from where one is. */
 export function escuchar(): Promise<void> {
   const q = parteDe();
   if (foco().adentro && foco().voz && q) {
-    darVueltas([q.desde, q.desde + q.compases]);
-    return tocar(q.desde);
+    const hasta = q.desde + q.compases;
+    setVuelta(repite() ? [q.desde, hasta] : null);
+    return tocar(cabezal() >= q.desde && cabezal() < hasta ? Math.floor(cabezal()) : q.desde);
   }
   return tocar();
 }
@@ -230,6 +254,32 @@ export function nota(voz: string, midi: number, fuerza: number): void {
     }
     void motor.note(voz, midi, fuerza);
   }).catch(() => {});
+}
+/** Where one began: what the list of changes is told against. */
+const [textoPartida, setTextoPartida] = createSignal<string | null>(null);
+export const partida = createRoot(() => createMemo(() => (textoPartida() === null ? null : entender(textoPartida()!, catalogo()))));
+const PARTIDA = "tatum.partida.";
+/** The mark put by hand, else the first version kept, else the song as it was opened. */
+async function buscarPartida(n: string, t: string): Promise<void> {
+  setTextoPartida(null);
+  let base = t;
+  try {
+    const viejas = await api<{ cual: string }[]>(`versiones?nombre=${encodeURIComponent(n)}`);
+    const marca = localStorage.getItem(PARTIDA + n);
+    const cual = viejas.find((v) => v.cual === marca)?.cual ?? viejas.at(-1)?.cual;
+    if (cual) base = (await api<{ texto: string }>(`version?nombre=${encodeURIComponent(n)}&cual=${cual}`)).texto;
+  } catch {
+    // Told against the song as it was opened.
+  }
+  if (nombre() === n) setTextoPartida(base);
+}
+export async function empezarDesdeAca(): Promise<void> {
+  await guardar(true);
+  if (guardado() !== "si") return;
+  const n = nombre();
+  const [ultima] = await api<{ cual: string }[]>(`versiones?nombre=${encodeURIComponent(n)}`);
+  if (ultima) localStorage.setItem(PARTIDA + n, ultima.cual);
+  setTextoPartida(texto());
 }
 /** The bar the engine stands at with the keys heard; null when it must be told again. */
 let parado: number | null = null;
@@ -523,6 +573,7 @@ async function abrirAhora(n: string, deEjemplo: boolean): Promise<void> {
   });
   huellaEnDisco = r.huella;
   recordar(n, deEjemplo);
+  void buscarPartida(propio, r.texto);
   if (motor) {
     void motor.loop();
     await mandar(r.texto);
@@ -568,10 +619,15 @@ export { setCara };
 export const cara = (): Cara => (foco().nodo && foco().voz !== null ? "dentro" : caraPuesta());
 const [foco, setFocoSenal] = createSignal<Foco>({ parte: null, voz: null, adentro: false, nodo: null });
 export { foco };
+// Inside a voice one sees the part one hears.
+createRoot(() => {
+  const k = createMemo(() => suena()?.k ?? null);
+  createEffect(() => k() !== null && untrack(() => foco().adentro && foco().parte !== k() && mirar({ parte: k() })));
+});
 export const mirar = (f: Partial<Foco>) => setFocoSenal({ ...foco(), ...f });
 export const parteElegida = (): Parte | null => cancion().partes.find((p) => p.k === foco().parte) ?? null;
 /** The part being worked on: the chosen one, else the one that sounds. */
 export const parteDe = (): Parte | undefined =>
-  parteElegida() ?? cancion().partes.findLast((p) => p.desde <= compas()) ?? cancion().partes[0];
+  (foco().adentro ? suena() : undefined) ?? parteElegida() ?? cancion().partes.findLast((p) => p.desde <= compas()) ?? cancion().partes[0];
 
 if (import.meta.env.DEV) Object.assign(window, { estudio: { catalogo, cambiar, texto, cancion, foco, mirar, relieve, compas, tocando, elMotor, guardado } });

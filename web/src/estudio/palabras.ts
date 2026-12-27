@@ -2,7 +2,7 @@
 // word here goes by its own name: nothing is hidden for lack of one.
 
 const PALABRAS: Record<string, string> = {
-  cutoff: "filtro: por dónde corta", resonance: "filtro: silbido", cutoff_env: "filtro: mordida", edepth: "filtro: mordida",
+  scale: "escala", swing: "balanceo", cutoff: "filtro: por dónde corta", resonance: "filtro: silbido", cutoff_env: "filtro: mordida", edepth: "filtro: mordida",
   decay: "largo", attack: "entrada", release: "cola", sustain: "sostén", hold: "aguante", glide: "deslizar entre notas",
   osc1_wave: "onda 1", osc2_wave: "onda 2", osc3_wave: "onda 3", osc2_pitch: "afinación de la onda 2", osc3_pitch: "afinación de la onda 3",
   lfo_depth: "vaivén: cuánto", lfo_rate: "vaivén: velocidad", lfo_target: "vaivén: qué mueve", lfo_waveform: "vaivén: forma", lfo_sync: "vaivén: a tempo",

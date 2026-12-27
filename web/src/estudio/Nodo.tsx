@@ -108,7 +108,7 @@ export function Control(p: { a: Ajuste; sitio: Sitio | null; titulo: string }) {
           </Show>
         </div>
       </Show>
-      <Show when={!p.a.opciones && (p.a.destino || (p.sitio && puedeMoverse(p.sitio, p.a.id)))}>
+      <Show when={!p.a.opciones && !p.a.sinCurva && (p.a.destino || (p.sitio && puedeMoverse(p.sitio, p.a.id)))}>
         <button
           class="onda"
           aria-pressed={!!p.a.curva()}

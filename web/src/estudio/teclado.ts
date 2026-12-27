@@ -6,10 +6,10 @@
 import { createEffect, createMemo, createRoot, createSignal, on } from "solid-js";
 import { seguir } from "../designer/perillas.ts";
 import { aMano, ajustesDeModulo, ajustesDeNodo, ajustesDePista, ajustesGenerales, type Ajuste } from "./ajustables";
-import { SALIDA, aLugar, deLugar, enCurva, enParte, pasosDe, patronDe, pistaDe } from "./cancion";
+import { SALIDA, aLugar, deLugar, enCurva, enParte, pasosDe, patronDe, pistaDe, type Parte } from "./cancion";
 import { ajustar, ponerCurva, ponerPasos } from "./ediciones";
-import { fijas, volumenDe } from "./ayudas";
-import { callar, cambiar, cancion, cara, compas, escalera, escuchar, estado, foco, irA, nota, parteDe, setAviso, soltarOidos, texto, tocando } from "./motor";
+import { enLaParte, fijas, volumenDe } from "./ayudas";
+import { callar, calladas, elegirParte, cambiar, cancion, cara, compas, escalera, escuchar, estado, foco, irA, nota, parteDe, setAviso, soltarOidos, texto, tocando } from "./motor";
 import { comoGrado, enEscala, eventos, nombreNota, aPasos, type Nota } from "./notas";
 
 const PERILLAS = [74, 71, 76, 77, 93, 18, 19, 16, 17];
@@ -67,14 +67,14 @@ export const vocesDeFaders = createRoot(() => createMemo(() => [...new Set(parte
 // ── A knob or a fader ───────────────────────────────────────────────
 
 const metal = new Map<number, number>();
+/** The part each hand began in. */
+const enQue = new Map<string, Parte | undefined>();
 const quietos = new Map<string, ReturnType<typeof setTimeout>>();
 
 function girar(a: Ajuste, titulo: string, antes: number | undefined, ahora: number): void {
   const k = clave(a);
   const v = manos()[k] ?? a.valor();
   llevar(a, titulo, seguir(aLugar(a.escala, v) * 127, antes, ahora) / 127);
-  // A knob turned in silence says nothing: what it moves is played.
-  if (!tocando() && estado() !== "cargando" && foco().adentro) void escuchar();
 }
 /** A value taken by a hand, on the keyboard or on the screen: heard now, written when it rests. */
 export function llevar(a: Ajuste, titulo: string, lugar: number): void {
@@ -84,8 +84,9 @@ export function llevar(a: Ajuste, titulo: string, lugar: number): void {
   setManos({ ...manos(), [k]: nuevo });
   a.oir(nuevo);
   clearTimeout(quietos.get(k));
+  if (!enQue.has(k)) enQue.set(k, parteDe());
   if (grabando() && tocando()) {
-    const van = a.destino ? [[a, nuevo] as const] : (a.varios?.(nuevo) ?? []).filter(([x]) => x.destino);
+    const van = a.destino && !a.sinCurva ? [[a, nuevo] as const] : (a.varios?.(nuevo) ?? []).filter(([x]) => x.destino && !x.sinCurva);
     if (van.length) {
       movidas.set(k, a.nombre);
       return van.forEach(([x, y]) => muestrear(x, y));
@@ -97,7 +98,9 @@ export function llevar(a: Ajuste, titulo: string, lugar: number): void {
     setTimeout(() => {
       const fin = manos()[k];
       if (fin === undefined) return;
-      void cambiar(`${titulo}: ${a.nombre}`, () => a.poner(fin)).then(() => {
+      const q = enQue.get(k);
+      enQue.delete(k);
+      void cambiar(`${titulo}: ${a.nombre}`, () => enLaParte(q, () => a.poner(fin))).then(() => {
         soltarMano(k);
         soltarOidos();
       });
@@ -308,10 +311,14 @@ function pad(n: number): void {
   const i = n - 36;
   if (i >= 0 && i < 8) {
     const v = vocesDeFaders()[i];
-    if (v) void callar(v);
+    if (!v) return;
+    setUltimo({ nombre: `Pad ${i + 1}`, dice: v, que: calladas().has(v) ? "Vuelve a sonar." : "Callada: tocá el mismo pad y vuelve." });
+    void callar(v);
   } else if (i >= 8 && i < 16) {
     const s = cancion().secciones[i - 8];
-    if (s) irA(s.desde, true);
+    if (!s) return;
+    setUltimo({ nombre: `Pad ${i + 1}`, dice: s.nombre, que: "La canción va a esa parte." });
+    elegirParte(s.partes[0]);
   }
 }
 

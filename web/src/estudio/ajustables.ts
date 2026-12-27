@@ -9,7 +9,7 @@ import {
   sonidoDe, valorDe, type Escala, type Lugar, enParte,
 } from "./cancion";
 import { cadenasDe, desplegar, nombrarNodo, ponerArg, ponerCurva, ponerEnPista, ponerOpcion, ponerPalabra, decirEn, dichoEn } from "./ediciones";
-import { leer } from "./archivo";
+import { leer, type Opcion } from "./archivo";
 import { cambiar, cancion, catalogo, compas, oir, parteDe } from "./motor";
 import { decirDestino, palabra } from "./palabras";
 
@@ -26,6 +26,8 @@ export interface Ajuste {
   /** The line that moves it in this part, if there is one. */
   curva: () => Lugar | null;
   destino: string | null;
+  /** Heard under the hand, but the engine takes no curve of it: a part says it on its own line of the voice. */
+  sinCurva?: boolean;
   /** What it is where no curve moves it. */
   fijo?: { valor: () => number; poner: (v: number) => Cambio[] };
   /** One that moves several at once: where it puts each. */
@@ -148,7 +150,11 @@ export function ajustesDeNodo(s: Sitio): Ajuste[] {
   }
   // A pulse is the only wave with a width.
   const sobra = (a: CatalogArg) => a.name === "width" && /osc$/.test(def.name) && !palabras().includes("pulse");
-  for (const a of argsDe(def, s.tipo === "cadena" && def.in_chains)) if (!sobra(a)) out.push(deArg(s, a, ahora));
+  for (const a of argsDe(def, s.tipo === "cadena" && def.in_chains)) {
+    // The band filter has no way to turn into another: the engine refuses the two together.
+    if (a.name === "morph" && palabras().some((w) => /^(bandpass|bp)$/.test(w))) continue;
+    if (!sobra(a)) out.push(deArg(s, a, ahora));
+  }
   return out;
 }
 function deArg(s: Sitio, a: CatalogArg, ahora: () => Nodo): Ajuste {
@@ -312,24 +318,25 @@ function empuja(voz: string): Ajuste[] {
 export function ajustesDePista(voz: string): Ajuste[] {
   return [...deLaPista(voz), ...empuja(voz)];
 }
+/** An option's number, sign and unit read. */
+export function numeroDe(o: Opcion | undefined, e: Escala): number | null {
+  const m = /^(-?)([\d.]+)([a-z%]*)$/i.exec((o?.valores ?? []).filter((v, i) => i < 2 || v.k === "n").map((v) => v.t).slice(0, o?.valores[0]?.t === "-" ? 2 : 1).join(""));
+  const n = m ? e.leer(Number(m[2]) * (m[1] ? -1 : 1), m[3].toLowerCase()) : NaN;
+  return Number.isFinite(n) ? n : null;
+}
 function deLaPista(voz: string): Ajuste[] {
   return Object.entries(DE_PISTA).map(([clave, d]) => {
     const o = () => pistaDe(cancion(), voz)?.opciones.findLast((x) => x.clave === clave);
-    return numerico({
+    const a = numerico({
       id: clave, que: d.escala.que, escala: d.escala, destino: /^(level|pan|reverb_send|delay_send)$/.test(clave) ? `${voz}.${clave}` : null,
-      escrita: () => {
-        const v = o()?.valores;
-        if (!v?.length) return d.defecto;
-        const menos = v[0].t === "-";
-        const n = Number(v[menos ? 1 : 0]?.t);
-        return Number.isFinite(n) ? (menos ? -n : n) : d.defecto;
-      },
+      escrita: () => numeroDe(o(), d.escala) ?? d.defecto,
       puesto: () => !!o(),
       escribir: (v) => {
         const resto = clave === "sidechain" ? (/\s(from=.*)$/.exec(cancion().a.texto.slice(o()?.i ?? 0, o()?.f ?? 0))?.[1] ?? "") : "";
         return ponerEnPista(cancion(), voz, clave, d.escala.escribir(v) + (resto && ` ${resto}`));
       },
     });
+    return { ...a, sinCurva: clave !== "level" };
   });
 }
 

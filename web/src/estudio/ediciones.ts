@@ -2,7 +2,7 @@
 // which characters it replaces, and the engine is the one that takes them.
 
 import type { Catalog } from "@tatum/engine";
-import { aplicar, leer, numero, type Archivo, type Cable, type Cambio, type Nodo, type Opcion, type Tramo } from "./archivo.ts";
+import { aplicar, leer, numero, type Archivo, type Cable, type Cambio, type Nodo, type Opcion, type Tramo, type Pista } from "./archivo.ts";
 import { argDe, enCurva, escalaDeArg, escrito, nodoDe, plano, type Cancion, type Linea, type Parte } from "./cancion.ts";
 
 const en = (t: Tramo, por: string): Cambio => ({ i: t.i, f: t.f, por });
@@ -62,7 +62,7 @@ export function quitarCurva(c: Cancion, destino: string, parte: Parte): Cambio[]
 }
 
 /** A new line in a block, after `tras` or first. */
-function meterEnBloque(texto: string, dentro: Tramo, linea: string, tras?: Tramo): Cambio {
+export function meterEnBloque(texto: string, dentro: Tramo, linea: string, tras?: Tramo): Cambio {
   if (tras) {
     let f = tras.f;
     while (f < texto.length && texto[f] !== "\n" && f < dentro.f) f++;
@@ -73,7 +73,7 @@ function meterEnBloque(texto: string, dentro: Tramo, linea: string, tras?: Tramo
   return { i: dentro.i, f: dentro.i, por: `\n  ${linea}\n ` };
 }
 /** A span with the rest of its line, when it is alone on it. */
-function lineaEntera(texto: string, t: Tramo): Cambio {
+export function lineaEntera(texto: string, t: Tramo): Cambio {
   const i = texto.lastIndexOf("\n", t.i - 1) + 1;
   let f = texto.indexOf("\n", t.f);
   if (f < 0) f = texto.length;
@@ -212,8 +212,12 @@ export function ponerOpcion(texto: string, bloque: { dentro: Tramo }, opciones: 
 /** A track's option goes before its chain, on the line it opens with. */
 export function ponerEnPista(c: Cancion, voz: string, clave: string, valor: string): Cambio[] {
   const t = c.a.pistas.findLast((x) => x.nombre === voz);
-  if (!t) return [];
+  return t ? ponerEnLaPista(t, clave, valor) : [];
+}
+/** The same on any track: the song's, or a part's own line of it. Null takes the option out. */
+export function ponerEnLaPista(t: Pista, clave: string, valor: string | null): Cambio[] {
   const o = t.opciones.findLast((x) => x.clave === clave);
+  if (valor === null) return o ? [{ i: o.i - 1, f: o.f, por: "" }] : [];
   if (o?.valores.length) return [{ i: o.valores[0].i, f: o.valores.at(-1)!.f, por: valor }];
   const f = Math.max(t.usa?.f ?? 0, t.cambios?.f ?? 0, t.toca.at(-1)?.f ?? t.dentro.i);
   return [{ i: f, f, por: ` ${clave} ${valor}` }];
