@@ -183,6 +183,10 @@ function Arriba() {
         <span class="malo">El motor no arrancó: {falla()}</span>
       </Show>
       <Show when={aviso()}>{(a) => <span role="status" classList={{ malo: a().malo }} class="aviso" title={a().t}>{a().t}</span>}</Show>
+      {/* Undo knows this visit only: what is left from before is said, not hidden behind a grey button. */}
+      <Show when={!pasados().length && cuantos() > 0}>
+        <button title="Deshacer llega hasta que se abrió la página. Lo anterior está en esta lista." onClick={() => setViendoCambios(true)}>{cuantos() === 1 ? "Queda 1 cambio de antes" : `Quedan ${cuantos()} cambios de antes`}</button>
+      </Show>
       <button disabled={!pasados().length} title={pasados().at(-1)?.que} onClick={deshacer}>Deshacer</button>
       <button disabled={!futuros().length} title={futuros().at(-1)?.que} onClick={rehacer}>Rehacer</button>
       <span class="tenue guardado">{guardado() === "no" ? "Sin guardar" : guardado() === "guardando" ? "Guardando" : ejemplo() ? "Ejemplo" : "Guardado"}</span>

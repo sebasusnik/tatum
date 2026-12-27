@@ -472,6 +472,27 @@ function anotarGuardado(): void {
   clearTimeout(porGuardar);
   porGuardar = setTimeout(() => void guardar(), 900);
 }
+const PENDIENTE = "tatum.pendiente";
+/** What a page that closes had yet to write: too long to send while it goes, so it is left for the next to open. */
+addEventListener("pagehide", () => {
+  if (guardado() === "si" || !nombre() || ejemplo()) return;
+  try {
+    localStorage.setItem(PENDIENTE, JSON.stringify({ n: nombre(), texto: texto(), antes: huellaEnDisco }));
+  } catch {
+    // No room: the last second is lost.
+  }
+});
+/** It, if the file is still the one it was a change of. */
+function recogerPendiente(n: string, huella: string): string | null {
+  try {
+    const p = JSON.parse(localStorage.getItem(PENDIENTE) ?? "null") as { n: string; texto: string; antes: string } | null;
+    if (p?.n !== n) return null;
+    localStorage.removeItem(PENDIENTE);
+    return p.antes === huella ? p.texto : null;
+  } catch {
+    return null;
+  }
+}
 let guardando: Promise<unknown> = Promise.resolve();
 /** One at a time: each is refused unless it knows what the one before left on disk. */
 export function guardar(version = false): Promise<void> {
@@ -577,6 +598,11 @@ async function abrirAhora(n: string, deEjemplo: boolean): Promise<void> {
   if (motor) {
     void motor.loop();
     await mandar(r.texto);
+  }
+  const quedo = deEjemplo ? null : recogerPendiente(propio, r.huella);
+  if (quedo !== null && quedo !== r.texto) {
+    setPasados([{ que: "lo último antes de recargar", antes: r.texto, despues: quedo }]);
+    return poner(quedo);
   }
   void medir();
 }
