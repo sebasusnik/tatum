@@ -26,6 +26,10 @@ export interface Ajuste {
   /** The line that moves it in this part, if there is one. */
   curva: () => Lugar | null;
   destino: string | null;
+  /** What it is where no curve moves it. */
+  fijo?: { valor: () => number; poner: (v: number) => Cambio[] };
+  /** One that moves several at once: where it puts each. */
+  varios?: (v: number) => [Ajuste, number][];
   /** The words it takes, when it is not a number. */
   opciones: string[] | null;
   elegida: () => string;
@@ -57,6 +61,7 @@ function numerico(p: {
     id: p.id, nombre: p.nombre ?? palabra(p.id), que: p.que, escala: p.escala, destino: p.destino, curva, valor, puesto: p.puesto,
     real: () => a(valor()), deReal: p.param ? deReal(p.param) : (r) => r,
     opciones: null, elegida: () => "", elegir: () => {},
+    fijo: { valor: p.escrita, poner: p.escribir },
     oir: (v) => p.destino && oir(p.destino, v),
     poner: (v) => {
       const l = curva();
@@ -210,11 +215,20 @@ export function ajustesDeModulo(sonido: string, pieza: string): Ajuste[] {
       const x = sonidoDe(cancion(), sonido);
       return x?.clase === "modulo" ? x : m;
     };
-    const opcion = () => mod().ajustes.findLast((o) => o.clave === p.name);
+    // `op0_envelope a d s r` says four at once, and is the one the engine hears where it is written.
+    const [, op, trozo] = /^(op\d)_(attack|decay|sustain|release)$/.exec(p.name) ?? [];
+    const junta = () => {
+      const o = op ? mod().ajustes.findLast((x) => x.clave === `${op}_envelope`) : undefined;
+      return o?.valores.length === 4 ? o.valores[["attack", "decay", "sustain", "release"].indexOf(trozo)] : undefined;
+    };
+    const opcion = () => junta() ?? mod().ajustes.findLast((o) => o.clave === p.name);
     const escala = escalaDeModulo(p);
     const nombre = /^op\d_/.test(p.name) ? palabra(p.name).replace(/^operador \d: /, "") : palabra(p.name).replace(/^[^:]+: (?=.)/, (x) => (cuales && PIEZAS[m.tipo].length > 1 && !/^vibrato/.test(p.name) ? "" : x));
     const texto = () => {
-      const o = opcion();
+      const j = junta();
+      // Its times are in seconds where they are bare.
+      if (j) return trozo !== "sustain" && /^[\d.]+$/.test(j.t) ? `${j.t}s` : j.t;
+      const o = mod().ajustes.findLast((x) => x.clave === p.name);
       return o?.valores.length ? cancion().a.texto.slice(o.valores[0].i, o.valores.at(-1)!.f) : "";
     };
     const escribir = (t: string) => ponerOpcion(cancion().a.texto, mod(), mod().ajustes, p.name, t);
@@ -231,7 +245,11 @@ export function ajustesDeModulo(sonido: string, pieza: string): Ajuste[] {
         return v ? escala.leer(Number(v[1]), v[2].toLowerCase()) : p.default;
       },
       puesto: () => !!opcion(),
-      escribir: (v) => escribir(escala.escribir(v)),
+      escribir: (v) => {
+        const j = junta();
+        if (!j) return escribir(escala.escribir(v));
+        return [{ i: j.i, f: j.f, por: trozo === "sustain" ? escala.escribir(v) : String(Number((aReal(p)(v) / 1000).toPrecision(4))) }];
+      },
     });
   });
 }

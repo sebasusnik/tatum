@@ -6,9 +6,10 @@
 import { createEffect, createMemo, createRoot, createSignal, on } from "solid-js";
 import { seguir } from "../designer/perillas.ts";
 import { aMano, ajustesDeModulo, ajustesDeNodo, ajustesDePista, ajustesGenerales, type Ajuste } from "./ajustables";
-import { SALIDA, aLugar, deLugar, enCurva, enParte, pasosDe, patronDe } from "./cancion";
+import { SALIDA, aLugar, deLugar, enCurva, enParte, pasosDe, patronDe, pistaDe } from "./cancion";
 import { ajustar, ponerCurva, ponerPasos } from "./ediciones";
-import { callar, cambiar, cancion, compas, escalera, foco, irA, nota, parteDe, setAviso, soltarOidos, tocando } from "./motor";
+import { fijas, volumenDe } from "./ayudas";
+import { callar, cambiar, cancion, cara, compas, escalera, escuchar, estado, foco, irA, nota, parteDe, setAviso, soltarOidos, texto, tocando } from "./motor";
 import { comoGrado, enEscala, eventos, nombreNota, aPasos, type Nota } from "./notas";
 
 const PERILLAS = [74, 71, 76, 77, 93, 18, 19, 16, 17];
@@ -26,6 +27,9 @@ const aprendidos = leerMapa();
 const [teclado, setTeclado] = createSignal<string | null>(null);
 /** A control that moved and is nobody's yet. */
 const [nuevoCc, setNuevoCc] = createSignal<number | null>(null);
+/** What the hand did last, said in words. */
+const [ultimo, setUltimo] = createSignal<{ nombre: string; dice: string; que: string } | null>(null);
+export { setUltimo, ultimo };
 const [apretadas, setApretadas] = createSignal<ReadonlySet<number>>(new Set());
 const [grabando, setGrabando] = createSignal(false);
 const [manos, setManos] = createSignal<Readonly<Record<string, number>>>({});
@@ -37,7 +41,7 @@ export const manoDe = (a: Ajuste): number | undefined => manos()[clave(a)];
 
 /** What the nine knobs are now, and from what they come. */
 export const perillas = createRoot(() =>
-  createMemo((): { de: string; hay: Ajuste[] } => {
+  createMemo((): { de: string; hay: (Ajuste | null)[] } => {
     const f = foco();
     const [t, a, b] = (f.nodo ?? "").split("/");
     const num = (x: Ajuste[]) => x.filter((y) => !y.opciones).slice(0, 9);
@@ -45,11 +49,18 @@ export const perillas = createRoot(() =>
     if (t === "e") return { de: b, hay: num(ajustesDeNodo({ tipo: "cadena", dueno: a, alias: b })) };
     if (t === "m") return { de: b, hay: num(ajustesDeModulo(a, b)) };
     if (!f.voz) return { de: "", hay: [] };
-    if (f.voz === SALIDA) return { de: "la sala", hay: num(ajustesGenerales("La sala de la canción")) };
+    // The whole song's settings are taken only when they are asked for.
+    if (t === "g") return { de: a, hay: num(ajustesGenerales(a)) };
+    if (f.voz === SALIDA) return { de: "", hay: [] };
     if (f.nodo === "mezcla") return { de: `mezcla de ${f.voz}`, hay: num(ajustesDePista(f.voz)) };
+    if (f.adentro && cara() !== "dentro") return { de: f.voz, hay: fijas(f.voz, sonidoDeVoz(f.voz)).map((x) => x.a) };
     return { de: f.voz, hay: num(aMano(f.voz)) };
   }),
 );
+export function sonidoDeVoz(voz: string): string {
+  const q = parteDe();
+  return (q && enParte(q, voz)?.usa?.t) ?? pistaDe(cancion(), voz)?.usa?.t ?? "";
+}
 /** The voices of this part, one a fader. */
 export const vocesDeFaders = createRoot(() => createMemo(() => [...new Set(parteDe()?.escena.pistas.map((t) => t.nombre) ?? [])].slice(0, 9)));
 
@@ -61,12 +72,26 @@ const quietos = new Map<string, ReturnType<typeof setTimeout>>();
 function girar(a: Ajuste, titulo: string, antes: number | undefined, ahora: number): void {
   const k = clave(a);
   const v = manos()[k] ?? a.valor();
-  const q = seguir(aLugar(a.escala, v) * 127, antes, ahora) / 127;
-  const nuevo = deLugar(a.escala, q);
+  llevar(a, titulo, seguir(aLugar(a.escala, v) * 127, antes, ahora) / 127);
+  // A knob turned in silence says nothing: what it moves is played.
+  if (!tocando() && estado() !== "cargando" && foco().adentro) void escuchar();
+}
+/** A value taken by a hand, on the keyboard or on the screen: heard now, written when it rests. */
+export function llevar(a: Ajuste, titulo: string, lugar: number): void {
+  const k = clave(a);
+  const nuevo = deLugar(a.escala, lugar);
+  setUltimo({ nombre: a.nombre, dice: a.escala.decir(nuevo), que: a.que });
   setManos({ ...manos(), [k]: nuevo });
   a.oir(nuevo);
   clearTimeout(quietos.get(k));
-  if (grabando() && tocando() && a.destino) return muestrear(a, nuevo);
+  if (grabando() && tocando()) {
+    const van = a.destino ? [[a, nuevo] as const] : (a.varios?.(nuevo) ?? []).filter(([x]) => x.destino);
+    if (van.length) {
+      movidas.set(k, a.nombre);
+      return van.forEach(([x, y]) => muestrear(x, y));
+    }
+    setAviso({ t: `${a.nombre} no puede quedar como movimiento en esta voz: queda fijo donde lo dejes` });
+  }
   quietos.set(
     k,
     setTimeout(() => {
@@ -94,13 +119,14 @@ function control(cc: number, valor: number): void {
   }
   if (donde.fader) {
     const v = vocesDeFaders()[donde.i];
-    const a = v && ajustesDePista(v).find((x) => x.id === "level");
+    const a = v && volumenDe(v, sonidoDeVoz(v));
     if (a) girar(a, v, antes, valor);
     return;
   }
   const { de, hay } = perillas();
-  if (hay[donde.i]) girar(hay[donde.i], de, antes, valor);
-  else setAviso({ t: foco().voz ? "Esa perilla está libre acá" : "Tocá una voz: las perillas la toman" });
+  const a = hay[donde.i];
+  if (a) girar(a, de, antes, valor);
+  else setUltimo({ nombre: `Perilla ${donde.i + 1}`, dice: "", que: foco().voz === SALIDA ? "En la mesa las perillas están sueltas. Los faders mueven el nivel de cada voz." : foco().voz ? "Acá no mueve nada: esta voz no tiene eso." : "Elegí una voz y las perillas la toman." });
 }
 export function aprender(l: Lugar | null): void {
   const cc = nuevoCc();
@@ -124,6 +150,13 @@ interface Toma {
   ultimo?: [number, number];
 }
 const tomas = new Map<string, Toma>();
+/** The knobs turned while recording, by the name one saw. */
+const movidas = new Map<string, string>();
+let notasGrabadas = 0;
+let antesDeGrabar: string | null = null;
+/** What the last recording left, while nothing has changed since. */
+const [grabado, setGrabado] = createSignal<{ que: string; antes: string; despues: string } | null>(null);
+export { grabado };
 function muestrear(a: Ajuste, v: number): void {
   const b = compas();
   const t = tomas.get(clave(a)) ?? { a, p: [] };
@@ -166,6 +199,7 @@ async function escribirTomas(): Promise<void> {
     });
     soltarMano(clave(a));
   }
+  for (const k of movidas.keys()) soltarMano(k);
   soltarOidos();
 }
 
@@ -190,6 +224,8 @@ export function apretar(tecla: number, fuerza: number): void {
   sonando.set(tecla, { voz, midi, desde: compas() });
   setApretadas(new Set([...sonando.values()].map((x) => x.midi)));
   nota(voz, midi, fuerza);
+  setUltimo({ nombre: `Tecla ${nombreNota(midi)}`, dice: "", que: `Suena ${voz}.` });
+  if (grabando() && tocando()) notasGrabadas++;
   if (grabando() && tocando()) void anotar(voz, midi, fuerza / 127, compas(), tambor);
 }
 export function soltar(tecla: number): void {
@@ -239,8 +275,30 @@ function conNotas(nombre: string, carril: number, f: (ns: Nota[]) => Nota[]) {
 }
 
 export async function grabar(si: boolean): Promise<void> {
-  setGrabando(si);
-  if (!si) await escribirTomas();
+  if (si) {
+    antesDeGrabar = texto();
+    notasGrabadas = 0;
+    movidas.clear();
+    setGrabado(null);
+    setGrabando(true);
+    if (!tocando()) await escuchar();
+    return;
+  }
+  setGrabando(false);
+  await escribirTomas();
+  // The notes are written one behind another: this comes after the last.
+  await cambiar("grabar", (t) => t);
+  const que = [notasGrabadas ? `${notasGrabadas} ${notasGrabadas === 1 ? "nota" : "notas"}` : "", movidas.size ? `el movimiento de ${[...new Set(movidas.values())].join(", ")}` : ""].filter(Boolean).join(" y ");
+  if (antesDeGrabar !== null) setGrabado({ que: antesDeGrabar === texto() ? "" : que || "lo que cambiaste", antes: antesDeGrabar, despues: texto() });
+  antesDeGrabar = null;
+}
+export const olvidarGrabado = () => setGrabado(null);
+export async function descartarGrabado(): Promise<void> {
+  const g = grabado();
+  if (!g) return;
+  await cambiar("descartar lo grabado", () => g.antes);
+  setGrabado(null);
+  soltarOidos();
 }
 createRoot(() => createEffect(on(tocando, (t) => !t && tomas.size > 0 && void escribirTomas(), { defer: true })));
 

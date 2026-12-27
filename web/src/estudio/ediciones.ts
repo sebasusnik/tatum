@@ -278,8 +278,7 @@ export function cadenasDe(c: Cancion, dueno: string): Nodo[][] {
 }
 
 /** An effect into a track's chain, before the one at `k` (or at the end). */
-export function meterEfecto(c: Cancion, cat: Catalog | null, dueno: string, k: number, tipo: string): Cambio[] {
-  const nuevo = nodoNuevo(cat, tipo, true);
+export function meterEfecto(c: Cancion, cat: Catalog | null, dueno: string, k: number, tipo: string, nuevo = nodoNuevo(cat, tipo, true)): Cambio[] {
   const pista = c.a.pistas.findLast((t) => t.nombre === dueno);
   const cadenas = cadenasDe(c, dueno);
   if (cadenas.length)

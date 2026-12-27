@@ -291,3 +291,45 @@ details p { font-size: 13px; margin-top: 6px; }
 .nombre-voz:hover, .nombre-voz:focus { border-bottom-color: var(--cyan-linea); }
 .grafo h2 select, .grafo h2 button { margin-left: 8px; }
 .del-sonido { max-width: 720px; }
+
+.voces { display: flex; flex-wrap: wrap; gap: 4px; }
+.voces button { display: grid; justify-items: start; min-height: 42px; padding: 4px 10px; line-height: 1.2; }
+.voces span { font-size: 12px; color: var(--tenue); min-height: 14px; }
+.voces .apagada:not([aria-pressed="true"]) strong { color: var(--tenue); font-weight: 400; }
+.caras { display: flex; gap: 4px; border-bottom: 1px solid var(--linea); }
+.caras button { display: grid; justify-items: start; padding: 8px 18px 9px; border: 0; border-bottom: 3px solid transparent; background: none; line-height: 1.25; }
+.caras strong { font-size: 16px; }
+.caras span { font-size: 12.5px; color: var(--tenue); }
+.caras [aria-selected="true"] { border-bottom-color: var(--cyan); }
+.caras [aria-selected="true"] strong { color: var(--cyan); }
+.palabras { gap: 16px; }
+.dicho { min-height: 34px; font-size: 18px; line-height: 34px; }
+.dicho strong { font-size: 24px; font-weight: 800; }
+.dicho strong::first-letter { text-transform: uppercase; }
+.dicho output { color: var(--cyan); font-size: 20px; font-variant-numeric: tabular-nums; margin: 0 10px 0 4px; }
+.perillas { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+.perilla { position: relative; display: grid; justify-items: center; align-content: start; gap: 6px; padding: 12px 10px; background: var(--alto); border: 1px solid var(--linea); }
+.perilla.viva { border-color: var(--cyan); }
+.perilla.nada { opacity: 0.5; }
+.perilla .numero { position: absolute; left: 10px; top: 9px; color: var(--tenue); }
+.perilla > strong { font-size: 16px; }
+.perilla > p { font-size: 13px; line-height: 1.35; }
+.dial { display: grid; justify-items: center; cursor: ns-resize; touch-action: none; user-select: none; }
+.dial svg { width: 104px; display: block; }
+.dial path { fill: none; stroke-width: 5; }
+.dial .riel { stroke: var(--linea); }
+.dial .lleno { stroke: var(--cyan); }
+.dial .aguja { stroke: var(--tinta); stroke-width: 3; }
+.dial output { font-variant-numeric: tabular-nums; }
+.puntas { display: flex; justify-content: space-between; width: 100%; font-size: 13px; }
+.perilla details { justify-self: stretch; font-size: 13px; }
+.perilla details button { display: block; width: 100%; margin-top: 4px; text-align: left; white-space: normal; }
+.ideas { padding-top: 14px; border-top: 1px solid var(--linea); }
+.invita { background: var(--cyan); border-color: var(--cyan); color: #021013; font-weight: 700; }
+.conectado { color: var(--cyan); white-space: nowrap; }
+.dijo { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.global > summary { padding: 10px 0; color: var(--tinta); }
+.global[open] { display: grid; gap: 14px; }
+.explica { font-size: 12.5px; color: var(--tenue); margin: -3px 0 6px 140px; }
+.grabacion { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 14px; background: var(--mas-alto); border-top: 1px solid var(--linea); }
+.grabacion.viva { background: #2a0d12; color: #ffc4ca; }

@@ -62,3 +62,8 @@ test("a value put back in its own place leaves the text as it was", () => {
       assert.equal(parseFloat(texto.slice(n.i, n.f).replace(/\s/g, "")), n.n, f);
   }
 });
+
+test("an operator's envelope is read whole, and what follows it too", () => {
+  const [m] = leer("module fm x {\n  op0_envelope 0.2 0.4 0.6 0.8 level 2.0\n  attack 5 ms\n}\n").sonidos;
+  assert.deepEqual(m.ajustes.map((o) => [o.clave, ...o.valores.map((v) => v.t)]), [["op0_envelope", "0.2", "0.4", "0.6", "0.8"], ["level", "2.0"], ["attack", "5", "ms"]]);
+});

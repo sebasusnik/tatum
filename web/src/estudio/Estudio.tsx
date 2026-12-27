@@ -5,7 +5,7 @@ import { For, Show, createResource, createSignal, onCleanup, onMount } from "sol
 import { AccionesParte, Mapa, acercarA, deCerca, verTodo } from "./Mapa";
 import { Tira } from "./Tira";
 import { Voz } from "./Voz";
-import { conectarSiPuede, grabando, grabar } from "./teclado";
+import { conectarSiPuede, descartarGrabado, grabado, grabando, grabar, olvidarGrabado } from "./teclado";
 import { CampoPedir, Pedir, pedidoAbierto, setPedidoAbierto } from "./Pedir";
 import { Nueva, creando, setCreando } from "./Nueva";
 import { fundir } from "./pedidos";
@@ -13,14 +13,14 @@ import { Salida } from "./Salida";
 import { SALIDA, minutos } from "./cancion";
 import {
   abrir, aviso, calladas, cancion, compas, darVueltas, deshacer, despertar, ejemplo, empezar, estado, falla, foco, futuros, guardado, guardar,
-  listas, mirar, nombre, nueva, parar, parteDe, parteElegida, pasados, probando, probar, rehacer, tocando, tocar, vuelta,
+  listas, mirar, nombre, nueva, parar, parteDe, parteElegida, pasados, probando, probar, rehacer, tocando, vuelta,
 } from "./motor";
 
 const [textoAbierto, setTextoAbierto] = createSignal(false);
 export { setTextoAbierto };
 
 export function Estudio() {
-  onMount(() => (void conectarSiPuede(), void empezar().then(verTodo)));
+  onMount(() => (void conectarSiPuede(), void empezar().then(alComienzo)));
   const tecla = (e: KeyboardEvent) => {
     const t = e.target as HTMLElement;
     const escribe = /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName);
@@ -35,7 +35,7 @@ export function Estudio() {
     else if (e.key === " ") {
       e.preventDefault();
       t.blur();
-      void (tocando() ? parar() : tocar());
+      void (tocando() ? parar() : escuchar());
     } else if (e.key === "Escape") subir();
   };
   onMount(() => window.addEventListener("keydown", tecla));
@@ -44,7 +44,10 @@ export function Estudio() {
   return (
     <div class="estudio">
       <Arriba />
-      <Camino />
+      <div>
+        <Camino />
+        <Grabacion />
+      </div>
       <main>
         <Show when={foco().adentro && foco().voz} fallback={<Mapa />} keyed>
           {(v) => (v === SALIDA ? <Salida /> : <Voz voz={v as string} />)}
@@ -68,6 +71,45 @@ export function Estudio() {
         <Nueva />
       </Show>
     </div>
+  );
+}
+
+/** One begins inside a voice, the one most heard, with the sound at hand: the whole song is a step out. */
+function alComienzo() {
+  verTodo();
+  const c = cancion();
+  const largo = new Map<string, number>();
+  for (const q of c.partes) for (const t of new Set(q.escena.pistas.map((x) => x.nombre))) largo.set(t, (largo.get(t) ?? 0) + q.compases);
+  const voz = [...largo].sort((a, b) => b[1] - a[1])[0]?.[0];
+  if (!voz) return;
+  const parte = c.partes.filter((q) => q.escena.pistas.some((t) => t.nombre === voz)).sort((a, b) => b.escena.pistas.length - a.escena.pistas.length)[0];
+  setCara("tocar");
+  mirar({ voz, parte: parte?.k ?? null, adentro: true, nodo: null });
+}
+
+/** What recording does, said while it does it; and what it left, to keep or not. */
+function Grabacion() {
+  const queda = () => (grabado()?.despues === texto() ? grabado() : null);
+  return (
+    <>
+      <Show when={grabando()}>
+        <p class="grabacion viva" role="status">
+          <strong>Grabando.</strong> Tocá teclas o girá perillas mientras suena: queda escrito en la canción, en el momento en que lo hacés.
+        </p>
+      </Show>
+      <Show when={!grabando() && queda()}>
+        {(g) => (
+          <p class="grabacion" role="status">
+            <span>{g().que ? `Quedó grabado: ${g().que}. Va a sonar así cada vez.` : "No tocaste ni giraste nada: la canción quedó igual."}</span>
+            <Show when={g().que}>
+              <button onClick={() => void escuchar()}>Escucharlo</button>
+              <button onClick={() => void descartarGrabado()}>Descartarlo</button>
+            </Show>
+            <button onClick={olvidarGrabado}>{g().que ? "Dejarlo" : "Cerrar"}</button>
+          </p>
+        )}
+      </Show>
+    </>
   );
 }
 
@@ -106,23 +148,23 @@ function Arriba() {
         class="tocar"
         classList={{ llama: !tocando() }}
         disabled={estado() === "cargando"}
-        onClick={() => void (tocando() ? parar() : tocar())}
+        onClick={() => void (tocando() ? parar() : escuchar())}
       >
         {estado() === "cargando" ? "Cargando" : tocando() ? "Pausa" : "Escuchar"}
       </button>
       <button
         class="grabar"
         aria-pressed={grabando()}
-        title="Mientras suena, lo que toques queda en la figura y lo que gires queda como curva"
+        title="Guarda en la canción lo que toques y gires mientras suena"
         onClick={() => void grabar(!grabando())}
       >
-        {grabando() ? "Grabando" : "Grabar"}
+        {grabando() ? "Terminar de grabar" : "Grabar"}
       </button>
       <output class="donde">
         <strong>{minutos(cancion(), compas())}</strong> compás {Math.floor(compas()) + 1} · {seccion()?.escena.nombre}
       </output>
       <Show when={probando()}>
-        {(x) => <button aria-pressed="true" onClick={() => probar(null)}>Probando {x().que}: volver</button>}
+        {(x) => <button aria-pressed="true" onClick={() => probar(null)}>Escuchando {x().que}: volver</button>}
       </Show>
       <Show when={vuelta()}>
         <button aria-pressed="true" onClick={() => darVueltas(null)}>
@@ -153,7 +195,7 @@ function Canciones(p: { cerrar: () => void }) {
     if (await cambiar("volver a una versión", () => r.texto)) p.cerrar();
   };
   const [n, setN] = createSignal("");
-  const ir = (x: string, e: boolean) => (p.cerrar(), mirar({ parte: null, voz: null, adentro: false, nodo: null }), void abrir(x, e).then(verTodo));
+  const ir = (x: string, e: boolean) => (p.cerrar(), mirar({ parte: null, voz: null, adentro: false, nodo: null }), void abrir(x, e).then(alComienzo));
   return (
     <div class="menu">
       <h2>Tus canciones</h2>
@@ -162,7 +204,7 @@ function Canciones(p: { cerrar: () => void }) {
         onSubmit={(e) => {
           e.preventDefault();
           const x = n().trim().toLowerCase().replace(/[^a-z0-9]+/g, "_");
-          if (x && !listas().mias.includes(x)) (p.cerrar(), void nueva(x).then(verTodo));
+          if (x && !listas().mias.includes(x)) (p.cerrar(), void nueva(x).then(alComienzo));
         }}
       >
         <input value={n()} onInput={(e) => setN(e.currentTarget.value)} placeholder="Nombre de una nueva" aria-label="Nombre de la canción nueva" />
@@ -171,6 +213,9 @@ function Canciones(p: { cerrar: () => void }) {
       <h2>{nombre()}</h2>
       <div class="ejemplos">
         <button onClick={() => void guardar(true).then(() => refetch())}>Guardar una versión</button>
+        <Show when={viejas()?.length}>
+          <button title="La primera que se guardó. Se puede deshacer." onClick={() => void volverA(viejas()!.at(-1)!.cual)}>Volver a como empezó</button>
+        </Show>
         <button disabled={exportando()} onClick={() => void exportar()}>{exportando() ? "Exportando" : "Exportar a WAV"}</button>
       </div>
       <Show when={viejas()?.length}>
@@ -195,7 +240,7 @@ function Canciones(p: { cerrar: () => void }) {
 function Camino() {
   return (
     <nav aria-label="Dónde estás">
-      <button onClick={() => (mirar({ adentro: false, nodo: null }), verTodo())}>Canción</button>
+      <button onClick={() => (mirar({ adentro: false, nodo: null }), verTodo())}>Ver la canción entera</button>
       <Show when={foco().adentro || foco().parte !== null}>
         <span>›</span>
         <button
@@ -231,7 +276,7 @@ function Camino() {
   );
 }
 
-import { api, cambiar, exportando, exportar, texto } from "./motor";
+import { api, cambiar, escuchar, exportando, exportar, setCara, texto } from "./motor";
 
 /** The file itself: everything above is a way to write this. */
 function Texto() {

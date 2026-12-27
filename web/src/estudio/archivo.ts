@@ -365,6 +365,9 @@ const linea = (l: Lector): Ficha[] => {
 /** A module's `name value`: several may share a line. */
 function parametro(d: Lector): Ficha[] {
   const out = [d.fs[d.p++]];
+  // `op0_envelope a d s r`: the one that takes four.
+  if (/^op\d_envelope$/.test(out[0].t)) while (d.hay && out.length < 5 && /^[\d.]/.test(d.fs[d.p].t)) out.push(d.fs[d.p++]);
+  if (out.length > 1) return out;
   if (/^[-+]$/.test(d.fs[d.p]?.t ?? "")) out.push(d.fs[d.p++]);
   if (d.hay && d.fs[d.p].k !== "l") out.push(d.fs[d.p++]);
   // A unit, against its number or a space away.

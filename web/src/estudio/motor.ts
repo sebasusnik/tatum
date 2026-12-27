@@ -170,6 +170,15 @@ export async function tocar(desde = Math.floor(cabezal())): Promise<void> {
   await motor.start();
   setTocando(true);
 }
+/** Play what is looked at: inside a voice, its part round and round; else from where one is. */
+export function escuchar(): Promise<void> {
+  const q = parteDe();
+  if (foco().adentro && foco().voz && q) {
+    darVueltas([q.desde, q.desde + q.compases]);
+    return tocar(q.desde);
+  }
+  return tocar();
+}
 export async function parar(): Promise<void> {
   if (!motor) return;
   setCabezal(Math.floor(compas()));
@@ -551,6 +560,12 @@ export interface Foco {
   /** `sonido.alias` or `voz.alias`: the node that is open. */
   nodo: string | null;
 }
+/** Which face of a voice is seen. */
+export type Cara = "tocar" | "notas" | "dentro";
+const [caraPuesta, setCara] = createSignal<Cara>("tocar");
+export { setCara };
+/** An open node is always seen where the nodes are. */
+export const cara = (): Cara => (foco().nodo && foco().voz !== null ? "dentro" : caraPuesta());
 const [foco, setFocoSenal] = createSignal<Foco>({ parte: null, voz: null, adentro: false, nodo: null });
 export { foco };
 export const mirar = (f: Partial<Foco>) => setFocoSenal({ ...foco(), ...f });

@@ -9,7 +9,7 @@ import { cadenasDe, moverEfecto, sacarEfecto } from "./ediciones";
 import * as G from "./graficos";
 import { aplicar } from "./archivo";
 import { cambiar, cancion, catalogo, elMotor, mirar, parteDe, probando, probar, soltarOidos, texto, tocando } from "./motor";
-import { manoDe } from "./teclado";
+import { manoDe, setUltimo } from "./teclado";
 import { decirDestino, palabra, tipoEnPalabras } from "./palabras";
 
 export type Abierto = { sitio: Sitio } | { modulo: string; pieza: string };
@@ -43,6 +43,7 @@ export function Control(p: { a: Ajuste; sitio: Sitio | null; titulo: string }) {
   };
   const ir = (q: number) => {
     const n = deLugar(p.a.escala, q);
+    setUltimo({ nombre: p.a.nombre, dice: p.a.escala.decir(n), que: p.a.que });
     setMano(n);
     p.a.oir(n);
   };

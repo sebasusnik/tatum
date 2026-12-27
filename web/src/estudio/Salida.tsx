@@ -9,6 +9,11 @@ import { Control, EditorNodo } from "./Nodo";
 import { callar, calladas, cancion, dejarSola, foco, mirar, parteDe, relieve, solas } from "./motor";
 
 const DE_MESA = ["level", "pan", "reverb_send", "delay_send", "sidechain"];
+const EXPLICA: Record<string, string> = {
+  "El bombo empuja": "Cada vez que pega el bombo, las demás bajan un instante y le dejan lugar.",
+  "La sala de la canción": "Un espacio alrededor de los sonidos, como un galpón. Solo se oye en las voces que le mandan algo: columna \"a la sala\".",
+  "El eco de la canción": "Repeticiones a tempo. Solo se oyen en las voces que le mandan algo: columna \"al eco\".",
+};
 const COLORES = ["fondo", "graves", "medios", "agudos", "aire"];
 
 export function Salida() {
@@ -41,7 +46,8 @@ export function Salida() {
   return (
     <div class="voz" classList={{ con: !!abierto() }}>
       <div class="cuerpo">
-        <h1>salida</h1>
+        <h1>Mesa</h1>
+        <p class="tenue">Qué tan fuerte está cada voz y a qué lado. Los faders del teclado mueven el nivel; las perillas acá están sueltas.</p>
         <section class="mesa">
           <div class="fila-mesa cabeza">
             <span>{parteDe()?.escena.nombre}</span>
@@ -78,6 +84,8 @@ export function Salida() {
             <For each={COLORES}>{(z, i) => <span><i class={`z${i()}`} />{z}</span>}</For>
           </div>
         </section>
+        <details class="global">
+        <summary>Ajustes de toda la canción: tempo, escala, sala, eco y master. Cambian todas las voces a la vez.</summary>
         <For each={cadenas()}>{(n) => <CadenaDe dueno={n} titulo={titulo(n)} />}</For>
         <div class="generales">
           <section>
@@ -88,11 +96,14 @@ export function Salida() {
             {(t) => (
               <section>
                 <h2>{t}</h2>
-                <div class="controles"><For each={ajustesGenerales(t)}>{(a) => <Control a={a} sitio={null} titulo={t} />}</For></div>
+                <Show when={EXPLICA[t]}><p class="tenue chica">{EXPLICA[t]}</p></Show>
+                <button class="chico" aria-pressed={foco().nodo === `g/${t}`} onClick={() => mirar({ nodo: foco().nodo === `g/${t}` ? null : `g/${t}` })}>{foco().nodo === `g/${t}` ? "Las perillas mueven esto: soltar" : "Moverlo con las perillas"}</button>
+                <div class="controles"><For each={ajustesGenerales(t)}>{(a) => <><Control a={a} sitio={null} titulo={t} /><p class="explica">{a.que}</p></>}</For></div>
               </section>
             )}
           </For>
         </div>
+        </details>
       </div>
       <Show when={abierto()} keyed>{(a) => <EditorNodo abierto={a} />}</Show>
     </div>
