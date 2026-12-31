@@ -435,7 +435,7 @@ mod tests {
             format!(
                 "track lead {{\n    # play this\n    play {notes} shift 1\n    level 0.5\n}}\ntrack u {{ play q }}\n"
             ),
-            format!("track lead {{ play {notes_on} on A2 F#2 Bm9/1 1.2 5 rev level 0.3 using low }}\n"),
+            format!("track lead {{ play {notes_on} on A2 F#2 Bm9/1 1.2 5 4'9/2 rev level 0.3 using low }}\n"),
             format!("track lead {{ play riff, {notes},\n  turn slow 2 }}\n"),
         ] {
             // What the screen hands back is what the engine says it plays.
@@ -447,7 +447,10 @@ mod tests {
             for op in ops {
                 clause.apply(op);
                 text = rewrite(&text, "lead", &clause).unwrap();
-                assert!(text.contains(notes) || text.contains(&format!("{notes_on} on A2 F#2 Bm9/1 1.2 5")), "{text}");
+                assert!(
+                    text.contains(notes) || text.contains(&format!("{notes_on} on A2 F#2 Bm9/1 1.2 5 4'9/2")),
+                    "{text}"
+                );
                 let song = tatum_core::dsl::parse(&text).unwrap_or_else(|e| panic!("{e:?}\n{text}"));
                 assert_eq!(song.tracks[0].transforms, clause.transforms, "{text}");
                 assert_eq!(song.tracks[0].level, tatum_core::dsl::parse(&line).unwrap().tracks[0].level);

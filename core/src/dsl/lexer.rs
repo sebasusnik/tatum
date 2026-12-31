@@ -43,7 +43,9 @@ pub enum Token {
     /// parameter it belongs to, because the same number means different things
     /// on a cutoff and on a gain.
     Quantity(f32, String),
-    Note(String),    // A1, C#4, G0
+    Note(String), // A1, C#4, G0
+    /// `'9` after a degree: the chord on it. The word as written, `9`, `m9`.
+    Size(String),
     DrumHit,         // x  (normal velocity 0.8)
     DrumAccent,      // X  (accent velocity 1.0)
     DrumGhost(char), // o or g  (ghost note velocity 0.35)
@@ -378,6 +380,18 @@ pub fn tokenize_with_dots(source: &str) -> (Vec<Span>, Dots) {
 
             tokens.push(Span { token: tok, line, col: start_col });
             col += word_len;
+            continue;
+        }
+
+        if ch == '\'' {
+            let start = i + 1;
+            i = start;
+            while i < len && chars[i].is_ascii_alphanumeric() {
+                i += 1;
+            }
+            let word = chars[start..i].iter().collect();
+            tokens.push(Span { token: Token::Size(word), line, col: start_col });
+            col += i + 1 - start;
             continue;
         }
 

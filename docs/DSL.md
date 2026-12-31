@@ -241,7 +241,8 @@ pattern riff { 1.2:0.9  -  ~5.2:0.8  ..  [1.3 3.3 5.3]:0.6  ..  ..  .. }
 | `[a b c]` | chord, any notes or degrees |
 | `<a b c>` | **subdivision**: those notes in sequence inside this ONE step, evenly spaced. Up to 8. Each one takes its own `:velocity` and its own `~`, and each releases the one before it, so a group is a run and not a chord. This is how a pattern gets finer than a sixteenth — steps are fixed at sixteen a bar, and the notes are spread across the step's *real* duration, so a subdivided step still swings. |
 | `a*3` | **ratchet**: the same note three times inside the step, the melodic spelling of the drum roll. Sugar for `<a a a>`. |
-| `Fm9` `Dbmaj7/2` `C7:0.6` | chord symbol: root, optional `#`/`b`, quality, optional `/octave` (default 3), then `:velocity` and `(locks)` as usual. Qualities: maj, m, 7, maj7, m7, 9, maj9, m9, add9, madd9, 6, m6, sus2, sus4, 7sus4, dim, dim7, m7b5, aug, 11, m11, 13, maj13, m13, 5, mmaj7. A note token with octave 7 or above (`C7`, `Ab9`) is read as a chord, from octave 3; for a power chord write `E5/3` (bare `E5` is the note). To be sure which you mean: the chord with an octave, `E7/3` (never a note), and the note of octave 7 in brackets, `[E7]` (a chord of one note, which is the note). `tatum check` warns `chord_or_note` when a pattern writes such a token bare and has no other chord symbol in it (`Fm9`, `C7/3`) but does have plain notes; a pattern of nothing but such chords (`C7 .. F7 .. G7 ..`) is plainly a progression and is not warned. |
+| `Fm9` `Dbmaj7/2` `C7:0.6` | chord symbol: root, optional `#`/`b`, quality, optional `/octave` (default 3), then `:velocity` and `(locks)` as usual. Qualities: maj, m, 7, maj7, m7, 9, maj9, m9, add9, madd9, 6, m6, sus2, sus4, 7sus4, dim, dim7, m7b5, aug, 11, m11, 13, maj13, m13, 5, mmaj7, and dom7 and dom9, which are 7 and 9. A note token with octave 7 or above (`C7`, `Ab9`) is read as a chord, from octave 3; for a power chord write `E5/3` (bare `E5` is the note). To be sure which you mean: the chord with an octave, `E7/3` (never a note), and the note of octave 7 in brackets, `[E7]` (a chord of one note, which is the note). `tatum check` warns `chord_or_note` when a pattern writes such a token bare and has no other chord symbol in it (`Fm9`, `C7/3`) but does have plain notes; a pattern of nothing but such chords (`C7 .. F7 .. G7 ..`) is plainly a progression and is not warned. |
+| `1'9` `6'7/2` `b2'7:0.6` | the chord on a degree, its notes from the scale: see [Chords by degree](#chords-by-degree) |
 | `A2?0.5` `1.3:0.8?0.25` `[A3 C4]?0.5` | the chance a note, degree or chord sounds this time, drawn from the track's own seeded stream, so a render is the same every time. Drum hits take it the same way (`x?0.4`) |
 | `x(3,8)` `C3(3,8)` `x(5,8,2)` | a Euclidean rhythm: 3 hits spread as evenly as 8 steps allow (`x - - x - - x -`), optionally rotated. Expands to that many steps |
 | `{a b c}*4` | a **group**: those steps, that many times over (1 to 256), as if they were typed out. Everything a step can carry goes with it, a group can go inside another, and on a drum lane it repeats that stretch of the lane: `hat: {- - x -}*4`. Note that `<a b c>` is a run inside one step, not one of them per loop as in Strudel: for that, `play a, b, c` |
@@ -251,6 +252,38 @@ pattern riff { 1.2:0.9  -  ~5.2:0.8  ..  [1.3 3.3 5.3]:0.6  ..  ..  .. }
 
 A pattern played by one track can be written inside it, with no name to make up:
 `play { 1.2:0.9 - ~5.2:0.8 .. }`. See [Notes inside the track](#notes-inside-the-track).
+
+### Chords by degree
+
+A degree with a `'` and a size after it is the chord on it, with the notes of the song's
+`scale`, so a progression follows the scale when it changes. It goes where a chord symbol
+goes, in a pattern and after `on`:
+
+```
+scale F# minor
+pattern swell { _:0.6 ..*14 - }
+track pad { play swell on 1'9 6'7/2 b2'7 5'7sus4/2 using cloud }   # F#m9 Dmaj7 Gmaj7 C#7sus4
+```
+
+- **A size stacks the scale's thirds**: `'5` is the triad, then `'7`, `'9`, `'11` and `'13`;
+  `'6` and `'add9` are the triad and that note. Every note is one of the scale's, also where
+  they make a chord that has no symbol. `1'9` in E phrygian has an F, the flat ninth, and
+  `5'9` in a minor scale has a flat ninth too: for the plain one say the type, `5'm9`.
+- **A type goes in the same place** and is as a chord symbol has it: `1'm9`, `5'sus4`,
+  `7'dim`. `7` and `9` being the scale's, a dominant chord is `dom7` or `dom9`: in C# minor
+  `5'7` is G#m7 and `5'dom7` is G#7.
+- **`'1` is the note alone**, with all that a note can carry: `5'1` is `5`.
+- **`b2` to `b7` count from the major scale**, whatever the song's: `b2` is always one
+  semitone over the root. If the song's scale has that note the chord is the scale's, so in
+  a minor scale `b6'7` is `6'7`; if not, it is a major one, with a major seventh:
+  `b2'7` in C# minor is Dmaj7. `b2'1` is the note, and can go in `[ ]` and `< >`. Without
+  the `'`, `b2` is the note B2 and `b7` the chord B7. There is no sharp, `#` being a comment:
+  `#4` is `b5`.
+- **The octave goes last**, `4'9/2`, and is that of the degree, 3 if it is not written.
+  Degrees count octaves from the scale's root and chord symbols from C, so in A minor
+  `6'5` is the F over A3, `F/4`. `8` to `14` are the degrees of the next one: `8'7` is `1'7/4`.
+- It is the `'` that makes a chord: `on 1 4 5` and `on 1.2 4.2` are notes. A chord inside
+  `[ ]` or `< >` is an error.
 
 Drum patterns use labeled lanes:
 
@@ -346,10 +379,10 @@ track pad  { play swell on F#m9 Dmaj9 Bm9 C#7sus4 using cloud }
 
 Each loop of the pattern takes the next one and then they start over, exactly as
 `play a, b, c, d` does: that is what it stands for, and it renders the same. What `on`
-takes is a note (`F#2`), a degree (`1.2`, which follows the song's scale) or a chord symbol
-(`Bm9`, `Bm9/2`). Everything else stays in the pattern: a `_` carries velocity, chance,
-slide, locks, ratchets and Euclidean rhythms like any note, and can sit in `[_ _+7]` and
-`<_ _+12>`.
+takes is a note (`F#2`), a degree (`1.2`, which follows the song's scale), a chord symbol
+(`Bm9`, `Bm9/2`) or a [chord by degree](#chords-by-degree) (`4'9`, `4'9/2`). Everything
+else stays in the pattern: a `_` carries velocity, chance, slide, locks, ratchets and
+Euclidean rhythms like any note, and can sit in `[_ _+7]` and `<_ _+12>`.
 
 - `_+N` and `_-N` count semitones, with the sign against the `_`: `_ - 1.2` is a hole, a
   rest and a note. To follow the scale, use the transform after it: `on 1.2 4.2 up 2`.

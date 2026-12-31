@@ -9,7 +9,7 @@ use alloc::format;
 use crate::dsl::ast::*;
 use crate::math;
 use crate::dsl::error::ParseError;
-use crate::dsl::lexer::Token;
+use crate::dsl::lexer::{Span, Token};
 
 use super::{Parser, describe_token};
 
@@ -169,6 +169,11 @@ impl Parser {
                                 break;
                             }
                             Token::Eof => break,
+                            Token::Number(_) | Token::Note(_) if self.sized_next() => {
+                                let note = self.sized_note();
+                                let velocity = self.step_velocity();
+                                notes.push(NoteStep { note, velocity, plock: PLock::default(), slide: false });
+                            }
                             Token::Note(ref n) => {
                                 let n = n.clone();
                                 self.check_note_range(&n);
@@ -283,6 +288,12 @@ impl Parser {
                                 self.advance();
                                 slide_next = true;
                             }
+                            Token::Number(_) | Token::Note(_) if self.sized_next() => {
+                                let note = self.sized_note();
+                                let velocity = self.step_velocity();
+                                let slide = core::mem::take(&mut slide_next);
+                                subs.push(NoteStep { note, velocity, plock: PLock::default(), slide });
+                            }
                             Token::Note(ref nn) => {
                                 let nn = nn.clone();
                                 self.check_note_range(&nn);
@@ -342,6 +353,18 @@ impl Parser {
                         current_row.push(Step::Subdiv(subs));
                     }
                 }
+                // By degree: `1'9`, `b2'7/2:0.6`, and `b2'1` a note.
+                Token::Number(_) | Token::Note(_) if self.sized_next() => match self.sized_degree().step {
+                    Step::Note(n) => {
+                        let slide = core::mem::take(&mut pending_slide);
+                        self.note_steps(n.note, slide, &mut current_row);
+                    }
+                    Step::Chord(chord) => {
+                        let step = self.chord_step(chord);
+                        current_row.push(step);
+                    }
+                    _ => {}
+                },
                 Token::Note(ref n)
                     if note_is_chord_symbol(n)
                         || (self.peek_is_slash_next() && crate::dsl::chords::parse(n).is_some()) =>
@@ -561,37 +584,24 @@ impl Parser {
 
     /// After a chord symbol: optional `/octave`, `:velocity`, `(plocks)`.
     fn chord_symbol_step(&mut self, symbol: &str) -> Option<Step> {
-        let (mut chord, _) = self.chord_symbol(symbol)?;
+        let (chord, _) = self.chord_symbol(symbol)?;
+        Some(self.chord_step(chord))
+    }
+
+    /// A chord with the `:velocity` and `(plocks)` after it.
+    fn chord_step(&mut self, mut chord: ChordStep) -> Step {
         chord.velocity = self.step_velocity();
         if matches!(self.peek(), Token::LParen) {
             chord.plock = self.parse_plock_params();
         }
-        Some(Step::Chord(chord))
+        Step::Chord(chord)
     }
 
     /// A chord symbol's notes, with the `/octave` after it if there is one,
     /// and the symbol as written.
     fn chord_symbol(&mut self, symbol: &str) -> Option<(ChordStep, String)> {
-        let mut octave = OCTAVE;
-        let has_octave = matches!(self.peek(), Token::Slash);
-        if has_octave {
-            self.advance();
-            match self.peek().clone() {
-                Token::Number(n) if (0.0..=8.0).contains(&n) => {
-                    self.advance();
-                    octave = n as u8;
-                }
-                _ => {
-                    let s = self.span();
-                    let (l, c) = (s.line, s.col);
-                    self.errors.push(ParseError {
-                        line: l,
-                        col: c,
-                        message: format!("chord {}: expected an octave 0..8 after '/'", symbol),
-                    });
-                }
-            }
-        }
+        let written = self.slash_octave(symbol);
+        let (has_octave, octave) = (written.is_some(), written.unwrap_or(OCTAVE));
         let midi = crate::dsl::chords::notes(symbol, octave)?;
         let notes = midi
             .into_iter()
@@ -625,7 +635,10 @@ impl Parser {
             return NoteRef::Degree((degree - 1) % 7 + 1, OCTAVE + (degree - 1) / 7);
         }
         let wrong = if let (0, Some(note)) = (degree, after) {
-            Some(format!("`{}` is a note with its octave, not a degree, and takes no `.{}` after it", note, octave))
+            Some(format!(
+                "`{}` is a note with its octave, not a degree, and takes no `.{}` after it; a flat degree is written `b2'1/3`",
+                note, octave
+            ))
         } else if !(1..=14).contains(&degree) {
             Some(format!("{} is not a degree of the scale: 1 to 7 and its octave, like `1.3`, or 1 to 14 alone", v))
         } else if self.decimals() > 1 {
@@ -646,6 +659,103 @@ impl Parser {
             return NoteRef::Degree(1, 3);
         }
         NoteRef::Degree(degree, octave)
+    }
+
+    /// The `/2` after a chord.
+    fn slash_octave(&mut self, symbol: &str) -> Option<u8> {
+        if !matches!(self.peek(), Token::Slash) {
+            return None;
+        }
+        self.advance();
+        if let Token::Number(n) = *self.peek() {
+            if (0.0..=8.0).contains(&n) {
+                self.advance();
+                return Some(n as u8);
+            }
+        }
+        let (line, col) = (self.span().line, self.span().col);
+        self.errors.push(ParseError {
+            line,
+            col,
+            message: format!("chord {}: expected an octave 0..8 after '/'", symbol),
+        });
+        Some(OCTAVE)
+    }
+
+    /// Whether what is about to be read has a `'9` after it.
+    fn sized_next(&self) -> bool {
+        matches!(self.tokens.get(self.pos + 1), Some(Span { token: Token::Size(_), .. }))
+    }
+
+    /// `1'9`, `b2'7/2`, `5'dom7`: the chord on a degree, or with `'1` its note
+    /// alone. A mistake is an error and stands for the first degree.
+    fn sized_degree(&mut self) -> Root {
+        let (line, col) = (self.span().line, self.span().col);
+        let Some(Token::Size(size)) = self.tokens.get(self.pos + 1).map(|s| s.token.clone()) else {
+            unreachable!("only after `sized_next`")
+        };
+        let mut wrong = None;
+        let (word, degree, flat) = match self.peek().clone() {
+            Token::Number(v) if self.decimals() == 0 => {
+                let NoteRef::Degree(degree, octave) = self.degree(v) else { unreachable!() };
+                (format!("{}", v), degree + 7 * (octave - OCTAVE), false)
+            }
+            Token::Note(n) => {
+                self.advance();
+                let degree = n.strip_prefix('b').and_then(|d| d.parse().ok()).filter(|d| (2..=7).contains(d));
+                if degree.is_none() {
+                    wrong = Some(format!("`{}` is not a degree: `'{}` goes after 1 to 14 or b2 to b7", n, size));
+                }
+                (n, degree.unwrap_or(1), true)
+            }
+            _ => {
+                self.advance();
+                wrong = Some(format!("the octave of a chord goes after its size, like `1'{}/2`", size));
+                (String::new(), 1, false)
+            }
+        };
+        self.advance();
+        let mut text = format!("{}'{}", word, size);
+        let written = self.slash_octave(&text);
+        if let Some(octave) = written {
+            text += &format!("/{}", octave);
+        }
+        let octave = written.unwrap_or(OCTAVE) + (degree - 1) / 7;
+        let notes = crate::dsl::chords::on_degree((degree - 1) % 7 + 1, octave, flat, &size).unwrap_or_else(|| {
+            wrong.get_or_insert(format!(
+                "`'{}` is not a chord: after a degree go 5, 6, 7, 9, 11, 13 or add9 of the scale, 1 for the note alone, or a type like m9, dom7 or sus4",
+                size
+            ));
+            vec![NoteRef::Degree(1, OCTAVE)]
+        });
+        if let Some(message) = wrong {
+            self.errors.push(ParseError { line, col, message });
+        }
+        let mut notes: Vec<NoteStep> = notes
+            .into_iter()
+            .map(|note| NoteStep { note, velocity: None, plock: PLock::default(), slide: false })
+            .collect();
+        let step = if notes.len() == 1 {
+            Step::Note(notes.remove(0))
+        } else {
+            Step::Chord(ChordStep { notes, velocity: None, plock: PLock::default(), bare_symbol: None })
+        };
+        Root { step, text }
+    }
+
+    /// `b2'1` inside `[ ]` or `< >`, where a chord does not go.
+    fn sized_note(&mut self) -> NoteRef {
+        let (line, col) = (self.span().line, self.span().col);
+        let root = self.sized_degree();
+        if let Step::Note(n) = root.step {
+            return n.note;
+        }
+        self.errors.push(ParseError {
+            line,
+            col,
+            message: format!("`{}` is a chord by itself; inside `[ ]` and `< >` go notes and degrees", root.text),
+        });
+        NoteRef::Degree(1, OCTAVE)
     }
 
     /// `:0.8` after a note.
@@ -718,7 +828,7 @@ impl Parser {
         NoteRef::Hole(sign * n as i8)
     }
 
-    /// `on A2 C3 Fm9`, after a pattern on a `play` line: what fills its `_`,
+    /// `on A2 C3 Fm9 4'7`, after a pattern on a `play` line: what fills its `_`,
     /// one loop each. Empty where there is no `on`.
     pub(super) fn parse_on(&mut self, track: &str) -> Vec<Root> {
         let mut roots = Vec::new();
@@ -729,6 +839,7 @@ impl Parser {
         loop {
             let single = |note| Step::Note(NoteStep { note, velocity: None, plock: PLock::default(), slide: false });
             let root = match self.peek().clone() {
+                Token::Number(_) | Token::Note(_) if self.sized_next() => Some(self.sized_degree()),
                 Token::Note(n)
                     if !note_is_chord_symbol(&n)
                         && !(self.peek_is_slash_next() && crate::dsl::chords::parse(&n).is_some()) =>
@@ -773,7 +884,10 @@ impl Parser {
             self.errors.push(ParseError {
                 line,
                 col,
-                message: format!("track '{}': `on` needs a note, a degree or a chord after it, like `on A2 C3`", track),
+                message: format!(
+                    "track '{}': `on` needs a note, a degree or a chord after it, like `on A2 C3` or `on 1'9 4'9`",
+                    track
+                ),
             });
         }
         roots

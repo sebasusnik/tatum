@@ -576,6 +576,7 @@ fn describe_token(t: &Token) -> String {
         Token::Number(n) => format!("number {}", n),
         Token::Quantity(n, u) => format!("'{}{}'", n, u),
         Token::Note(n) => format!("note {}", n),
+        Token::Size(s) => format!("`'{}`", s),
         Token::DrumHit => String::from("'x'"),
         Token::DrumAccent => String::from("'X'"),
         Token::DrumGhost(_) => String::from("'o'"),
