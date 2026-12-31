@@ -46,6 +46,8 @@ nav button{border:0;padding:0;border-bottom:3px solid transparent;color:var(--so
 .steps s::after{content:"";position:absolute;inset:auto 0 0;height:var(--h,0);bottom:var(--y,0);background:var(--ink);border:0 solid var(--hot)}
 .wait .steps s::after{background:none;border-width:1.5px}.wait .steps s:not([style])::after{border:0}
 .steps .on{border-color:var(--hot)}.steps .on::after{background:var(--hot)!important}
+/* The names of the chords, in the place of a rhythm. */
+.names{grid-auto-flow:row;grid-template-columns:repeat(4,1fr);align-items:center}.names s{border:0;margin:0!important;text-decoration:none;font-size:14px;line-height:1.3;color:var(--soft);white-space:nowrap}.names s::after{display:none}.names .less{color:var(--hot)}.names .on{color:var(--on);background:var(--hot)}
 footer{border-top:1px solid var(--line);padding-block:8px max(14px,env(safe-area-inset-bottom))}
 #words{display:flex;flex-wrap:wrap;gap:0 36px;margin-bottom:6px}#words div{display:flex;flex-wrap:wrap;gap:0 20px}
 #words button{border:0;padding:0;min-height:36px;color:var(--soft)}#words button:hover{color:var(--ink)}#words [aria-pressed=true]{color:var(--ink);font-weight:600;text-decoration:underline;text-decoration-thickness:2px;text-underline-offset:7px}
@@ -63,6 +65,7 @@ footer{border-top:1px solid var(--line);padding-block:8px max(14px,env(safe-area
 #view,#text{width:100%;font-size:16px}#sheet.code{--row:27px}.code>*{font-size:15px!important}nav{gap:4px 16px;font-size:15px}nav button{font-size:15px}
 .steps{left:56%;width:44%;gap:1px}.steps s:nth-child(4n+1):not(:first-child){margin-left:2px}.wait .steps s::after{border-width:1px}
 .long .steps{left:0;width:100%;height:7px;top:auto;bottom:1px}.noted .steps{display:none}
+#view .names{left:max(56%,calc(var(--n)*1ch + 14px));right:0;width:auto;height:calc(var(--row) - 10px);top:5px}.names s{font-size:11px;overflow:hidden}
 /* On a phone the words of a line are two rows that slide, and what is said has a row of its own. */
 #words{display:grid;gap:0}#words div{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin-right:-20px;padding-right:20px}#words button{flex:none}
 #bar{flex-wrap:wrap;gap:8px}#say{flex:1 0 100%;order:-1;margin:0}#words[hidden]~#bar #say{min-height:2.8em}#bar #eval{flex:1;min-width:0;padding:0}#resume{margin:0}
@@ -158,6 +161,7 @@ async function warmUp() {
 
 // ---- the sheet
 const TRACKS = ["kick", "hats", "open", "clap", "perc", "bass", "stab", "lead", "air"];
+let tags = null; // the names of the chords, on their line
 let strips = []; // one per line that plays: { who, items, turns, cells, bar }
 let map = null, places = new Map(); // where each step of a text is written, and its place on the screen
 const esc = (s) => s.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]);
@@ -192,8 +196,7 @@ function colours() {
 }
 // The words of an order and their kinds: [from, to, kind]. Between braces a
 // letter is a hit or a note; out of them, a chord or the name of a figure.
-const TOKEN = /([:?]\d[\d.]*)|(~?_(?:[+-]\d+)?|~?[A-G][#b]?(?:\d|m|maj|sus|dim|aug|add)?[\w]*(?:\/\d)?(?![\w]))|(\b(?:on|every|rev|fast|slow|shift|up|down|octave|transpose|degrade|ply|iter|sometimes|palindrome|over|level|pan|gate|delay_send|reverb_send|out)\b)|(\*?\b\d[\d.]*(?:khz|hz|db|ms|st|s|%)?)|([a-z]\w*:(?=\s))|(-(?:\*\d+)?|\.\.(?:\*\d+)?)(?=[\s}]|$)|([{}>+*<\[\]()~])|([A-Za-z]\w*)/g;
-const CHORD_WORD = new RegExp(`^${CHORD}$`, "i");
+const TOKEN = /([:?]\d[\d.]*)|(~?_(?:[+-]\d+)?|b[1-7](?:'\w+)?(?!\w)|\d{1,2}'\w+|'\w+|~?[A-G][#b]?(?:\d|m|maj|sus|dim|aug|add)?[\w]*(?:\/\d)?(?![\w]))|(\b(?:on|every|rev|fast|slow|shift|up|down|octave|transpose|degrade|ply|iter|sometimes|palindrome|over|level|pan|gate|delay_send|reverb_send|out)\b)|(\*?\b\d[\d.]*(?:khz|hz|db|ms|st|s|%)?)|([a-z]\w*:(?=\s))|(-(?:\*\d+)?|\.\.(?:\*\d+)?)(?=[\s}]|$)|([{}>+*<\[\]()~])|([A-Za-z]\w*)/g;
 function tokens(l, o) {
   if (isOff(l)) return [];
   const first = /^\s*\w+/.exec(l)?.[0].length ?? 0, out = first ? [[0, first, "who"]] : [];
@@ -205,7 +208,7 @@ function tokens(l, o) {
     if (w === "(") deep++; else if (w === ")") deep--;
     const inside = notes(m.index), degree = num && !deep && /^\d+$/.test(w) && (inside || on);
     if (verb) on = w === "on"; else if (sign === "+") on = false;
-    const kind = heading === "key" ? "chord" : degree || (on && CHORD_WORD.test(w)) ? (inside ? "hit" : "chord") : vel ? "vel" : tone ? (inside ? "hit" : "chord") : verb ? "verb" : num ? "num" : lane || sign ? "mark" : rest ? "rest" : inside && /^[xXo]+$/.test(w) ? "hit" : named ? "" : "name";
+    const kind = heading === "key" ? "chord" : degree || (on && !num && chordOf(w)) ? (inside ? "hit" : "chord") : vel ? "vel" : tone ? (inside ? "hit" : "chord") : verb ? "verb" : num ? "num" : lane || sign ? "mark" : rest ? "rest" : inside && /^[xXo]+$/.test(w) ? "hit" : named ? "" : "name";
     if (verb) named = true;
     out.push([m.index, m.index + w.length, kind]);
   }
@@ -213,10 +216,11 @@ function tokens(l, o) {
 }
 // The steps written in an order, for each of its figures with notes: their lanes.
 const inline = (l, o) => (o?.items ?? []).filter((x) => x.at).map((x) => lanes(l, ...x.at));
-// The note a number is, or the chord, said small under it.
+// The note a number is, or the chord, said small under it. A line of chords says
+// them where the others draw their rhythm.
 function sung(w, kind, ctx, who) {
-  if (!/^\d+$/.test(w) && !(kind === "chord" && CHORD_WORD.test(w))) return "";
-  const n = chordAt(ctx.key, first.figs.low[who] ?? 57, w);
+  if (!who || !chordOf(w)) return "";
+  const n = chordAt(ctx.key, first.figs.low[who], w);
   return n === w ? "" : ` data-note="${n.replace(/^\d+$/.test(w) ? /\d$/ : /\/\d$/, "")}"`;
 }
 function orders(t, caret, pick) {
@@ -231,10 +235,19 @@ function orders(t, caret, pick) {
       for (const [p, tag] of signs) if (p === a) out += tag;
       const piece = esc(l.slice(a, cuts[i + 1] ?? a)), word = words.find(([x, y]) => a >= x && a < y), kind = word?.[2];
       const at = steps.find(([x, y]) => a >= x && a < y)?.[0];
-      if (piece) out += kind === "who" ? `<b class=who>${piece}</b>` : kind || at !== undefined ? `<i class="${kind ?? ""}"${at === undefined ? "" : ` data-step=${at}`}${a === word?.[0] && (kind === "hit" || kind === "chord") ? sung(l.slice(...word), kind, ctx, who) : ""}>${piece}</i>` : piece;
+      if (piece) out += kind === "who" ? `<b class=who>${piece}</b>` : kind || at !== undefined ? `<i class="${kind ?? ""}"${at === undefined ? "" : ` data-step=${at}`}${a === word?.[0] && (kind === "hit" || kind === "chord") ? sung(l.slice(...word), kind, ctx, who) : ""}>${kind === "chord" ? piece.replace(/'\w+$/, "<i class=vel>$&</i>") : piece}</i>` : piece;
     });
     return `<div class="${isOff(l) ? "off" : steps.length ? "noted" : l.length > 19 ? "long" : ""}">${out || "<br>"}</div>`;
   }).join("");
+  let at = noHeads(figs); tags = null;
+  t.split("\n").forEach((l, i) => {
+    const h = heads(at, l);
+    if (h) at = h;
+    if (h?.kind !== "chords" || h.wrong !== undefined) return;
+    tags?.remove();
+    tags = el("span", { className: "steps names" }, ...h.chords.map((c, j) => el("s", { textContent: c.replace(/\/\d$/, ""), className: lacks(h.key, chordOf(readChords(h.said).list[j], h.size)) ? "less" : "" })));
+    tags.style.setProperty("--n", l.length); $("view").children[i].append(tags);
+  });
   for (const [i, l, o, turns] of playing(t, figs)) {
     // The later of two lines of one instrument is the one that plays.
     strips.filter((s) => s.who === o.who).forEach((s) => { s.box.remove(); strips.splice(strips.indexOf(s), 1); });
@@ -314,7 +327,7 @@ function light() {
   }
   // The chord of this bar, where a line that follows them says which.
   if (tab === "song" && !open) {
-    const row = $("view").children[D.song.text.split("\n").findLastIndex((l) => /^\s*chords\s/.test(l))], list = [...row?.querySelectorAll(".chord") ?? []];
+    const list = [...tags?.children ?? []], row = tags?.parentNode;
     const s = strips.find((s) => !s.order.on && s.order.items.length === 1 && list.length > 1 && s.loops[0].on.length === list.length), t = s && on && where?.tracks.find((x) => x.name === s.who);
     list.forEach((e, i) => e.classList.toggle("on", !!t && !row.classList.contains("wait") && i === t.at % list.length));
   }
@@ -402,7 +415,7 @@ function keep(who, body) {
 // The key and the chords of a text with its notes: as they were written, while
 // its lines still say so.
 function saidIn(t) {
-  const on = chordsOf(t), key = headsOf(t, figs).key, same = said.chords.split(" ").map((c) => chordAt(key, 57, c)).join(" ") === on;
+  const on = chordsOf(t), key = headsOf(t, figs).key, same = chordNames(key, said.chords).join(" ") === on;
   return { scale: key.name, chords: same || !on ? said.chords : on };
 }
 // From orders to notes and back. The engine gets the same either way, so
@@ -413,7 +426,7 @@ $("notes").onchange = () => {
   for (const k in texts) {
     if (!texts[k] || (k === "text" && mode !== "mine")) continue;
     const set = figsOf(k);
-    if (!open) { if (k === "text") { const h = headsOf(texts[k], set); said = { scale: h.key.name, chords: h.said?.join(" ") ?? said.chords }; } texts[k] = toNotes(texts[k], set); continue; }
+    if (!open) { if (k === "text") { const h = headsOf(texts[k], set); said = { scale: h.key.name, chords: h.said ?? said.chords }; } texts[k] = toNotes(texts[k], set); continue; }
     texts[k] = toOrders(texts[k], saidIn(texts[k]), set, (who, body) => (set.all[who][keep(who, body)] = body, keep(who, body)));
   }
   open = !open; figs = names("text"); if (D.figs.heard) sounding = names("heard");
@@ -538,6 +551,9 @@ async function mine() {
   if (!got.ok) return wrong(got);
   await play(true);
   if ($("say").className) help();
+  // A size the key has no chord for sounds as the one under it, and it is said.
+  const h = open ? null : headsOf(D.song.text, figs), { list } = readChords(h?.said ?? ""), i = list.findIndex((c) => lacks(h.key, chordOf(c, h.size)));
+  if (i >= 0) { const c = chordOf(list[i], h.size); say(`chords: ${c.n}'${c.size} no tiene nombre en ${h.key.name}. Suena ${h.chords[i].replace(/\/\d$/, "")}.`); }
 }
 function evaluate() {
   if (!on || mode === "idle") return $("play").disabled || (mode === "mine" ? start(mine) : $("play").onclick());
@@ -565,7 +581,7 @@ function line(change) {
 }
 // One line of the song in orders, whatever its look, and back.
 const toOrdersLine = (l) => (tab === "song" && open && !/^\s*scale\b/.test(l) ? toOrders(l, saidIn(D.song.text), figs) : l);
-const shownLine = (l) => { if (tab !== "song" || !open) return l; const h = saidIn(D.song.text); return toNotes(`key ${h.scale}\nchords ${h.chords}\n${l}`, figs).split("\n").at(-1); };
+const shownLine = (l) => { if (tab !== "song" || !open) return l; const h = saidIn(D.song.text); return toNotes(`key ${h.scale}\n${chordLine(h.chords)}\n${l}`, figs).split("\n").at(-1); };
 // A figure goes to the song from the list of patterns.
 function use(who, name) {
   if (mode !== "mine") hands();
@@ -581,7 +597,7 @@ function words() {
   [...$("view").children].forEach((e) => e.classList.remove("here"));
   box.hidden = !(mode === "mine" || (tab !== "song" && mode === "demo"));
   if (box.hidden) return;
-  const [a, , raw] = around(), l = toOrdersLine(raw), off = isOff(l) ? "# " : "", plain = bare(l).trim(), who = tab === "song" ? plain.split(/\s+/)[0] : "", figure = [], more = [];
+  const [a, , raw] = around(), l = toOrdersLine(raw), off = isOff(l) ? "# " : "", plain = bare(l).trim(), who = tab === "song" ? plain.split(/[\s']+/)[0] : "", figure = [], more = [];
   $("view").children[D[tab].text.slice(0, a).split("\n").length - 1]?.classList.add("here");
   const act = (to, label, onclick, down = false, title = "") => { const e = el("button", { textContent: label, title, onpointerdown: (e) => e.preventDefault(), onclick }); e.ariaPressed = down; to.push(e); };
   const add = (to, label, change, down, title) => act(to, label, () => line(() => shownLine(change())), down, title);
@@ -612,25 +628,23 @@ function words() {
     }
   } else if (who === "key") {
     const [, root, mode] = plain.split(/\s+/);
-    // The chords keep their degrees; their letters follow the mode.
-    const move = (to) => () => {
-      line(() => to);
-      const t = $("text").value, at = $("text").selectionStart, m = /^chords .*$/m.exec(t), key = keyOf(to.slice(4)), now = m?.[0].split(" ").map((c, i) => (i ? cased(key, c) : c)).join(" ");
-      if (m && key && now !== m[0]) { $("text").setSelectionRange(m.index, m.index); line(() => now); }
-      $("text").setSelectionRange(at, at); words();
-    };
-    for (const n of "C C# D Eb E F F# G Ab A Bb B".split(" ")) act(figure, n, move(`key ${n} ${mode}`), n === root || pitch(n) === pitch(root ?? "C"), "Muda todo el tema a este tono");
-    for (const m of KEYS) act(more, m, move(`key ${root} ${m}`), m === mode, "Cambia el clima: las mismas líneas, en otro modo");
+    for (const n of "C C# D Eb E F F# G Ab A Bb B".split(" ")) add(figure, n, () => `key ${n} ${mode}`, n === root || pitch(n) === pitch(root ?? "C"), "Muda todo el tema a este tono");
+    for (const m of KEYS) add(more, m, () => `key ${root} ${m}`, m === mode, "Cambia el clima: las mismas líneas, en otro modo");
   } else if (who === "chords") {
-    // A tap changes the chord under the caret, and the caret stays on it.
-    const list = plain.split(/\s+/).slice(1), { key } = headsOf(D.song.text, figs), at = Math.max(0, l.slice(0, $("text").selectionStart - a).trimEnd().split(/\s+/).length - 2), i = Math.min(at, list.length - 1), [, , , size = "7"] = CHORD_WORD.test(list[i]) ? DEGREE.exec(list[i]) : [];
-    const put = (to, at) => { line(() => `${off}chords ${to.join(" ")}`); const end = a + off.length + `chords ${to.slice(0, at + 1).join(" ")}`.length; $("text").setSelectionRange(end, end); words(); };
-    const swap = (c) => () => put(list.map((x, j) => (j === i ? cased(key, c) : x)), i), plainSize = /^[679]?$/.test(size) ? size : "7";
-    for (const n of ROMAN) { const c = cased(key, n + plainSize); act(figure, c, swap(c), c === list[i], chordAt(key, 57, c)); }
-    const [, flat, degree] = CHORD_WORD.test(list[i]) ? DEGREE.exec(list[i]) : [];
-    if (degree) for (const [n, name] of [["", "tríada"], ["7", "7"], ["9", "9"], ["6", "6"]]) act(more, name, swap(flat + degree + n), size === n);
-    act(more, "sumar", () => put([...list.slice(0, i + 1), list[i], ...list.slice(i + 1)], i + 1), false, "Un compás más, con este acorde");
-    if (list.length > 1) act(more, "sacar", () => put(list.filter((_, j) => j !== i), Math.max(0, i - 1)));
+    // A tap changes the chord under the caret, and the caret stays on it. On the
+    // word `chords` it changes the size of all of them.
+    const { key } = headsOf(D.song.text, figs), { size, list } = readChords(plain.slice(6)), at = l.slice(0, $("text").selectionStart - a).trimEnd().split(/\s+/).length - (off ? 3 : 2), i = Math.min(at, list.length - 1);
+    const put = (list, at, all = size) => { const to = (x) => chordLine((all && all !== "5" ? `'${all} ` : "") + x.join(" ")); line(() => off + to(list)); const end = a + off.length + (at < 0 ? 6 : to(list.slice(0, at + 1)).length); $("text").setSelectionRange(end, end); words(); };
+    const say = (n, z) => n + (z === (size ?? "5") ? "" : "'" + z), swap = (c) => () => put(list.map((x, j) => (j === i ? c : x)), i);
+    const wide = [["5", "tríada"], ["7", "7"], ["9", "9"], ["6", "6"]];
+    if (i < 0) for (const [z, label] of wide) act(more, "todos " + label, () => put(list.map((c) => chordOf(c, size)).map((c, j) => (c ? c.flat + c.n : list[j])), -1, z), (size ?? "5") === z);
+    else {
+      const now = chordOf(list[i], size), z = now && Object.hasOwn(SIZES, now.size) ? now.size : size ?? "5";
+      for (const n of ["1", "2", "3", "4", "5", "6", "7", ...(key.steps[1] === 1 ? [] : ["b2"])]) act(figure, n, swap(say(n, z)), !!now && now.flat + now.n === n, chordAt(key, CHORDS, n, z));
+      if (now && isChord({ ...now, size: "5" })) for (const [z, label] of wide) if (!lacks(key, { ...now, size: z })) act(more, label, swap(say(now.flat + now.n, z)), now.size === z, chordAt(key, CHORDS, `${now.flat}${now.n}'${z}`));
+      act(more, "sumar", () => put([...list.slice(0, i + 1), list[i], ...list.slice(i + 1)], i + 1), false, "Un compás más, con este acorde");
+      if (list.length > 1) act(more, "sacar", () => put(list.filter((_, j) => j !== i), Math.max(0, i - 1)));
+    }
   } else if (who === "tempo") for (const d of [-4, -1, 1, 4]) add(figure, (d > 0 ? "+" : "") + d, () => "tempo " + (parseFloat(plain.split(/\s+/)[1]) + d));
   else if (who === "filter") for (const w of ["300hz > 5khz", "5khz > 300hz"]) add(figure, w, () => `${off}filter ${plain.split(/\s+/)[1] ?? "stab"} ${w} over 8`, plain.includes(w));
   else if (!plain) for (const t of TRACKS) { const f = Object.keys(figs.all[t])[0]; if (f && !D.song.text.split("\n").some((x) => new RegExp(`^(track )?${t} `).test(x))) add(figure, "+ " + t, () => `${t} ${f}`); }

@@ -169,14 +169,14 @@ test("a song goes to orders and back to its notes, and to and fro, without a cha
 
 test("what is changed by hand survives the way there and back", () => {
   const s = perRig[0], figs = figures(s), name = Object.keys(figs.all.bass)[0], added = [];
-  const orders = `tempo 120\nkey A minor\nchords i7 F6/3\nbass ${name} every 4 rev level 0.5\nhats offbeat + sixteen\n# lead melody up 2\nfilter all 9khz > 300hz over 4\nstab _:0.5 -*15 on iv7\n# a note of mine\nair 1 - 8 [3 5]:0.4 every 4 rev`;
+  const orders = `tempo 120\nkey A minor\nchords'7 1 F6/3\nbass ${name} every 4 rev level 0.5\nhats offbeat + sixteen\n# lead melody up 2\nfilter all 9khz > 300hz over 4\nstab _:0.5 -*15 on 4'7\n# a note of mine\nair 1 - 8 [3 5]:0.4 every 4 rev`;
   const notes = toNotes(orders, figs);
   assert.match(notes, /^scale A minor$/m);
   assert.match(notes, /track bass .* on A1 F1 every 4 rev level 0.5/);
   assert.match(notes, /track stab .* on Dm7 /);
   assert.match(notes, /track air \{ play \{ A3 - A4 \[C4 E4\]:0.4 \} every 4 rev \}/);
   assert.match(notes, /^# track lead .* up 2 \}$/m);
-  assert.equal(toNotes(toOrders(notes, { chords: "i7 F6/3" }, figs, (who, body) => { added.push(who, body); figs.all[who].mine = body; return "mine"; }), figs), notes);
+  assert.equal(toNotes(toOrders(notes, { chords: "'7 1 F6/3" }, figs, (who, body) => { added.push(who, body); figs.all[who].mine = body; return "mine"; }), figs), notes);
   assert.deepEqual(added, ["stab", "_:0.5 -*15", "air", "1 - 8 [3 5]:0.4"]);
   assert.equal(readFigures("pattern a_b { - \npattern hats_x { x }", figs).broken, 1);
   const engine = new Engine(wasm), got = load(engine, s, playable(library(figs), figs, keyOf("A minor")) + "\n" + toSynth(orders, figs).text);
@@ -189,8 +189,8 @@ test("the songs are in one key, and a key moves all of a song", () => {
   for (const s of songs) {
     const figs = figures(s), text = toOrders(s.full, s, figs);
     for (const who of ["lead", "perc"]) for (const b of Object.values(figs.all[who])) assert.ok(!/[A-G][#b]?\d/.test(b), `${s.title}: ${b}`);
-    for (const c of figs.chords.split(" ")) { all++; if (!/^[A-G]/.test(c)) chords++; }
-    const moved = toNotes(text.replace(/^key .*/m, "key D dorian"), figs), names = moved.split("\n").filter((l) => !l.startsWith("#") && l.startsWith("track")).join("\n").match(/(?<![\w])[A-G][#b]?(?=\d|m|maj)/g).filter((n) => n !== "Eb" || !/bII/.test(text));
+    for (const c of figs.chords.replace(/^'\w+ /, "").split(" ")) { all++; if (!/^[A-G]/.test(c)) chords++; }
+    const moved = toNotes(text.replace(/^key .*/m, "key D dorian"), figs), names = moved.split("\n").filter((l) => !l.startsWith("#") && l.startsWith("track")).join("\n").match(/(?<![\w])[A-G][#b]?(?=\d|m|maj)/g).filter((n) => n !== "Eb" || !/ b2/.test(text));
     for (const n of names) assert.ok(["D", "E", "F", "G", "A", "B", "C"].includes(n), `${s.title}: ${n} in ${moved}`);
   }
   assert.equal(chords, all);
@@ -198,8 +198,12 @@ test("the songs are in one key, and a key moves all of a song", () => {
 
 test("a chord on a degree is the one the scale gives", () => {
   const say = (key, line) => line.split(" ").map((c) => chordAt(keyOf(key), 57, c)).join(" ");
-  assert.equal(say("C# minor", "i9 iv9 VI7 VII6 III v7 ii"), "C#m9 F#m9 A" + "maj7/2 B6/2 Emaj G#m7 D#dim");
-  assert.equal(say("G phrygian", "i7 II7 i9 im9"), "Gm7 Abmaj7 Gm7 Gm9");
-  assert.equal(say("D minor", "bIImaj7 v7"), "Ebmaj7 Am7/2");
-  assert.equal(say("A major", "I7 V7 vi 1 8 Bb7/2"), "Amaj7/2 E7/3 F#m A3 A4 Bb7/2");
+  assert.equal(say("C# minor", "1'9 4'9 6'7 7'6 3 5'7 2"), "C#m9 F#m9 A" + "maj7/2 B6/2 Emaj G#m7 D#dim");
+  assert.equal(say("G phrygian", "1'7 2'7 1'9 1'm9"), "Gm7 Abmaj7 Gm7 Gm9");
+  assert.equal(say("A major", "1'7 5'7 6 1'1 8'1 Bb7/2"), "Amaj7/2 E7/3 F#m A3 A4 Bb7/2");
+  assert.equal(say("D minor", "b2'7 5'7 5'dom7 i9 bII7"), "Ebmaj7 Am7/2 A7/2 Dm9 Ebmaj7");
+  assert.equal(say("D phrygian", "b2'7 2'7 b7'7"), "Ebmaj7 Ebmaj7 Cm7");
+  const s = perRig[0], figs = figures(s), said = (l) => toSynth("key C minor\n" + l + "\nstab _ -*15", figs);
+  assert.match(said("chords'9 1 4'7 b2 Fm7").text, / on Cm9 Fm7 Dbmaj9 Fm7 /);
+  assert.deepEqual([said("chords 1'foo").line, said("chords 8'9").line, said("chords'x 1").line, said("chords 1 nope").line], [2, 2, 2, 2]);
 });

@@ -4,8 +4,9 @@
 //
 //   tempo 134
 //   key C# minor             the root and the mode: what a number is counted in
-//   chords i9 iv9            what every line with a `_` follows: a chord on a
-//                            degree of the key, or one by its name, C#m9
+//   chords'9 1 1 4 1         what every line with a `_` follows: here a ninth on
+//                            each of those degrees; `4'7` says its own size, and
+//                            C#m9 its name
 //   kick four                a track and its figure
 //   bass rolling + walk      one figure after the other
 //   bass rolling on 1        its own notes in place of the chords
@@ -43,49 +44,71 @@ function degreeOf(key, low, name) {
 }
 // The numbers of some notes that are degrees, and not a velocity or a count.
 const NUMBER = /(?<![\w.:*?+(,=#-])(\d{1,2})(?![\w.])/g;
-const spelt = (body, key, low) => (laned(body) || low === undefined ? body : body.replace(NUMBER, (_, n) => noteAt(key, low, +n)));
+const spelt = (body, key, low) => (laned(body) || low === undefined ? body : body.replace(/(?<![\w'])b?\d{1,2}'\w+/g, (c) => chordAt(key, low, c)).replace(NUMBER, (_, n) => noteAt(key, low, +n)));
 const counted = (body, key, low) => (laned(body) || low === undefined ? body : body.replace(/(?<![\w(=])[A-G][#b]?\d(?![\w#/])/g, (n) => degreeOf(key, low, n) ?? n));
 
-// A chord on a degree. What the scale gives has no more than a number: `i9`; a
-// chord it does not give says what it is: `im9`, or `bIImaj7` a semitone under ii.
-const ROMAN = ["i", "ii", "iii", "iv", "v", "vi", "vii"];
+// A chord on a degree: `1'9` is as many notes of the key over the first as a
+// ninth has. `'5` is a triad, and what a bare `1` is; `'1` is the note alone. One
+// the key does not give says what it is, `1'm9`, and `b2'7` is a chord on the flat
+// second, a semitone over the root in any mode. Roman numerals are read too: `i9`.
+const ROMAN = ["i", "ii", "iii", "iv", "v", "vi", "vii"], CHORDS = 57; // the low of what plays chords
 const QUALITY = { m: [0, 3, 7], maj: [0, 4, 7], dim: [0, 3, 6], aug: [0, 4, 8], 6: [0, 4, 7, 9], m6: [0, 3, 7, 9], 7: [0, 4, 7, 10], m7: [0, 3, 7, 10], maj7: [0, 4, 7, 11], mmaj7: [0, 3, 7, 11],
   m7b5: [0, 3, 6, 10], dim7: [0, 3, 6, 9], 9: [0, 4, 7, 10, 14], m9: [0, 3, 7, 10, 14], maj9: [0, 4, 7, 11, 14], sus2: [0, 2, 7], sus4: [0, 5, 7], "7sus4": [0, 5, 7, 10] };
-const CHORD = "b?(?:vii|iii|vi|iv|ii|v|i)(?:mmaj7|maj[79]?|m7b5|m[679]?|7sus4|sus[24]|dim7?|aug|[679])?";
-const DEGREE = /^(b?)(vii|iii|vi|iv|ii|v|i)(.*)$/i;
+const SIZES = { 5: [], 6: [5], 7: [6], 9: [6, 8] }, LOWERED = { 5: "maj", 6: "6", 7: "maj7", 9: "maj9" };
+const SAID = { 6: "maj6", 7: "dom7", 9: "dom9" }; // the types that would read as a size
+// The chord the key has on a degree, or undefined if the engine has no name for it.
 const given = (key, d, size) => {
-  const over = (k) => key.steps[(d + k) % 7] + 12 * Math.floor((d + k) / 7) - key.steps[d], notes = [0, 2, 4, ...{ "": [], 6: [5], 7: [6], 9: [6, 8] }[size]].map(over).join();
+  const over = (k) => key.steps[(d + k) % 7] + 12 * Math.floor((d + k) / 7) - key.steps[d], notes = [0, 2, 4, ...SIZES[size]].map(over).join();
   return Object.keys(QUALITY).find((q) => QUALITY[q].join() === notes);
 };
-// A chord of a line as the engine takes it: `i9` is C#m9, `1` a note, and a name
-// is itself. A key with no such chord gives the plainer one under it.
-function chordAt(key, low, c) {
-  if (/^\d{1,2}$/.test(c)) return noteAt(key, low, +c);
-  const [, flat, roman, size] = /^[A-G]/.test(c) ? [] : DEGREE.exec(c) ?? [];
-  if (!roman) return c;
-  const d = ROMAN.indexOf(roman.toLowerCase()), up = key.steps[d] - (flat ? 1 : 0), p = (key.root + up + 12) % 12;
-  const q = Object.hasOwn({ "": 1, 6: 1, 7: 1, 9: 1 }, size) ? given(key, d, size) ?? (size === "9" && given(key, d, "7")) ?? given(key, d, "") : size;
-  const quality = q || given(key, d, "") || "maj";
-  return pc(key.root, up + 12) + quality + (p >= 9 ? "/2" : /^\d/.test(quality) ? "/3" : "");
+// The parts of a chord on a degree, or null: { flat, n, size }, with the size its
+// line has if it says none.
+function chordOf(c, size = "5") {
+  const m = /^(b?)(\d{1,2})(?:'(\w+))?$/.exec(c), old = m ? null : /^(b?)(vii|iii|vi|iv|ii|v|i)(\w*)$/i.exec(c);
+  return m ? { flat: m[1], n: +m[2], size: m[3] ?? size } : old ? { flat: old[1], n: ROMAN.indexOf(old[2].toLowerCase()) + 1, size: old[3] || size } : null;
+}
+const typeOf = (size) => Object.keys(SAID).find((k) => SAID[k] === size) ?? (Object.hasOwn(QUALITY, size) ? size : undefined);
+const isChord = ({ flat, n, size }) => n > 0 && (size === "1" ? !flat && n < 15 : n < 8 && (Object.hasOwn(SIZES, size) || typeOf(size) !== undefined));
+// How far over the root a chord is, and which degree of the key that is, or -1. A
+// flat one is counted from the major scale, as chords are.
+const placed = (key, c) => { const over = c.flat ? (MODES.major[c.n - 1] + 11) % 12 : key.steps[c.n - 1]; return [over, key.steps.indexOf(over)]; };
+// The size asked of a degree is one the key has no name for.
+const lacks = (key, c) => { const d = c && isChord(c) && Object.hasOwn(SIZES, c.size) ? placed(key, c)[1] : -1; return d >= 0 && !given(key, d, c.size); };
+// A chord of a line as the engine takes it; a name is itself. Where the key lacks
+// the size, the one under it.
+function chordAt(key, low, c, size) {
+  if (/^\d{1,2}$/.test(c) && low !== CHORDS) return noteAt(key, low, +c);
+  const at = chordOf(c, size);
+  if (!at || !isChord(at)) return c;
+  if (at.size === "1") return noteAt(key, low, at.n);
+  const [up, d] = placed(key, at), p = (key.root + up) % 12;
+  const quality = !Object.hasOwn(SIZES, at.size) ? typeOf(at.size) : d < 0 ? LOWERED[at.size] : given(key, d, at.size) ?? (at.size === "9" ? given(key, d, "7") : undefined) ?? given(key, d, "5") ?? "maj";
+  return pc(key.root, up) + quality + (p >= 9 ? "/2" : /^\d/.test(quality) ? "/3" : "");
 }
 // And back: a chord by its name on its degree, if the key has it.
 function degreeChord(key, low, c) {
-  if (/^[A-G][#b]?\d$/.test(c) && degreeOf(key, low, c)) return String(degreeOf(key, low, c));
+  const note = /^[A-G][#b]?\d$/.test(c) && degreeOf(key, low, c);
+  if (note) return note + (low === CHORDS ? "'1" : "");
   const m = /^([A-G][#b]?)([a-z0-9]*?)(?:\/\d)?$/.exec(c), over = m && (pitch(m[1]) - key.root + 12) % 12;
   if (!m || !Object.hasOwn(QUALITY, m[2])) return c;
-  const own = key.steps.indexOf(over), d = own < 0 ? key.steps.indexOf(over + 1) : own;
+  const own = key.steps.indexOf(over), d = own < 0 ? MODES.major.indexOf(over + 1) : own;
   if (d < 0) return c;
-  const size = own < 0 ? undefined : ["", "7", "9", "6"].find((n) => given(key, d, n) === m[2]);
-  const short = (own < 0 ? "b" : "") + (QUALITY[m[2]][1] === 4 ? ROMAN[d].toUpperCase() : ROMAN[d]) + (size ?? m[2]);
-  return chordAt(key, low, short) === c ? short : c;
+  const size = Object.keys(SIZES).find((n) => (own < 0 ? LOWERED[n] : given(key, d, n)) === m[2]), said = `${own < 0 ? "b" : ""}${d + 1}'${size ?? SAID[m[2]] ?? m[2]}`;
+  return chordAt(key, low, said) === c ? said : c;
 }
-// A chord on a degree in the letters of its key: capitals for a major one.
-function cased(key, c) {
-  const [, flat, roman, q] = new RegExp(`^${CHORD}$`, "i").test(c) ? DEGREE.exec(c) : [];
-  if (!roman) return c;
-  const third = QUALITY[q]?.[1] && !/^[679]$/.test(q) ? QUALITY[q][1] : QUALITY[given(key, ROMAN.indexOf(roman.toLowerCase()), "") ?? "m"][1];
-  return flat + (third === 4 ? roman.toUpperCase() : roman.toLowerCase()) + q;
+// What goes after `chords` in a line: `'9 1 1 4 1` is a ninth on each. Read, as
+// { size, list }; written, with the size most of them have said once.
+function readChords(tail) {
+  const [, size, list] = /^(?:'(\w*))?\s*(.*?)\s*$/.exec(tail);
+  return { size, list: list.split(/\s+/).filter(Boolean) };
 }
+function writeChords(list) {
+  const sizes = list.map((c) => /^b?\d+'(\w+)$/.exec(c)?.[1]), most = sizes.filter((x, i) => x && sizes.indexOf(x) !== i).sort((a, b) => sizes.filter((x) => x === b).length - sizes.filter((x) => x === a).length)[0];
+  return (most && most !== "5" ? `'${most} ` : "") + list.map((c, i) => (sizes[i] === (most ?? "5") ? c.split("'")[0] : c)).join(" ");
+}
+const chordLine = (tail) => "chords" + (tail[0] === "'" ? "" : " ") + tail;
+// Their names, for the engine.
+const chordNames = (key, tail) => { const { size, list } = readChords(tail); return list.map((c) => chordAt(key, CHORDS, c, size)); };
 
 // The names of the banks of compose.js, in their order.
 const NAMES = {
@@ -101,7 +124,7 @@ const LINE = /^track (\w+) \{ play \{ (.*?) \}(?: on ((?:[A-G][\w#/]*\s?)+?))?(?
 // Every figure a song has within reach: { track: { name: notes } }, and what
 // some of them bring besides notes: { "lead voice": "out > ..." }.
 function figures(song) {
-  const { rig, tonic } = song, low = { lead: LOW[STYLE[rig].lead], bass: 28, perc: rig === "metal" ? 40 : 50, stab: 57, air: 57 }, extra = {};
+  const { rig, tonic } = song, low = { lead: LOW[STYLE[rig].lead], bass: 28, perc: rig === "metal" ? 40 : 50, stab: CHORDS, air: CHORDS }, extra = {};
   const toms = (b) => b.replace(/T(\+\d+)?/g, (_, up) => note(tonic, from(low.perc, tonic) + (up ? +up : 0)));
   const all = {
     kick: { four: "", plain: "kick: {X - - -}*4" },
@@ -126,19 +149,21 @@ function figures(song) {
   }
   // The first mode that has all its notes, and as many of its chords as can be.
   const tunesOf = Object.values(all.lead).join(" ").match(/[A-G][#b]?\d/g), named = song.chords.split(" ");
-  const fits = (mode) => { const key = keyOf(`${pc(tonic, 0)} ${mode}`); return tunesOf.filter((n) => degreeOf(key, low.lead, n)).length * 9 + named.filter((c) => degreeChord(key, 57, c) !== c).length; };
+  const fits = (mode) => { const key = keyOf(`${pc(tonic, 0)} ${mode}`); return tunesOf.filter((n) => degreeOf(key, low.lead, n)).length * 9 + named.filter((c) => degreeChord(key, CHORDS, c) !== c).length; };
   const scale = `${pc(tonic, 0)} ${fits("phrygian") > fits("minor") ? "phrygian" : "minor"}`, key = keyOf(scale);
   for (const who in all) for (const name in all[who]) all[who][name] = counted(all[who][name], key, low[who]);
-  return { all, extra, low, scale, chords: named.map((c) => degreeChord(key, 57, c)).join(" ") };
+  return { all, extra, low, scale, chords: writeChords(named.map((c) => degreeChord(key, CHORDS, c))) };
 }
 
 // What the lines over an order say of it: { key, chords }, chords by name.
 const noHeads = (figs) => ({ key: keyOf(figs.scale), chords: [] });
 function heads(ctx, l) {
   if (isOff(l)) return null;
-  const k = /^\s*(?:key|scale)\s+(.*)$/.exec(l), c = /^\s*chords\s+(.+)/.exec(l);
+  const k = /^\s*(?:key|scale)\s+(.*)$/.exec(l), c = /^\s*chords(?=[\s'])\s*(.+)/.exec(l);
   if (k) return { ...ctx, key: keyOf(k[1]) ?? ctx.key, kind: "key", wrong: !keyOf(k[1]) };
-  return c ? { ...ctx, said: c[1].trim().split(/\s+/), chords: c[1].trim().split(/\s+/).map((x) => chordAt(ctx.key, 57, x)), kind: "chords" } : null;
+  if (!c) return null;
+  const { size, list } = readChords(c[1]), bad = list.find((x) => { const at = chordOf(x, size); return at ? !isChord(at) : !/^[A-G]/.test(x); });
+  return { ...ctx, said: c[1].trim(), size, chords: chordNames(ctx.key, c[1]), kind: "chords", wrong: bad ?? (list.length ? undefined : "") };
 }
 
 // The note a bass has under a chord: its root, from E1 up.
@@ -151,7 +176,7 @@ const LANE = { kick: "kick", hats: "hat", open: "hat", clap: "clap", perc: "snar
 const holed = (body) => /(^|[\s~[{<])_/.test(body), laned = (body) => /^\s*[a-z]\w*:\s/.test(body);
 
 // `on` and its notes at the front of `t`, or null: { notes, rest }.
-const ON = new RegExp(`^on((?:\\s+(?:[A-G][\\w#/]*|\\d\\.\\d|\\d{1,2}|${CHORD}|${CHORD.replace(/[iv]+/g, (w) => w.toUpperCase())})(?=[\\s,]|$))+)\\s*`);
+const ON = /^on((?:\s+(?:[A-G][\w#/]*|\d\.\d|b?\d{1,2}(?:'\w+)?|b?(?:vii|iii|vi|iv|ii|v|i|VII|III|VI|IV|II|V|I)(?:\w*\d)?)(?=[\s,]|$))+)\s*/;
 function takeOn(t) {
   const m = ON.exec(t);
   return m && { notes: m[1].trim().split(/\s+/), rest: t.slice(m[0].length) };
@@ -203,7 +228,7 @@ function opened(line) {
 // written and the key, for a text that does not say them.
 function toOrders(text, said, figs, add) {
   const all = text.split("\n"), scaleLine = all.map((l) => heads(noHeads(figs), l)).find((h) => h?.kind === "key" && !h.wrong), key = scaleLine?.key ?? keyOf(said.scale) ?? keyOf(figs.scale);
-  const chords = said.chords.split(" ").map((c) => chordAt(key, 57, c)), out = all.flatMap((l) => {
+  const chords = chordNames(key, said.chords), out = all.flatMap((l) => {
     if (!isOff(l) && /^\s*scale\s/.test(l)) return keyOf(l.replace(/^\s*scale/, "")) ? [] : l;
     const off = isOff(l) ? "# " : "", plain = bare(l), a = /^\s*auto\s+(\w+)\s+(lp|dj)\s+cutoff\s+(\S+)\s*>\s*(\S+)\s+over\s+(\d+)\s*$/.exec(plain);
     if (a && (a[1] === "master") === (a[2] === "dj")) return `${off}filter ${a[1] === "master" ? "all" : a[1]} ${spoken(a[3])} > ${spoken(a[4])} over ${a[5]}`;
@@ -220,7 +245,7 @@ function toOrders(text, said, figs, add) {
     return [off + o.who, name, on, rest].filter(Boolean).join(" ");
   });
   const tempo = out.findIndex((l) => /^\s*tempo\b/.test(l));
-  if (tempo >= 0) out.splice(tempo + 1, 0, "key " + key.name, "chords " + said.chords.split(" ").map((c) => cased(key, degreeChord(key, 57, c))).join(" "));
+  if (tempo >= 0) out.splice(tempo + 1, 0, "key " + key.name, chordLine(/(^|\s)[A-G]/.test(said.chords) ? writeChords(chords.map((c) => degreeChord(key, CHORDS, c))) : said.chords));
   return out.join("\n");
 }
 // The chords a text of the engine's is on, if its lines agree.
@@ -290,6 +315,7 @@ function toSynth(text, figs, named = false) {
   const out = [];
   for (const [i, l] of text.split("\n").entries()) {
     const h = heads(ctx, l);
+    if (h?.kind === "chords" && h.wrong !== undefined) return { error: `${h.wrong ? `No conozco el acorde ${h.wrong}.` : "Faltan los acordes."} Es un grado del 1 al 7 y su tamaño: 1, 1'7, 1'9, 5'sus4. O un nombre, como C#m9.`, line: i + 1 };
     if (h?.wrong) return { error: `No conozco ese tono. Es una nota y un modo, como C# minor. Los modos son ${Object.keys(MODES).join(", ")}.`, line: i + 1 };
     if (h) ctx = h;
     const s = h ? headline(h) : !l.trim() || isOff(l) ? l : order(l, ctx, figs, named);
