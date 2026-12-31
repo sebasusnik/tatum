@@ -1,0 +1,619 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8">
+<title>Techno en pocas líneas</title>
+<meta name="claude:search" content="A self-playing live coding demo of tatum, a language for writing music as text. Every visit composes new techno tracks and types them line by line in an editor, lighting up each step as it sounds. It looks like a classic media player crossed with a code editor, with a spectrum analyser, a playlist, six colour themes and six sound kits. The code can be edited while it plays. Similar to Strudel or a music playground.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Jersey+10&display=swap">
+<style>
+:root{--metal:#34364d;--ink:#eceef6;--soft:#b4b7cc;--paper:#14151e;--text:#d5d9e8;--dim:#888da8;--lcd:#000;--led:#2fe434;--hot:#f2b632;--bad:#ff8b78;
+--hi:color-mix(in srgb,var(--metal),#fff 24%);--lo:color-mix(in srgb,var(--metal),#000 55%);--line:color-mix(in srgb,var(--paper),var(--text) 16%);--gut:68px;--mono:"IBM Plex Mono",Menlo,Consolas,monospace;--bit:"Jersey 10","IBM Plex Mono",monospace}
+*{box-sizing:border-box;min-width:0;border-radius:0}
+html,body{height:100%}
+body{margin:0;background:var(--metal);color:var(--ink);font:14px/1.4 var(--mono);display:grid;grid-template:auto auto minmax(0,1fr) auto/minmax(0,1fr) minmax(280px,340px);overflow:hidden}
+button,select,input{font:500 14px/1 var(--mono);color:var(--ink);background:var(--metal);border:1px solid;border-color:var(--hi) var(--lo) var(--lo) var(--hi);min-height:34px;padding:0 12px;margin:0}
+button{cursor:pointer;white-space:nowrap}
+button:hover{background:color-mix(in srgb,var(--metal),var(--ink) 9%)}
+button:active{border-color:var(--lo) var(--hi) var(--hi) var(--lo)}
+button:disabled{color:var(--soft);cursor:default}
+:focus-visible{outline:2px solid var(--hot);outline-offset:1px}
+[hidden]{display:none!important}
+header{grid-column:1/-1;display:flex;align-items:center;gap:12px;padding:5px 10px;border-bottom:1px solid var(--lo)}
+h1{font:600 14px/1 var(--mono);margin:0;white-space:nowrap}
+header i{flex:1;height:7px;border:solid var(--lo);border-width:1px 0;box-shadow:0 1px var(--hi),inset 0 1px var(--hi)}
+header i:first-child{flex:0 1 28px}
+label{display:flex;align-items:center;gap:8px;color:var(--soft);white-space:nowrap}
+select{min-height:30px;padding:0 6px}
+select option{background:var(--metal);color:var(--ink)}
+#deck{grid-column:1/-1;display:grid;gap:8px;padding:8px 10px 10px;border-top:1px solid var(--hi);border-bottom:1px solid var(--lo);grid-template-columns:auto minmax(0,1fr)}
+#lcd{grid-column:1/-1;background:var(--lcd);color:var(--led);border:1px solid;border-color:var(--lo) var(--hi) var(--hi) var(--lo);padding:10px 14px 9px;display:grid;grid-template-columns:auto minmax(0,1fr) minmax(180px,34%);gap:2px 24px;align-items:center}
+#at{font:400 76px/.78 var(--bit);font-variant-numeric:tabular-nums;white-space:pre;padding-top:6px;min-width:4.6ch}
+#at s{text-decoration:none;opacity:.22}
+#name{font:400 30px/1 var(--bit);overflow-wrap:anywhere}
+#info{font:400 20px/1.15 var(--bit);white-space:pre-wrap;word-spacing:.12em}
+#say{grid-column:1/-1;margin:6px 0 0;padding-top:7px;border-top:1px solid color-mix(in srgb,var(--lcd),var(--led) 28%);min-height:calc(1.4em + 8px)}
+#say b{font-weight:600;margin-right:1ch}
+#scope{display:block;width:100%;height:62px;padding:0;min-height:0;border:0;background:none;cursor:pointer}
+#scope canvas{display:block;width:100%;height:100%}
+#keys{display:flex;gap:4px}
+#play{background:var(--hot);color:var(--paper);min-width:98px;border-color:color-mix(in srgb,var(--hot),#fff 40%) color-mix(in srgb,var(--hot),#000 45%) color-mix(in srgb,var(--hot),#000 45%) color-mix(in srgb,var(--hot),#fff 40%)}
+#play:disabled{background:var(--metal);color:var(--soft)}
+#play::before{content:"";display:inline-block;width:9px;height:10px;margin-right:9px;background:currentColor;clip-path:polygon(0 0,100% 50%,0 100%);vertical-align:-1px}
+#play.on::before{clip-path:polygon(0 0,35% 0,35% 100%,65% 100%,65% 0,100% 0,100% 100%,0 100%)}
+#steps{display:grid;gap:2px;border:1px solid;border-color:var(--lo) var(--hi) var(--hi) var(--lo);background:var(--lo);padding:1px}
+#steps button{border:0;padding:0 2px;min-height:30px;overflow:hidden;font-size:12px;color:var(--soft);background:linear-gradient(90deg,color-mix(in srgb,var(--metal),var(--ink) 20%) var(--p,0%),var(--metal) 0)}
+#steps .past{color:var(--ink)}#steps [aria-current]{color:var(--ink);box-shadow:inset 0 -3px var(--hot)}#steps .tight{font-size:0}
+main{display:flex;flex-direction:column;border-right:1px solid var(--lo);background:var(--paper)}
+#tabs{display:flex;align-items:end;background:var(--metal);padding:6px 10px 0;gap:3px;border-bottom:1px solid var(--lo)}
+#tabs button{border-bottom:0;min-height:33px;color:var(--soft)}#tabs button span{font-weight:400;margin-left:1ch}
+#tabs [aria-selected=true]{background:var(--paper);color:var(--text);margin-bottom:-1px;padding-bottom:1px;border-color:var(--hi) var(--lo) transparent var(--hi)}
+#tabs label{margin-left:auto;padding-bottom:5px}#restore{align-self:center;margin:0 0 5px 8px;border-bottom:1px solid var(--lo)!important;min-height:30px!important}
+.pane{flex:1;overflow:auto;color:var(--text);background:linear-gradient(90deg,transparent var(--gut),var(--line) 0,var(--line) calc(var(--gut) + 1px),transparent 0),var(--paper);background-attachment:local;padding:10px 0;scrollbar-color:var(--dim) var(--paper);scrollbar-width:thin}
+.code{display:grid;min-height:100%;align-content:start}
+.code>*{grid-area:1/1;margin:0;padding:0 14px 0 calc(var(--gut) + 14px);border:0;font:15px/1.7 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;tab-size:4;letter-spacing:0;min-height:0}
+.ghost{visibility:hidden}
+textarea{display:block;width:100%;height:100%;resize:none;background:none;color:transparent;caret-color:var(--hot);outline:0!important;overflow:hidden;z-index:1}
+textarea::selection{background:color-mix(in srgb,var(--num) 38%,transparent)}
+.view{pointer-events:none;counter-reset:n}
+.view div{position:relative}
+.view div::before{counter-increment:n;content:counter(n);position:absolute;right:calc(100% + 14px + 32px);color:var(--dim);font-size:13px;line-height:calc(15px*1.7);white-space:nowrap}
+.view [data-track]::after{content:"";position:absolute;right:calc(100% + 14px + 7px);top:8px;width:20px;height:10px;--m:repeating-linear-gradient(90deg,#000 0 3px,transparent 3px 4.25px);-webkit-mask:var(--m);mask:var(--m);background:linear-gradient(90deg,var(--c) calc(var(--v,0)*1%),var(--line) 0)}
+.view i{font-style:normal}.view .rem{color:var(--dim)}.view .top{color:var(--top)}.view .verb{color:var(--verb)}.view .num{color:var(--num)}
+.view b{font-weight:400;--k:var(--c,var(--hot));transition:background-color .42s steps(5,end),color .42s steps(5,end),box-shadow .42s steps(5,end)}.view .rest{color:var(--dim)}
+.view b.on{transition:none}.view .rest.on{box-shadow:0 2px var(--k)}.view .hit.on{background:var(--k);color:var(--paper)}
+#eval{color:var(--soft)}#eval.due{color:var(--ink);box-shadow:inset 0 -3px var(--hot)}#eval.hit{background:var(--hot);color:var(--paper);border-color:var(--lo) var(--hi) var(--hi) var(--lo)}
+kbd{font:400 12px/1 var(--mono);margin-left:1.2ch}
+.view .wait::before{color:var(--hot);font-weight:600}
+.view .wait{box-shadow:-13px 0 var(--paper),-16px 0 var(--hot)}
+.view .flash{animation:flash .7s steps(6,end)}@keyframes flash{from{background:color-mix(in srgb,var(--hot),transparent 35%)}}
+.view mark{background:color-mix(in srgb,var(--num) 38%,transparent);color:inherit}
+.view u{border-left:.55em solid var(--hot);margin-right:-.55em;text-decoration:none}
+aside{display:flex;flex-direction:column;border-left:1px solid var(--hi);padding:8px 10px 10px;gap:8px}
+h2{font:500 14px/1 var(--mono);margin:0;padding:8px 0 3px;display:flex;justify-content:space-between;color:var(--soft)}
+#list{list-style:none;margin:0;padding:4px 0;flex:1;overflow:auto;background:var(--lcd);border:1px solid;border-color:var(--lo) var(--hi) var(--hi) var(--lo);scrollbar-color:var(--led) var(--lcd);scrollbar-width:thin}
+#list button{display:grid;grid-template-columns:2ch minmax(0,1fr) auto;gap:0 1ch;width:100%;border:0;background:none;color:var(--led);text-align:left;padding:7px 10px;font-weight:400;line-height:1.35;min-height:44px;white-space:normal}
+#list small{grid-column:2;font-size:13px;opacity:.86}#list time{grid-column:3;grid-row:1}
+#list button:hover{background:color-mix(in srgb,var(--lcd),var(--led) 13%)}
+#list [aria-current]{background:color-mix(in srgb,var(--lcd),var(--led) 22%)!important;box-shadow:inset 3px 0 var(--led)}#list [aria-current] span{font-weight:600}
+form{display:flex;gap:4px;align-items:center}form label{flex:1;margin-right:4px}form input{width:7ch;background:var(--lcd);color:var(--led);border-color:var(--lo) var(--hi) var(--hi) var(--lo);text-transform:uppercase;padding:0 8px;flex:1;font-size:16px}
+footer{grid-column:1/-1;display:flex;align-items:center;gap:4px;padding:5px 10px;border-top:1px solid var(--hi);box-shadow:0 -1px var(--lo)}
+#state{flex:1;margin:0;padding-left:8px;color:var(--soft);padding-right:12px;overflow-wrap:anywhere;max-height:5.8em;overflow:auto}#state.bad{color:var(--bad)}
+@media(max-width:900px){body{grid-template-columns:minmax(0,1fr) 250px}#lcd{gap:2px 16px;grid-template-columns:auto minmax(0,1fr) 30%}#at{font-size:60px}#name{font-size:26px}#deck{grid-template-columns:minmax(0,1fr)}#tabs{flex-wrap:wrap}form{flex-wrap:wrap}form label{flex:1 0 100%;margin:0}#open{flex:1}}
+@media(max-width:640px){
+:root{--gut:50px}
+html,body{height:auto}body{display:block;overflow:visible}body{overflow-x:clip}
+form label{flex:1}#open{flex:none}h1{white-space:normal;font-size:13px;line-height:1.2;flex:1}header{padding:4px 12px;margin-bottom:8px}header i,label span.w{display:none}
+button,select,form input{min-height:44px}select{font-size:16px}
+#deck{display:contents}#lcd{margin:0 12px;padding:10px 12px;grid-template-columns:auto minmax(0,1fr)}#at{font-size:64px}#scope{grid-column:1/-1;height:44px!important;min-height:0;margin-top:8px}#say{min-height:calc(4.2em + 8px)}
+#keys{position:sticky;top:0;z-index:3;background:var(--metal);padding:8px 12px;border-bottom:1px solid var(--lo)}#keys button{flex:1;padding:0 6px}
+#steps{margin:8px 12px 10px}#steps button{min-height:44px;font-size:0}
+main{border:solid var(--lo);border-width:1px 0}#tabs{padding:6px 12px 0;align-items:stretch}#tabs button{min-height:44px;flex:1 0 40%;padding:0 6px}#tabs button span{display:none}#tabs label{order:3;margin:6px 0;padding:0;flex:1 0 45%}#tabs select{flex:1}#restore{order:4;flex:1 0 100%!important;min-height:44px!important;margin:0 0 8px}
+#tabs{border-bottom:0}#tabs [aria-selected=true]{margin:0;border-bottom:1px solid var(--hot)}
+.pane{overflow:visible;background-attachment:scroll}.code>*{font-size:13.5px;padding:0 12px 0 calc(var(--gut) + 9px)}
+.view div::before{right:calc(100% + 9px + 21px);line-height:calc(13.5px*1.7)}.view [data-track]::after{width:12px;right:calc(100% + 9px + 5px);top:7px}
+aside{border:0;padding:4px 12px 14px}#list{overflow:visible}
+footer{position:sticky;bottom:0;background:var(--metal);z-index:3;flex-wrap:wrap}#state{padding:2px 0;flex:1 0 100%;order:-1}#state:empty{display:none}footer button{flex:1}
+}
+@media(prefers-reduced-motion:reduce){.view b{transition:none}.view .flash{animation-timing-function:steps(1,end)}}
+@media(pointer:coarse){kbd{display:none}}
+</style></head><body>
+<header><i></i><h1>tatum: techno en pocas líneas</h1><i></i><label for="theme"><span class="w">Colores</span><select id="theme" aria-label="Colores"></select></label></header>
+<section id="deck" aria-label="Reproductor">
+<div id="lcd"><div id="at" aria-hidden="true"><s>00</s>1:1</div><div><div id="name"></div><div id="info"></div></div><button id="scope" aria-label="Cambiar entre barras y onda" title="Barras u onda"><canvas id="cv"></canvas></button><p id="say" aria-live="polite"></p></div>
+<nav id="keys" aria-label="Controles"><button id="play" disabled>Play</button><button id="other">Otro tema</button><button id="again">Desde cero</button></nav>
+<div id="steps" role="group" aria-label="Partes del tema"></div>
+</section>
+<main>
+<div id="tabs"><button id="tab-song" aria-selected="true" role="tab" aria-controls="pane-song">tema.synth<span></span></button><button id="tab-kit" role="tab" aria-selected="false" aria-controls="pane-kit">sonidos.synth<span></span></button><label for="rig">Sonidos de<select id="rig"></select></label><button id="restore" hidden>Volver al original</button></div>
+<div class="pane" id="pane-song"><div class="code"><pre id="ghost" class="ghost" aria-hidden="true"></pre><pre id="view" class="view" aria-hidden="true"></pre><textarea id="text" aria-label="El código del tema" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off"></textarea></div></div>
+<div class="pane" id="pane-kit" hidden><div class="code"><pre class="view" id="kitview" aria-hidden="true"></pre><textarea id="kittext" aria-label="El código de los sonidos" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off"></textarea></div></div>
+</main>
+<aside aria-label="Lista de temas"><h2><span>Temas de esta visita</span><span id="total"></span></h2><ol id="list"></ol>
+<form id="go"><label for="seed">Ir al número<input id="seed" maxlength="4" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="4F2A"></label><button id="open">Abrir</button></form></aside>
+<footer><button id="eval" aria-keyshortcuts="Control+Enter Meta+Enter">Evaluar<kbd>Ctrl Enter</kbd></button><p id="state" role="status">Cargando el motor…</p><button id="resume" hidden>Seguir la demo</button><button id="copy">Copiar código</button></footer>
+<script src="moves.js"></script><script src="compose.js"></script><script src="rigs.js"></script><script src="themes.js"></script><script src="code.js"></script>
+<script>
+{
+const $ = (id) => document.getElementById(id);
+const el = (tag, props, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+const BAR = 16;
+const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+let list = [], now; // the songs of this visit and the one on screen
+let text = "", map = read(""), spots = new Map(), rows = [], lights = [], where = null;
+let rig = "", good = ""; // the sounds playing; the last notes the engine took
+let heard = read(""), coming = null; // what sounds, read; what was evaluated and waits for its bar line
+let edits = {}, sure = {}, drafts = {}; // what the viewer wrote: sounds by song and rig, the same as last evaluated, notes by song
+let mode = "idle"; // idle | demo | mine
+let k = 0, run = 0, on = false, shift = 0, rolling = false;
+let picks = {}; // the sounds picked for a song, where they are not its own
+const time = (s) => { const t = Math.round(s.bars * 240 / s.bpm); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`; };
+const before = (i) => now.steps.slice(0, i).reduce((a, s) => a + s.bars, 0);
+
+// ---- the engine, in a worklet, or in the page where a worklet is refused
+let ctx, send, ear, ids = 0, plays = 0; // plays: a place said before a stop or a start is an old one
+const waiting = new Map();
+const hear = (m) => {
+  if (m.fell) { console.warn("engine fell:", m.fell); state(`El motor se cayó y volvió a arrancar solo. (${m.fell})`, true); }
+  if (m.where) { const p = plays; return setTimeout(() => p === plays && show(m.where), 1000 * (ctx.outputLatency || 0)); }
+  waiting.get(m.id)?.(m.result);
+  waiting.delete(m.id);
+};
+const ask = (m) => new Promise((done) => { m.id = ++ids; waiting.set(m.id, done); send(m); });
+const files = Promise.all([fetch("engine.js").then((r) => r.text()), fetch("tatum.wasm").then((r) => r.arrayBuffer())]);
+async function wake() {
+  ctx = new AudioContext({ sampleRate: 44100, latencyHint: "playback" });
+  const [js, wasm] = await files;
+  const url = URL.createObjectURL(new Blob([js], { type: "text/javascript" }));
+  let node;
+  try {
+    await ctx.audioWorklet.addModule(url).catch(() => ctx.audioWorklet.addModule("engine.js"));
+    node = new AudioWorkletNode(ctx, "tatum", { numberOfInputs: 0, outputChannelCount: [2] });
+    node.port.onmessage = (e) => hear(e.data);
+    send = (m) => node.port.postMessage(m);
+    const up = await ask({ wasm });
+    if (!up.ok) throw new Error(up.crash);
+  } catch (e) {
+    console.warn("sin AudioWorklet, el motor va en la página:", e);
+    if (typeof Engine === "undefined") await new Promise((ok, no) => {
+      const s = document.createElement("script");
+      s.src = "engine.js"; s.onload = ok; s.onerror = no;
+      document.head.append(s);
+    });
+    const here = new Engine(wasm);
+    node = ctx.createScriptProcessor(2048, 0, 2);
+    node.onaudioprocess = ({ outputBuffer: b }) => { here.fill(b.getChannelData(0), b.getChannelData(1)); hear(here.news()); };
+    send = (m) => { const a = here.answer(m); queueMicrotask(() => hear(a)); };
+  }
+  ear = new AnalyserNode(ctx, { fftSize: 4096, smoothingTimeConstant: 0.72, minDecibels: -88, maxDecibels: -22 });
+  node.connect(ear).connect(ctx.destination);
+  globalThis.keepNode = node; // a ScriptProcessor nobody holds may stop
+}
+const utf8 = new TextEncoder();
+const kitKey = () => now.seed + " " + rig;
+const kitText = () => edits[kitKey()] ?? rigText(rig, now);
+const kitHeard = () => sure[kitKey()] ?? rigText(rig, now);
+const pos = () => (where?.step ?? 0) / BAR;
+const play = async (yes) => { await warm; if (rolling !== yes) { rolling = false; await ask({ play: yes }); plays++; where = null; rolling = yes; } };
+// Evaluates: the engine changes over on the next bar line, or keeps what it has.
+const load = async (t, kit = kitHeard()) => {
+  await warm;
+  const seed = now.seed, got = await ask({ load: utf8.encode(kit + "\n" + t), gain: RIGS[rig].gain });
+  if (got.ok && seed === now.seed) {
+    good = t; sure[kitKey()] = kit;
+    coming = { map: read(t), step: rolling ? (Math.floor(pos()) + 1) * BAR : 0 };
+    marks();
+  }
+  return got;
+};
+// The first seconds of a browser with the engine are its slowest: they go by
+// before the first click, unheard.
+let warm = Promise.resolve();
+async function warmUp() {
+  await ask({ load: utf8.encode(rigText(rig, now) + "\n" + now.full), gain: RIGS[rig].gain });
+  await ask({ play: true });
+  for (let i = 0; i < 24 && mode === "idle"; i++) await ask({ skip: 30 });
+  await ask({ play: false });
+}
+
+// ---- the screen
+function draw(t, at = -1, pick) {
+  text = t;
+  map = read(t);
+  $("view").innerHTML = paint(t, map, at, pick);
+  if ($("text").value !== t) $("text").value = t;
+  spots = new Map([...$("view").querySelectorAll("[data-at]")].map((e) => [+e.dataset.at, e]));
+  rows = dress("view");
+  lights = [];
+  $("tab-song").lastChild.textContent = count(t) + " líneas";
+  if (at >= 0) {
+    const caret = $("view").querySelector("u"), pane = $("pane-song");
+    if (caret && pane.scrollHeight > pane.clientHeight) {
+      const c = caret.getBoundingClientRect(), p = pane.getBoundingClientRect();
+      if (c.bottom > p.bottom - 12) pane.scrollTop += c.bottom - p.bottom + 40; else if (c.top < p.top) pane.scrollTop -= p.top - c.top + 40;
+    }
+  }
+  marks();
+  if (where) light();
+}
+// A line that is not what was last evaluated says so.
+function marks() {
+  const had = new Set(good.split("\n")), lines = text.split("\n");
+  [...$("view").children].forEach((e, i) => e.classList.toggle("wait", mode !== "idle" && !!lines[i]?.trim() && !had.has(lines[i])));
+  $("eval").classList.toggle("due", mode === "mine" && text !== good || kitText() !== kitHeard());
+}
+// The key goes down, and what changed flashes: this is when it is evaluated.
+function press() {
+  const all = [...$("view").children], fresh = all.filter((e) => e.classList.contains("wait"));
+  for (const e of fresh.length ? fresh : all) { e.classList.remove("flash"); void e.offsetWidth; e.classList.add("flash"); }
+  $("eval").classList.add("hit");
+  setTimeout(() => $("eval").classList.remove("hit"), 420);
+}
+const colour = (name) => `var(--t-${TRACKS.includes(name) ? name : "air"})`;
+function dress(id) {
+  return [...$(id).querySelectorAll("[data-track]")].map((e) => { e.style.setProperty("--c", colour(e.dataset.track)); return e; });
+}
+function light() {
+  const next = [];
+  if (on) for (const t of where.tracks) {
+    // A line being written lights up once it is evaluated and its bar comes.
+    if (t.rms < 1e-4 || map.blocks[t.name] !== heard.blocks[t.name]) continue;
+    for (const [at] of lit(map, t)) {
+      const e = spots.get(at);
+      if (!e) continue;
+      e.style.setProperty("--c", colour(t.name));
+      next.push(e);
+    }
+  }
+  for (const e of lights) if (!next.includes(e)) e.classList.remove("on");
+  for (const e of next) e.classList.add("on");
+  lights = next;
+}
+const position = () => Math.max(0, (where?.step ?? 0) / BAR + shift);
+function show(w) {
+  if (!rolling) return;
+  where = w;
+  if (coming && w.step >= coming.step) {
+    heard = coming.map; coming = null;
+    setTimeout(() => { if (/^Evaluado\. /.test($("state").textContent)) state("Sonando.", false, false); }, 900);
+  }
+  light();
+  const loud = Object.fromEntries(w.tracks.map((t) => [t.name, t.rms]));
+  for (const e of rows) {
+    // Up at once, down a step at a time.
+    e.held = on ? Math.max((e.held ?? 0) - 0.3, Math.min(5, 5 * (1 + Math.log10((loud[e.dataset.track] ?? 0) + 1e-6) / 2.4)), 0) : 0;
+    const v = Math.round(e.held);
+    if (e.v !== v) { e.v = v; e.style.setProperty("--v", v * 20); }
+  }
+  seek();
+}
+let shown = "";
+function seek() {
+  const p = position(), bar = Math.floor(p) + 1, beat = Math.floor(p * 4) % 4 + 1;
+  const n = String(bar), t = n + ":" + beat;
+  if (t !== shown) { shown = t; $("at").replaceChildren(el("s", { textContent: "0".repeat(Math.max(0, 3 - n.length)) }), t); }
+  const b = $("steps").children[k];
+  if (b && mode === "demo") b.style.setProperty("--p", Math.max(0, Math.min(100, 100 * (p - before(k)) / now.steps[k].bars)).toFixed(1) + "%");
+}
+function state(msg, bad, live = true) {
+  if ($("state").textContent === msg) return;
+  $("state").ariaLive = live ? "polite" : "off"; // what the demo says at every bar is not read out
+  $("state").textContent = msg; $("state").className = bad ? "bad" : "";
+}
+function say(head, words) { $("say").replaceChildren(...(head ? [el("b", { textContent: head })] : []), words); }
+function buttons() {
+  $("play").textContent = on ? "Pausa" : "Play";
+  $("play").className = on ? "on" : "";
+  $("resume").hidden = mode !== "mine";
+  [...$("steps").children].forEach((b, i) => {
+    const here = mode === "demo" && i === k;
+    here ? b.setAttribute("aria-current", "step") : b.removeAttribute("aria-current");
+    b.classList.toggle("past", i < k);
+    if (!here) b.style.setProperty("--p", i < k ? "100%" : "0%");
+  });
+  [...$("list").children].forEach((li, i) => {
+    list[i] === now ? li.firstChild.setAttribute("aria-current", "true") : li.firstChild.removeAttribute("aria-current");
+    li.querySelector("span").textContent = named(list[i]) + (drafts[list[i].seed] != null ? " *" : "");
+  });
+}
+function fit() {
+  for (const b of $("steps").children) { b.classList.remove("tight"); if (b.scrollWidth > b.clientWidth) b.classList.add("tight"); }
+}
+function listing() {
+  $("list").replaceChildren(...list.map((s, i) => el("li", {}, el("button", { id: "song-" + i, onclick: () => open(s) },
+    el("b", { textContent: i + 1, style: "font-weight:400" }), el("span", { textContent: named(s) }), el("time", { textContent: time(s) }), el("small", { textContent: `${s.key}, ${s.bpm} bpm` })))));
+  $("total").textContent = list.length;
+}
+// A song with the sounds of another style says so wherever it is named.
+const named = (s) => s.title + (picks[s.seed] ? " con " + RIGS[picks[s.seed]].label : "");
+const title = () => { $("name").textContent = named(now); };
+// Puts a song on the screen, silent.
+function face(s) {
+  run++;
+  now = s; rig = picks[s.seed] ?? s.rig; k = 0; shift = 0; where = null; good = ""; heard = read(""); coming = null;
+  title();
+  $("info").textContent = `${s.key}   ${s.bpm} bpm   ${time(s)}`;
+  $("rig").replaceChildren(...[s.rig, ...Object.keys(RIGS).filter((id) => id !== s.rig)].map((id) => el("option", { value: id, textContent: RIGS[id].label + (id === s.rig ? " (original)" : "") })));
+  $("rig").value = rig;
+  $("steps").style.gridTemplateColumns = s.steps.map((p) => (p.name.length + Math.sqrt(p.bars)).toFixed(2) + "fr").join(" ");
+  $("steps").replaceChildren(...s.steps.map((p, i) => el("button", { id: "step-" + i, textContent: p.name, title: p.name, ariaLabel: p.name, onclick: () => start(() => demo(i)) })));
+  $("ghost").textContent = s.full + "\n";
+  drawKit(); fit();
+}
+
+// ---- the demo
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const alive = async (me) => { while (me === run && !on) await sleep(60); return me === run; };
+const until = async (bar, me) => { while (pos() < bar) { if (!(await alive(me))) return false; await sleep(40); } return me === run; };
+// Writes the next text, silent, by the clock of the audio: it waits in a
+// pause, and a browser that falls behind skips frames instead of the bar.
+async function write(to, me) {
+  const frames = calm ? moves(text, to).slice(-1) : moves(text, to);
+  let due = ctx.currentTime;
+  for (const f of frames) {
+    due += f.ms / 1000;
+    if (due < ctx.currentTime && f !== frames.at(-1)) continue;
+    draw(f.text, f.caret, f.pick);
+    while (ctx.currentTime < due) { if (!(await alive(me))) return false; await sleep(20); }
+  }
+  return me === run;
+}
+async function demo(from) {
+  const me = ++run, s = now, bar = 240000 / s.bpm;
+  mode = "demo"; k = from; delete drafts[s.seed];
+  state("");
+  if (from === 0) await play(false);
+  if (me !== run) return;
+  draw(s.steps[from].texts[0]); buttons();
+  // One change at a time: written in silence, evaluated just before its
+  // phrase, and left to sound.
+  let at = 0, bars = 0;
+  for (let i = from; i < s.steps.length; i++) {
+    const part = s.steps[i];
+    let into = 0;
+    for (const [j, t] of part.texts.entries()) {
+      if (bars) {
+        const hand = writing(text, t) / bar;
+        if (!(await until(at + bars - REST - hand, me))) return;
+        say(part.name, part.say);
+        state("Escribiendo. Todavía no suena.", false, false);
+        if (!(await write(t, me)) || !(await until(at + bars - 0.4, me))) return;
+      } else say(part.name, part.say);
+      press();
+      let got = await load(t);
+      if (got.crash && me === run) got = await load(t); // it started again: once more
+      if (me !== run) return;
+      if (!got.ok) { hands(); return complain(got); }
+      at = rolling ? Math.floor(pos()) + 1 : 0;
+      await play(true);
+      if (me !== run) return;
+      k = i; shift = before(i) + into - at; bars = part.lengths[j]; into += bars;
+      buttons();
+      state(`Evaluado. Entra en el compás ${at + shift + 1}.`, false, false);
+    }
+  }
+  if (!(await until(at + bars - 0.05, me))) return;
+  const next = list.indexOf(s) + 1;
+  if (next >= list.length) add(compose(newSeed()));
+  open(list[next]);
+}
+
+// ---- the songs
+function add(s) { list.push(s); listing(); }
+function open(s) {
+  face(s);
+  $("list").children[list.indexOf(s)]?.scrollIntoView({ block: "nearest" });
+  const draft = drafts[s.seed];
+  if (draft == null) return start(() => demo(0));
+  mode = "mine"; draw(draft); mine0(); buttons();
+  start(async () => { await play(false); await mine(); });
+}
+$("other").onclick = () => { add(compose(newSeed())); open(list.at(-1)); };
+$("go").onsubmit = (e) => {
+  e.preventDefault();
+  const seed = $("seed").value.trim().toUpperCase();
+  if (!/^[0-9A-Z]{4}$/.test(seed)) return state("El número de un tema son cuatro letras o cifras, por ejemplo 4F2A.", true);
+  let s = list.find((x) => x.seed === seed);
+  try { if (!s) add(s = compose(seed)); } catch { return state(`No hay un tema con el número ${seed}.`, true); }
+  $("seed").value = "";
+  open(s);
+};
+
+// ---- the sounds
+const count = (t) => t.split("\n").filter((l) => l.trim()).length;
+function drawKit() {
+  const t = kitText();
+  $("kitview").innerHTML = paint(t, read(""));
+  dress("kitview");
+  if ($("kittext").value !== t) $("kittext").value = t;
+  $("tab-kit").lastChild.textContent = count(t) + " líneas";
+  $("restore").hidden = edits[kitKey()] == null;
+}
+// The notes that were sounding, with these sounds.
+async function sounds(msg) {
+  drawKit();
+  if (!ctx || !good) { marks(); return state(msg); }
+  const got = await load(good, kitText());
+  if (got.ok) state(msg); else complain(got);
+}
+$("rig").onchange = () => {
+  rig = $("rig").value;
+  if (rig === now.rig) delete picks[now.seed]; else picks[now.seed] = rig;
+  title(); buttons();
+  sounds("Es el mismo tema, " + (rig === now.rig ? "otra vez con sus sonidos" : `ahora con los sonidos de ${RIGS[rig].label}`) + (rolling && good ? ", desde el compás siguiente." : ". Tocá Play."));
+};
+$("restore").onclick = () => { delete edits[kitKey()]; delete sure[kitKey()]; sounds("Volvieron los sonidos sin tus cambios."); };
+$("kittext").oninput = () => { edits[kitKey()] = $("kittext").value; drawKit(); marks(); state(unheard()); };
+const tab = (kitOn) => {
+  $("pane-kit").hidden = !kitOn; $("pane-song").hidden = kitOn;
+  $("tab-kit").setAttribute("aria-selected", kitOn); $("tab-song").setAttribute("aria-selected", !kitOn);
+};
+$("tab-song").onclick = () => tab(false);
+$("tab-kit").onclick = () => tab(true);
+
+// ---- your hands
+// The engine reads the sounds and the notes as one text.
+function because(e, notes = text) {
+  const above = kitText().split("\n").length;
+  let line = e.line;
+  const track = /^track '(\w+)'/.exec(e.msg);
+  if (!line && track) {
+    const i = notes.split("\n").findIndex((l) => new RegExp(`^\\s*track\\s+${track[1]}\\b`).test(l));
+    if (i >= 0) line = above + i + 1;
+  }
+  if (!line) return e.msg;
+  return (line <= above ? `Sonidos, línea ${line}: ` : `Línea ${line - above}: `) + e.msg;
+}
+const complain = (got, notes) => state(got.crash ? `El motor se cayó con este cambio y volvió a arrancar. (${got.crash})` : because(got.errors[0], notes).replace(/[.?]?$/, (c) => (c === "?" ? "?" : ".")) + " Mientras, sigue sonando lo anterior.", true);
+const touch = matchMedia("(pointer: coarse)").matches, keyName = /Mac|iP/.test(navigator.platform) ? "Cmd" : "Ctrl";
+document.querySelector("kbd").textContent = keyName + " Enter";
+const unheard = () => touch ? "Sin evaluar. Tocá Evaluar para que suene." : `Sin evaluar. ${keyName}+Enter para que suene.`;
+const mine0 = () => say("Tocás vos", "Escribí tranquilo: el sonido cambia cuando evaluás. Con # adelante, una línea se calla.");
+// The viewer takes over. A line the demo had half written goes back.
+function hands() {
+  run++;
+  mode = "mine"; mine0();
+  if (rolling && good && text !== good) { const at = $("text").selectionStart; draw(good); $("text").setSelectionRange(at, at); }
+  marks(); buttons();
+}
+$("text").onclick = () => { if (mode === "demo" && rolling) { hands(); state("La demo te espera. Lo que suena sigue sonando."); } };
+$("text").oninput = () => {
+  const t = $("text").value;
+  if (mode !== "mine") { run++; mode = "mine"; mine0(); }
+  draw(drafts[now.seed] = t);
+  buttons();
+  state(unheard());
+};
+// Notes and sounds as they are on the screen, on the next bar line.
+async function mine() {
+  press();
+  const t = text, got = await load(t, kitText());
+  if (mode !== "mine") return;
+  if (!got.ok) return complain(got);
+  const from = rolling ? Math.floor(pos() + shift) + 2 : 1;
+  await play(true);
+  state(t === text ? `Evaluado. Entra en el compás ${from}.` : unheard());
+}
+function evaluate() {
+  if (!on || mode === "idle") return $("play").disabled || (mode === "mine" ? start(mine) : $("play").onclick());
+  if (mode === "mine") return mine();
+  if (kitText() === kitHeard()) return state("Ahora evalúa la demo. Cambiá algo del código y evaluá vos.");
+  press(); sounds("Evaluado: cambió el sonido.");
+}
+$("eval").onclick = evaluate;
+document.onkeydown = (e) => {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+  if (e.key === "Enter") evaluate();
+  else if (e.key === ".") $("play").disabled || $("play").onclick();
+  else if (e.key === "/" && e.target.matches("textarea")) mute(e.target);
+  else return;
+  e.preventDefault();
+};
+// Puts a # in front of the lines picked, or takes it off.
+function mute(box) {
+  const t = box.value, a = t.lastIndexOf("\n", box.selectionStart - 1) + 1, z = t.indexOf("\n", box.selectionEnd), b = z < 0 ? t.length : z;
+  const lines = t.slice(a, b).split("\n"), off = lines.every((l) => isOff(l) || !l.trim());
+  const to = lines.map((l) => (!l.trim() ? l : off ? bare(l) : "# " + l)).join("\n");
+  box.setSelectionRange(a, b);
+  // Typed as the keyboard would, so it can be undone.
+  if (!document.execCommand("insertText", false, to)) { box.setRangeText(to, a, b, "end"); box.oninput(); }
+  if (lines.length > 1) box.setSelectionRange(a, a + to.length);
+}
+async function start(then) {
+  $("play").disabled = true;
+  try {
+    if (!start.up) { state("Prendiendo…"); start.up = wake(); }
+    if (!on) ctx.resume(); // inside the click, or a phone keeps it silent
+    await start.up;
+    if (!on) await ctx.resume();
+    if ($("state").textContent === "Prendiendo…") state("");
+    on = true;
+    then?.();
+    spin();
+  } catch (e) { state("Este navegador no dejó arrancar el audio: " + e, true); start.up = ctx = null; }
+  $("play").disabled = false;
+  buttons();
+}
+$("play").onclick = () => {
+  if (on) { on = false; ctx.suspend(); if (where) show(where); return buttons(); }
+  start(mode === "idle" ? () => demo(0) : mode === "mine" && !(rolling && good) ? mine : null);
+};
+$("again").onclick = () => start(() => demo(0));
+$("resume").onclick = () => start(() => demo(k));
+$("copy").onclick = async () => {
+  try { await navigator.clipboard.writeText(kitText() + "\n\n" + text + "\n"); state("Copiado, con los sonidos. Guardalo como tema.synth y corré: tatum watch tema.synth"); }
+  catch { tab(false); $("text").focus(); $("text").select(); state("Seleccionado: copialo con el teclado."); }
+};
+
+// ---- the analyser
+let wave = false, spinning = false, ink = {}, peaks = [], last = 0;
+$("scope").onclick = () => { wave = !wave; if (!spinning) scope(); };
+function scope() {
+  const c = $("cv"), g = c.getContext("2d"), r = devicePixelRatio || 1, W = c.clientWidth, H = c.clientHeight;
+  if (c.width !== Math.round(W * r) || c.height !== Math.round(H * r)) { c.width = Math.round(W * r); c.height = Math.round(H * r); }
+  g.setTransform(r, 0, 0, r, 0, 0);
+  g.clearRect(0, 0, W, H);
+  const live = on && ear && !calm;
+  let moving = false;
+  if (wave) {
+    const d = new Uint8Array(1024).fill(128);
+    if (live) ear.getByteTimeDomainData(d);
+    g.fillStyle = ink.led;
+    let y0 = H / 2;
+    for (let x = 0; x < W; x += 2) {
+      const y = H / 2 + (d[Math.floor(x / W * 1023)] - 128) / 128 * H * 0.95;
+      g.fillRect(x, Math.round(Math.min(y, y0)), 2, Math.max(2, Math.abs(y - y0)));
+      y0 = y;
+    }
+    return live;
+  }
+  const n = Math.floor((W + 2) / 9), rowsN = Math.floor((H + 1) / 4), d = new Uint8Array(ear?.frequencyBinCount ?? 2048);
+  if (live) ear.getByteFrequencyData(d);
+  const hz = (ctx?.sampleRate ?? 44100) / 2 / d.length;
+  for (let i = 0; i < n; i++) {
+    const lo = 32 * 440 ** (i / n), hi = 32 * 440 ** ((i + 1) / n);
+    let v = 0;
+    for (let b = Math.floor(lo / hz); b <= Math.max(Math.floor(lo / hz), hi / hz - 1); b++) v = Math.max(v, d[b]);
+    const h = Math.round(v / 255 * (0.8 + 0.3 * i / n) * rowsN);
+    peaks[i] = Math.max(h, (peaks[i] ?? 0) - 0.22);
+    if (peaks[i] > 0) moving = true;
+    for (let j = 0; j < rowsN; j++) {
+      const up = j / rowsN, dark = j >= h;
+      if (dark && j > 0) continue;
+      g.globalAlpha = dark ? 0.35 : 1;
+      g.fillStyle = ink.vu[up > 0.82 ? 2 : up > 0.55 ? 1 : 0];
+      g.fillRect(i * 9, H - 3 - j * 4, 7, 3);
+    }
+    g.globalAlpha = 1;
+    if (peaks[i] >= 1) { g.fillStyle = ink.led; g.fillRect(i * 9, H - 3 - Math.min(rowsN - 1, Math.round(peaks[i])) * 4, 7, 2); }
+  }
+  return live || moving;
+}
+function spin() {
+  if (spinning) return;
+  spinning = true;
+  const turn = (t) => {
+    if (t - last < 30) return requestAnimationFrame(turn);
+    last = t;
+    scope() ? requestAnimationFrame(turn) : (spinning = false);
+  };
+  requestAnimationFrame(turn);
+}
+
+// ---- the colours
+let theme = "Clásico";
+function wear(name) {
+  theme = name in THEMES ? name : "Clásico";
+  const t = THEMES[theme], css = document.documentElement.style;
+  for (const key in t) if (typeof t[key] === "string" && key !== "scheme") css.setProperty("--" + key, t[key]);
+  TRACKS.forEach((n, i) => css.setProperty("--t-" + n, t.tracks[i]));
+  css.colorScheme = t.scheme;
+  ink = t; $("theme").value = theme;
+  if (!spinning) scope();
+}
+$("theme").replaceChildren(...Object.keys(THEMES).map((n) => el("option", { textContent: n })));
+$("theme").onchange = () => { wear($("theme").value); try { localStorage.setItem("tatum-theme", theme); } catch {} };
+
+if (/iP(hone|ad)/.test(navigator.userAgent)) document.querySelector("[name=viewport]").content += ",maximum-scale=1"; // no zoom on focus
+files.then(() => {
+  // Everything that takes a while happens before the first click, where the browser lets it.
+  start.up ??= wake();
+  start.up.then(() => { if (mode === "idle") warm = warmUp(); }, () => { start.up = ctx = null; });
+  $("play").disabled = false; if (mode === "idle") state("Tocá Play. Cuando quieras, cambiá el código y evaluá." + (/iP(hone|ad)/.test(navigator.userAgent) ? " Sacá el modo silencio del iPhone." : "")); }, (e) => state("No se pudo bajar el motor: " + e, true));
+globalThis.claude?.hot?.snapshot?.(() => ({ theme, seeds: list.map((s) => s.seed), seed: now.seed, picks, edits, sure, drafts, mine: mode === "mine" }));
+const boot = (d) => {
+  let saved = d?.theme;
+  try { saved ??= localStorage.getItem("tatum-theme"); } catch {}
+  wear(saved);
+  edits = d?.edits ?? {}; sure = d?.sure ?? {}; picks = d?.picks ?? {}; drafts = d?.drafts ?? {};
+  for (const s of d?.seeds ?? []) try { list.push(compose(s)); } catch {}
+  while (list.length < 7) list.push(compose(newSeed()));
+  listing();
+  face(list.find((s) => s.seed === d?.seed) ?? list[0]);
+  if (d?.mine && drafts[now.seed] != null) { mode = "mine"; draw(drafts[now.seed]); mine0(); }
+  else { draw(now.steps[0].texts[0]); say("", "Cada visita arma temas nuevos. Tocá Play y mirá cómo se escribe este."); }
+  buttons();
+};
+document.fonts?.ready.then(() => { fit(); });
+new ResizeObserver(() => { fit(); if (!spinning) scope(); }).observe($("steps"));
+globalThis.claude?.hot?.ready ? globalThis.claude.hot.ready(boot) : boot();
+}
+</script></body></html>

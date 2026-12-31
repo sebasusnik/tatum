@@ -114,6 +114,14 @@ impl SongEngine {
         (t.step_in_loop() + len - 1) % len
     }
 
+    /// Which of the patterns its `play` line goes through a track is on,
+    /// counted as written: 1 on the second chord of `on Gm9 Gm9 Cm9`.
+    pub fn track_alternative(&self, idx: usize) -> usize {
+        let Some(t) = self.tracks.get(idx) else { return 0 };
+        let Some(plan) = t.play.and_then(|p| self.plays.get(p)) else { return 0 };
+        (t.loop_index % plan.alternatives.max(1) as u64) as usize
+    }
+
     /// Whether a track whose `play` line changes loop by loop is on one of
     /// its transformed loops -- `every 4 rev` on the fourth, say -- for the
     /// live screen to light up.

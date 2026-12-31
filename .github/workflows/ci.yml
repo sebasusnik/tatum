@@ -153,6 +153,14 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
       # The browser runs the same core; `no_std` is only proven by this target.
       - run: cargo build -p tatum-wasm --target wasm32-unknown-unknown --locked
+      # The techno page: 200 of the songs it can compose, in every rig, through
+      # the engine it ships. A DSL change that breaks them breaks the page. The
+      # CLI has to be the version of the crate in Cargo.lock.
+      - uses: taiki-e/install-action@ab6895351a88b908e96a4697860d4ffea5e57dbe # v2
+        with:
+          tool: wasm-bindgen@0.2.128
+      - run: ./wasm/examples/techno/build.sh
+      - run: node wasm/examples/techno/test.mjs
 
   # A smaller machine can build the engine at a lower rate (TATUM_SAMPLE_RATE).
   # Lengths written in samples at 44.1 kHz fall off the end of shorter buffers

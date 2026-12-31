@@ -194,7 +194,7 @@ more parts pile up on the same range.
 
 Workspace: `core` (engine, DSL, registry), `cli`, `debug` (the analysis behind `tatum
 debug`), `mcp`, `wasm` (browser bindings; `wasm/examples/worklet/` runs them in an
-AudioWorklet).
+AudioWorklet, `wasm/examples/techno/` is a page that composes techno and types it live).
 
 ## License
 

@@ -10,6 +10,13 @@ use wasm_bindgen::prelude::*;
 use tatum_core::live::{LivePlanner, LivePlayer};
 use tatum_core::BLOCK_SIZE;
 
+/// A panic is an exception that says what and where, and not `unreachable`.
+/// The instance is done after it: the page starts another.
+fn say_panics() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| std::panic::set_hook(Box::new(|info| wasm_bindgen::throw_str(&info.to_string()))));
+}
+
 #[wasm_bindgen]
 pub fn wasm_memory() -> JsValue {
     wasm_bindgen::memory()
@@ -47,6 +54,7 @@ impl Default for Tatum {
 impl Tatum {
     #[wasm_bindgen(constructor)]
     pub fn new() -> Self {
+        say_panics();
         Self {
             planner: LivePlanner::new(),
             player: LivePlayer::new(),
@@ -82,6 +90,19 @@ impl Tatum {
             }
         }
         self.result_buf.as_ptr()
+    }
+
+    /// What the playing song is levelled by: measured on the first text
+    /// loaded, or given by `set_output_gain`. 0 with nothing loaded.
+    pub fn output_gain(&self) -> f32 {
+        self.player.engine().map_or(0.0, |e| e.output_gain())
+    }
+
+    /// Level every text loaded from now on by `gain` instead of measuring the
+    /// first one. Measuring renders the song, seconds of silence on a phone:
+    /// a page that knows its songs measures them beforehand.
+    pub fn set_output_gain(&mut self, gain: f32) {
+        self.planner.set_output_gain(gain);
     }
 
     /// Length of the last result JSON buffer.
@@ -170,6 +191,31 @@ impl Tatum {
                 engine.track_level(i),
                 engine.track_pan(i),
             ));
+        }
+        json.push(']');
+        self.result_buf = json.into_bytes();
+        self.result_buf.as_ptr()
+    }
+
+    /// Where every track is, for a screen that lights the text up as it
+    /// plays: `[{"name","pattern","at","step","rms"}]`. `rms` is since the last
+    /// call, `at` the place of the pattern in a `play` line that has several. A pattern the file does not name is called as the engine calls
+    /// it: `{bass}`, `{riff on A2}`.
+    pub fn track_positions(&mut self) -> *const u8 {
+        let mut json = String::from("[");
+        if let Some(e) = self.player.engine_mut() {
+            for i in 0..e.track_count() {
+                let comma = if i > 0 { "," } else { "" };
+                json.push_str(&alloc::format!(
+                    r#"{comma}{{"name":"{}","pattern":"{}","at":{},"step":{},"rms":{:.4}}}"#,
+                    e.track_name(i),
+                    e.pattern_name(e.track_pattern(i)),
+                    e.track_alternative(i),
+                    e.track_step(i),
+                    e.track_rms(i),
+                ));
+            }
+            e.reset_meters();
         }
         json.push(']');
         self.result_buf = json.into_bytes();

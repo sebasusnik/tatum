@@ -15,6 +15,8 @@
 //! edge to half the rate (Nelder-Mead from 60 random starts); the test below
 //! holds them to what they were designed for.
 
+use crate::math;
+
 /// One halfband with `N` allpass sections a chain: its state, a number a
 /// section. The coefficients are handed in with each call ([`WIDE`],
 /// [`STEEP`]), so that a node which holds several of these holds only what
@@ -55,7 +57,9 @@ impl<const N: usize> Halfband<N> {
     fn chain(s: &mut [f32; N], a: &[f32; N], mut v: f32) -> f32 {
         for i in 0..N {
             let y = a[i] * v + s[i];
-            s[i] = v - a[i] * y;
+            // Flushed: in the gaps between hits it would sit on denormals,
+            // and what is run at four times the rate pays for them four times.
+            s[i] = math::flush(v - a[i] * y);
             v = y;
         }
         v

@@ -9,6 +9,7 @@
 
 use tatum_core::effects::eq::{Band, ParamEq};
 use tatum_core::primitives::filter::{BiquadFilter, FilterType, LadderFilter, SvfFilter};
+use tatum_core::song_engine::SongEngine;
 use tatum_core::SAMPLE_RATE;
 
 /// How many of the samples of the last of four silent seconds after an
@@ -66,5 +67,29 @@ fn no_filter_is_left_on_denormals_after_a_sound() {
     for (name, n, rang) in &found {
         assert!(rang, "{name}: nothing came out of it");
         assert_eq!(*n, 0, "{name}: {n} denormal samples in a second of silence");
+    }
+}
+
+/// `saturate` and `clip` on a bus of drums cost twenty times more in the gaps
+/// between two hits than in the hits, in wasm: the halfbands they run between
+/// never let go of what they held, and every sample of the two seconds counted
+/// here was denormal. One hit, and then the bus alone.
+#[test]
+fn a_bus_that_shapes_is_not_left_on_denormals_after_a_hit() {
+    for fx in ["saturate(1.4)", "clip(1, ceiling=-3db)", "tape(0.3)"] {
+        let src = format!(
+            "tempo 120\n\
+             instrument hats {{ hat(decay=42ms) as h\n h > out }}\n\
+             bus kit\n\
+             kit {{ in > {fx} > master }}\n\
+             track hats {{ play {{ hat: X - - - -*28 }} out > kit }}\n"
+        );
+        let mut e = SongEngine::from_source(&src).unwrap_or_else(|err| panic!("{fx}: {err}"));
+        let (left, right) = e.render(2);
+        assert!(left[..left.len() / 8].iter().any(|v| v.abs() > 1e-3), "{fx}: nothing came out of it");
+        for (side, x) in [("left", &left), ("right", &right)] {
+            let n = x[x.len() / 2..].iter().filter(|v| **v != 0.0 && v.abs() < f32::MIN_POSITIVE).count();
+            assert_eq!(n, 0, "{fx}, {side}: {n} denormal samples in two seconds of silence");
+        }
     }
 }
