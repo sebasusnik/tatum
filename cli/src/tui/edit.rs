@@ -410,7 +410,7 @@ mod tests {
     /// done to them, and never the notes: every op, on lines written every way.
     #[test]
     fn a_key_never_touches_notes_written_in_the_line() {
-        let notes = "{\n        A2:0.9 - C3 -   # rev } level\n        E3*2 .. - -\n    }";
+        let notes = "{\n        A2:0.9 - {C3 -}*2   # rev } level\n        E3*2 .. - -\n    }";
         let ops = [
             Op::Toggle(Toggle::Rev),
             Op::Toggle(Toggle::Fast),

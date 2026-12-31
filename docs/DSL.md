@@ -242,6 +242,7 @@ pattern riff { 1.2:0.9  -  ~5.2:0.8  ..  [1.3 3.3 5.3]:0.6  ..  ..  .. }
 | `Fm9` `Dbmaj7/2` `C7:0.6` | chord symbol: root, optional `#`/`b`, quality, optional `/octave` (default 3), then `:velocity` and `(locks)` as usual. Qualities: maj, m, 7, maj7, m7, 9, maj9, m9, add9, madd9, 6, m6, sus2, sus4, 7sus4, dim, dim7, m7b5, aug, 11, m11, 13, maj13, m13, 5, mmaj7. A note token with octave 7 or above (`C7`, `Ab9`) is read as a chord, from octave 3; for a power chord write `E5/3` (bare `E5` is the note). To be sure which you mean: the chord with an octave, `E7/3` (never a note), and the note of octave 7 in brackets, `[E7]` (a chord of one note, which is the note). `tatum check` warns `chord_or_note` when a pattern writes such a token bare and has no other chord symbol in it (`Fm9`, `C7/3`) but does have plain notes; a pattern of nothing but such chords (`C7 .. F7 .. G7 ..`) is plainly a progression and is not warned. |
 | `A2?0.5` `1.3:0.8?0.25` `[A3 C4]?0.5` | the chance a note, degree or chord sounds this time, drawn from the track's own seeded stream, so a render is the same every time. Drum hits take it the same way (`x?0.4`) |
 | `x(3,8)` `C3(3,8)` `x(5,8,2)` | a Euclidean rhythm: 3 hits spread as evenly as 8 steps allow (`x - - x - - x -`), optionally rotated. Expands to that many steps |
+| `{a b c}*4` | a **group**: those steps, that many times over (1 to 256), as if they were typed out. Everything a step can carry goes with it, a group can go inside another, and on a drum lane it repeats that stretch of the lane: `hat: {- - x -}*4`. Note that `<a b c>` is a run inside one step, not one of them per loop as in Strudel: for that, `play a, b, c` |
 | `<x o - X>` on a drum lane | hits inside ONE step, each at its own velocity, `-` a gap: a flam, a 32nd ghost, a roll that swells instead of a machine gun |
 | `1.2:0.8(cutoff=0.4, edepth=0.3, res=0.6, gate=0.5)` | per-step parameter lock: `gate` on every module; the filter on `bass` (it stays until the next lock) and on `keys` and instrument graphs (that note only; `keys` has no filter envelope for `edepth`). `res=` is 0..1 like every filter's resonance, and a value outside it is an error with its line; `cutoff=`, `edepth=` and `gate=` have no one range (it depends on the module), so they are not checked |
 
@@ -253,8 +254,8 @@ Drum patterns use labeled lanes:
 ```
 pattern beat {
     kick:  X - - -  x - - -  X - - -  x - x:0.6 -
-    snare: - - - -  X - - -  - - - -  X - - -
-    hat:   x x x x  x x x x  x x x x  x x x x
+    snare: {- - - -  X - - -}*2
+    hat:   {x x x:0.6 x}*4
 }
 ```
 

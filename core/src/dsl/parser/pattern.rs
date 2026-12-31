@@ -13,12 +13,14 @@ use crate::dsl::lexer::Token;
 
 use super::{Parser, describe_token};
 
+/// The most steps a row can have once its groups are written out: 256 bars.
+const MAX_ROW_STEPS: usize = 4096;
+
 impl Parser {
     // ── Pattern ──
 
     pub(super) fn parse_pattern_or_scene(&mut self, song: &mut Song) {
-        // "pattern" can be either a note pattern or a scene definition
-        // Peek ahead: if the body contains "track" keywords, it's a scene
+        // "pattern" can be either a note pattern or a scene definition.
         let name = match self.expect_ident() {
             Some(n) => n,
             None => return,
@@ -27,24 +29,15 @@ impl Parser {
             return;
         }
 
-        // Look ahead to determine if this is a scene or a note pattern
-        let saved_pos = self.pos;
-        let mut is_scene = false;
-        let mut depth = 1;
-        let mut scan = self.pos;
-        while scan < self.tokens.len() && depth > 0 {
-            match &self.tokens[scan].token {
-                Token::LBrace => depth += 1,
-                Token::RBrace => depth -= 1,
-                Token::Track | Token::Extends | Token::Tempo | Token::Auto => {
-                    is_scene = true;
-                    break;
-                }
-                _ => {}
-            }
-            scan += 1;
-        }
-        self.pos = saved_pos;
+        // A scene's body starts with what only a scene has. Looking for a
+        // `track` anywhere took a pattern whose brace never closed, and the
+        // tracks under it, for a scene, and dropped its notes without a word.
+        let mut first =
+            self.tokens[self.pos.min(self.tokens.len())..].iter().map(|s| &s.token).filter(|t| **t != Token::Newline);
+        let is_scene = match first.next() {
+            Some(Token::Ident(_)) => matches!(first.next(), Some(Token::Eq)),
+            word => matches!(word, Some(Token::Track | Token::Extends | Token::Tempo | Token::Auto)),
+        };
 
         if is_scene {
             self.parse_scene_body(name, None, &mut song.scenes);
@@ -61,11 +54,40 @@ impl Parser {
         let mut first_row = true;
         let mut labeled_mode = false;
         let mut pending_slide = false;
+        // The `{` groups open here, innermost last: where in the row each
+        // starts, and where in the text its brace is.
+        let mut groups: Vec<(usize, (usize, usize))> = Vec::new();
+        // The pattern's own brace is the token before.
+        let opened = self.tokens.get(self.pos.saturating_sub(1)).map_or((0, 0), |s| (s.line, s.col));
+        let mut closed = true;
 
         // Skip leading newlines only
         self.skip_newlines();
 
         loop {
+            // `{ a b }*4`: the steps since its brace, four times over.
+            if let (Some(&(from, at)), Token::RBrace) = (groups.last(), self.peek()) {
+                self.advance();
+                groups.pop();
+                self.repeat_group(&mut current_row, from, at);
+                continue;
+            }
+            // A block's word here means a brace was never closed; one error
+            // at the brace, not one per word of the rest of the file.
+            if self.starts_a_block() && !(groups.is_empty() && matches!(self.peek(), Token::Eof)) {
+                let ((line, col), like) = match groups.last() {
+                    Some(&(_, at)) => (at, "a group is `{ a b }*2`"),
+                    None => (opened, "a pattern is `{ a b }`"),
+                };
+                self.errors.push(ParseError {
+                    line,
+                    col,
+                    message: format!("pattern '{}': this `{{` is never closed; {}", name, like),
+                });
+                rows.push(current_row);
+                closed = false;
+                break;
+            }
             if self.at_block_end() {
                 if !current_row.is_empty() {
                     rows.push(current_row);
@@ -74,7 +96,7 @@ impl Parser {
             }
 
             // At the start of a new row, check for labeled drum lane: ident ":"
-            if current_row.is_empty() {
+            if current_row.is_empty() && groups.is_empty() {
                 if let Token::Ident(ref label) = self.peek().clone() {
                     let saved_pos = self.pos;
                     let label = label.clone();
@@ -112,6 +134,21 @@ impl Parser {
             }
 
             match self.peek().clone() {
+                Token::LBrace => {
+                    let (line, col) = (self.span().line, self.span().col);
+                    if core::mem::take(&mut pending_slide) {
+                        self.errors.push(ParseError {
+                            line,
+                            col,
+                            message: format!(
+                                "pattern '{}': `~` slides into one note; write it on the group's first, `{{ ~A2 ... }}`",
+                                name
+                            ),
+                        });
+                    }
+                    groups.push((current_row.len(), (line, col)));
+                    self.advance();
+                }
                 // Slide marker: `~1.5` glides into the note instead of retriggering
                 Token::Tilde => {
                     self.advance();
@@ -478,6 +515,11 @@ impl Parser {
                         current_row.push(Step::Tie);
                     }
                 }
+                // Inside a group a new line is only a space: what is repeated
+                // is the steps, in one row, as if written out.
+                Token::Newline if !groups.is_empty() => {
+                    self.advance();
+                }
                 Token::Newline => {
                     // A drum lane may be written across several lines. Ending
                     // the row at the first newline turned the continuation into
@@ -518,7 +560,9 @@ impl Parser {
             }
         }
 
-        self.expect(&Token::RBrace);
+        if closed {
+            self.expect(&Token::RBrace);
+        }
         if !lane_labels.is_empty() && lane_labels.len() != rows.len() {
             let s = self.span();
             self.errors.push(ParseError {
@@ -534,6 +578,56 @@ impl Parser {
             Some(i) => patterns[i] = def,
             None => patterns.push(def),
         }
+    }
+
+    /// The `*N` after a group's closing brace, and the steps from `from` on
+    /// written that many times. `at` is where the group opened.
+    fn repeat_group(&mut self, row: &mut Vec<Step>, from: usize, at: (usize, usize)) {
+        let mut fail = |line, col, message| self.errors.push(ParseError { line, col, message });
+        if row.len() == from {
+            fail(at.0, at.1, String::from("this group `{ }` has no steps"));
+        }
+        if !matches!(self.tokens[self.pos.min(self.tokens.len() - 1)].token, Token::Star) {
+            fail(at.0, at.1, String::from("a group says how many times it plays, right after its brace: `{ a b }*2`"));
+            return;
+        }
+        let n = self.repeat_count();
+        let steps = row.len() - from;
+        // Groups go inside groups, so a short line could ask for any number.
+        if from + steps * n > MAX_ROW_STEPS {
+            self.errors.push(ParseError {
+                line: at.0,
+                col: at.1,
+                message: format!(
+                    "this group makes a row of {} steps; the most is {} ({} bars of 4/4)",
+                    from + steps * n,
+                    MAX_ROW_STEPS,
+                    MAX_ROW_STEPS / 16
+                ),
+            });
+            // Said once, not again by every group around it.
+            row.truncate(from + 1);
+            return;
+        }
+        for _ in 1..n {
+            row.extend_from_within(from..from + steps);
+        }
+    }
+
+    /// A word that only starts a block or a line at the top level: the end of
+    /// a pattern that never closed.
+    fn starts_a_block(&self) -> bool {
+        matches!(
+            self.peek(),
+            Token::Eof
+                | Token::Pattern
+                | Token::Track
+                | Token::Scene
+                | Token::Module
+                | Token::Instrument
+                | Token::Arrange
+                | Token::Tempo
+        )
     }
 
     /// Is the token after the current one a `/`? (`E5/3` is a power chord, `E5` a note.)
