@@ -16,6 +16,9 @@ use super::{Parser, describe_token};
 /// The most steps a row can have once its groups are written out: 256 bars.
 const MAX_ROW_STEPS: usize = 4096;
 
+/// Where a chord or a degree that does not say its octave is.
+const OCTAVE: u8 = 3;
+
 impl Parser {
     // ── Pattern ──
 
@@ -569,7 +572,7 @@ impl Parser {
     /// A chord symbol's notes, with the `/octave` after it if there is one,
     /// and the symbol as written.
     fn chord_symbol(&mut self, symbol: &str) -> Option<(ChordStep, String)> {
-        let mut octave = 3u8;
+        let mut octave = OCTAVE;
         let has_octave = matches!(self.peek(), Token::Slash);
         if has_octave {
             self.advance();
@@ -605,7 +608,8 @@ impl Parser {
     }
 
     /// The number about to be read, as a degree of the scale: `1.3` is the
-    /// first, in octave 3. One that is no degree is an error, and stands for
+    /// first, in octave 3. Without the octave it counts up from there, `8` the
+    /// first again, to `14`. One that is no degree is an error, and stands for
     /// the first so what follows it is read as written.
     fn degree(&mut self, v: f32) -> NoteRef {
         let (line, col) = (self.span().line, self.span().col);
@@ -616,14 +620,23 @@ impl Parser {
             Token::Note(n) if s.line == line && s.col + n.len() == col => Some(n),
             _ => None,
         });
+        if self.decimals() == 0 && (1..=14).contains(&degree) {
+            self.advance();
+            return NoteRef::Degree((degree - 1) % 7 + 1, OCTAVE + (degree - 1) / 7);
+        }
         let wrong = if let (0, Some(note)) = (degree, after) {
             Some(format!("`{}` is a note with its octave, not a degree, and takes no `.{}` after it", note, octave))
+        } else if !(1..=14).contains(&degree) {
+            Some(format!("{} is not a degree of the scale: 1 to 7 and its octave, like `1.3`, or 1 to 14 alone", v))
         } else if self.decimals() > 1 {
-            Some(format!("a degree has one digit for its octave, 0 to 9, like `{}.3`", degree))
-        } else if (8..=14).contains(&degree) {
-            Some(format!("{} is not a degree of the scale, 1 to 7: an octave up is `{}.{}`", v, degree - 7, octave + 1))
-        } else if !(1..=7).contains(&degree) {
-            Some(format!("{} is not a degree of the scale, 1 to 7 and its octave, like `1.3`", v))
+            Some(String::from("a degree has one digit for its octave, 0 to 9, like `1.3`"))
+        } else if degree > 7 {
+            Some(format!(
+                "{} is not a degree of the scale: with its octave one is 1 to 7, and an octave up is `{}.{}`",
+                v,
+                degree - 7,
+                (octave + 1).min(9)
+            ))
         } else {
             None
         };
@@ -732,7 +745,10 @@ impl Parser {
                         text,
                     })
                 }
-                Token::Number(v) => Some(Root { step: single(self.degree(v)), text: format!("{:.1}", v) }),
+                Token::Number(v) => {
+                    let text = if self.decimals() == 0 { format!("{}", v) } else { format!("{:.1}", v) };
+                    Some(Root { step: single(self.degree(v)), text })
+                }
                 _ => break,
             };
             if matches!(self.peek(), Token::Colon | Token::LParen | Token::Star | Token::Question) {
