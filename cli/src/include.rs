@@ -7,7 +7,8 @@
 //! A `use` line is replaced in place by the file it names, resolved relative
 //! to the file that contains it. Later definitions win for globals (`tempo`,
 //! `scale`), so a performance file that `use`s its rig first can override
-//! them. A missing file or a cycle is an error, never a silent skip.
+//! them. A missing file or a cycle is an error, never a silent skip. `use techno`,
+//! the name of a kit and no quotes, is left for the core, which has the kits.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -51,6 +52,12 @@ impl Source {
         let dir = canonical.parent().map(Path::to_path_buf).unwrap_or_default();
         for (i, line) in text.lines().enumerate() {
             match use_target(line) {
+                // `use techno`: the core has it.
+                Some(Ok(target)) if tatum_core::kits::named(&target).is_some() && !dir.join(&target).is_file() => {
+                    self.text.push_str(line);
+                    self.text.push('\n');
+                    self.lines.push((file_idx, i + 1));
+                }
                 Some(Ok(target)) => {
                     let child = dir.join(target);
                     self.expand(&child, stack).map_err(|e| format!("{}:{}: {}", canonical.display(), i + 1, e))?;

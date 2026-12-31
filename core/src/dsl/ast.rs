@@ -31,6 +31,9 @@ pub struct Song {
     /// it plays, and the computer keys that call them. Read by a live
     /// session, like `midi`.
     pub perform: PerformSetup,
+    /// `use techno`: the kits the song starts from. What they define is in the
+    /// lists above like any other.
+    pub kits: Vec<String>,
     /// Tracks that name no instrument and got a plain module of their own
     /// name: it is in `module_defs` like any other. Only `check` reads this.
     pub plain_tracks: Vec<String>,

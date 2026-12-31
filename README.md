@@ -82,7 +82,23 @@ for the next bar line, a multiple of them, to swap in what you saved.
 
 ## A song
 
-Two instruments, two patterns, two tracks and two scenes: an acid line over a kick,
+Ten lines, with the sounds, the figures and the mix from a kit that comes with it
+([`examples/first_song.synth`](examples/first_song.synth)):
+
+```
+use techno
+scale D minor
+chords 1'9 1'9 6'9/2 4'9/2      # degrees of the scale, a bar each
+
+kick four
+hat ghost
+clap backbeat
+bass rolling
+stab chase
+lead { - - 1.4 -  - 3.4:0.7 - - } every 4 rev
+```
+
+And one with everything written out. Two instruments, two patterns, two tracks and two scenes: an acid line over a kick,
 the filter opening as the drop goes on.
 
 ```

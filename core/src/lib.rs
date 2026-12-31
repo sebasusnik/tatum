@@ -14,6 +14,7 @@ pub mod modules;
 pub mod effects;
 pub mod graph;
 pub mod dsl;
+pub mod kits;
 pub mod song_engine;
 pub mod live;
 pub mod midi;
