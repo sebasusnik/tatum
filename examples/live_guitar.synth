@@ -1,0 +1,64 @@
+# live_guitar.synth: a guitar on the sound card's input, through tatum's
+# effects, over a groove that leaves it room. 92 BPM, E minor.
+#
+#   tatum watch examples/live_guitar.synth --input scarlett --buffer 128
+#
+# Without --input the guitar is silent and the groove plays alone.
+# To hear it with a recording instead of a guitar in your hands:
+#
+#   tatum render examples/live_guitar.synth --input guitar.wav -o out.wav
+
+tempo 92
+scale E minor
+swing 0.56
+sidechain 0.25 attack=2ms release=160ms
+
+delay sync=dotted_eighth feedback=0.45 filter=0.3
+reverb size=0.75 damp=0.45 predelay=25
+
+# ── The guitar ────────────────────────────────────────────
+# `left` is the interface's input 1. Set the preamp so a hard chord does
+# not clip it, then raise `gain` here until the drive below bites.
+module input gtr {
+    source left
+    gain 6db
+    gate -55db
+}
+
+# The pedalboard, left to right as the signal goes. Change a value and
+# save: it moves at once, under your hands. A new node comes in on the bar.
+track gtr {
+    using gtr
+    level 0.8  delay_send 0.25  reverb_send 0.3  sidechain 0
+    out > highpass(80hz, 0.05)
+        > compressor(-24, ratio=3, attack=8ms, release=120ms, makeup=4db) as comp
+        > svf(5khz, 0.15) as filt
+        > saturate(2) as dirt
+        > lowpass(6khz, 0.05)
+        > gain(0.5) as out_level
+        > master
+}
+
+# Any controller moves it: a knob box, or a touch pad in the guitar's body
+# that sends its X on cc 20 and its Y on cc 21.
+midi {
+    cc 20 > gtr filt cutoff 200hz..6khz
+    cc 21 > gtr filt resonance 5%..75%
+    cc 22 > gtr dirt drive 0.3..6
+    cc 23 > gtr delay_send
+    cc 24 > gtr reverb_send
+}
+
+# ── The groove ────────────────────────────────────────────
+module beats kit { kick_decay 0.3 snare_level 0.8 hihat_level 0.5 }
+module bass low { cutoff 420hz resonance 15% attack 4ms release 90ms }
+
+pattern groove {
+    kick:  X - - -  - - x -  - - X -  - - - -
+    snare: - - - -  X - - -  - - - -  X - - o
+    hat:   x - x -  x - x -  x - x -  x - x x
+}
+pattern line { 1.1 - - -  - - 1.1 -  - - 5.1 -  7.1 - - - }
+
+track drums { play groove using kit level 0.7 reverb_send 0.06 out > master }
+track bass { play line using low level 0.6 out > saturate(0.6) > master }

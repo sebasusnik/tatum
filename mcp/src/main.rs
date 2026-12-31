@@ -239,7 +239,7 @@ fn tool_definitions() -> Vec<Value> {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "module": { "type": "string", "enum": ["bass", "fm", "keys", "beats", "track", "fx"], "description": "One module type, track for track options, or fx for effects and nodes. Omit for all modules." },
+                    "module": { "type": "string", "enum": ["bass", "fm", "keys", "beats", "input", "track", "fx"], "description": "One module type, track for track options, or fx for effects and nodes. Omit for all modules." },
                     "format": { "type": "string", "enum": ["markdown", "json"], "description": "Default markdown." }
                 },
                 "additionalProperties": false
@@ -368,7 +368,8 @@ fn tool_params(args: &Value) -> Result<String, String> {
     }
     let kinds: Vec<ModuleKind> = match args.get("module").and_then(Value::as_str) {
         Some(m) => {
-            vec![ModuleKind::from_str(m).ok_or_else(|| format!("unknown module '{}' (bass, fm, keys, beats)", m))?]
+            vec![ModuleKind::from_str(m)
+                .ok_or_else(|| format!("unknown module '{}' (bass, fm, keys, beats, input)", m))?]
         }
         None => ModuleKind::ALL.to_vec(),
     };

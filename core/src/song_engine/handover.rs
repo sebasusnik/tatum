@@ -4,6 +4,7 @@
 
 use crate::{math, SAMPLE_RATE};
 
+use super::instrument::SongInstrument;
 use super::sequencer::{pick, PendingTrigger, MAX_PENDING_TRIGGERS};
 use super::SongEngine;
 
@@ -152,6 +153,28 @@ impl SongEngine {
         }
     }
 
+    /// A live signal does not stop for a swap the way a note does: both
+    /// engines hear it while the old one fades out. Where the track carries
+    /// over, the module goes on here and falls silent there, or it would be
+    /// heard twice. Where it does not (its chain was edited), it fades in
+    /// here while the old chain fades out. False for any other instrument.
+    fn take_input(&mut self, old: &mut SongEngine, i: usize, j: Option<usize>, map: &crate::live::Inherit) -> bool {
+        let Some(SongInstrument::Input(new)) = self.instruments.get_mut(i) else { return false };
+        let continued = self.tracks.iter().zip(&map.tracks).any(|(t, m)| t.instrument_idx == i && m.is_some());
+        match j.and_then(|j| old.instruments.get_mut(j)) {
+            Some(SongInstrument::Input(o)) if continued => {
+                core::mem::swap(new, o);
+                o.hand_over();
+            }
+            Some(SongInstrument::Input(o)) => {
+                new.keep_gate_of(o);
+                new.take_over();
+            }
+            _ => new.take_over(),
+        }
+        true
+    }
+
     /// Take over state from `old`, the engine this one replaces at the start
     /// of the block in which the next bar line falls, `until` samples in.
     /// What the source text did not change keeps sounding: instruments keep
@@ -170,6 +193,9 @@ impl SongEngine {
             }
         }
         for (i, m) in map.instruments.iter().enumerate() {
+            if self.take_input(old, i, *m, map) {
+                continue;
+            }
             if let Some(j) = *m {
                 if i < self.instruments.len() && j < old.instruments.len() {
                     core::mem::swap(&mut self.instruments[i], &mut old.instruments[j]);

@@ -31,7 +31,9 @@ fn render(source: &str) -> Vec<f32> {
 #[test]
 fn every_registry_default_is_a_no_op_on_a_fresh_module() {
     let mut drift = Vec::new();
-    for kind in ModuleKind::ALL {
+    // `input` plays what it is handed, and this renders with nothing handed
+    // over: `live_input.rs` makes the same check with a signal going in.
+    for kind in ModuleKind::ALL.into_iter().filter(|k| *k != ModuleKind::Input) {
         let plain = render(&song(kind, ""));
         assert!(plain.iter().any(|v| v.abs() > 1e-6), "{} renders silence", kind.as_str());
 

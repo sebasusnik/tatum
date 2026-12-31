@@ -417,11 +417,17 @@ impl Known {
                     .automations
                     .iter()
                     .any(|a| a.target == alloc::format!("{}.level", name) && a.keyframes.iter().any(|k| *k > 0.0));
+                // A live input plays with no notes of its own.
+                let live = matches!(
+                    song.instruments.get(t.instrument_idx),
+                    Some(crate::dsl::compiler::CompiledInstrumentKind::Input(_))
+                );
                 (t.level > 0.0 || raised)
-                    && patterns.iter().filter_map(|&i| song.patterns.get(i)).any(|p| {
-                        p.steps.iter().any(|s| s.is_onset())
-                            || p.lanes.iter().any(|l| l.steps.iter().any(|s| s.is_onset()))
-                    })
+                    && (live
+                        || patterns.iter().filter_map(|&i| song.patterns.get(i)).any(|p| {
+                            p.steps.iter().any(|s| s.is_onset())
+                                || p.lanes.iter().any(|l| l.steps.iter().any(|s| s.is_onset()))
+                        }))
             })
             .collect();
     }
@@ -2354,10 +2360,13 @@ fn inherit_map(old: &Known, known: &Known, restart_lanes: bool) -> Inherit {
             if od != nd {
                 return None;
             }
-            let op = o.patterns.iter().find(|p| p.name == nd.play)?;
-            let np = new.patterns.iter().find(|p| p.name == nd.play)?;
-            if op != np {
-                return None;
+            // A track on a live input has no pattern to compare.
+            if !nd.play.is_empty() {
+                let op = o.patterns.iter().find(|p| p.name == nd.play)?;
+                let np = new.patterns.iter().find(|p| p.name == nd.play)?;
+                if op != np {
+                    return None;
+                }
             }
             // The copy this track plays must be the one inherited from the copy
             // the old track played.
@@ -2950,6 +2959,24 @@ impl LivePlayer {
     /// quantized pad whose line falls inside the block splits it there, so
     /// it acts on the sample of the line, not at the next block.
     pub fn process(&mut self, out_l: &mut [f32], out_r: &mut [f32]) -> Option<usize> {
+        self.process_from(None, out_l, out_r)
+    }
+
+    /// [`Self::process`] with a live signal for the song's `module input`s:
+    /// `in_l`/`in_r` are the samples that came in, at the engine's rate, as
+    /// many as are asked for. Where they come from is the caller's: a sound
+    /// card, a browser's microphone, a codec on a board.
+    pub fn process_with_input(
+        &mut self,
+        in_l: &[f32],
+        in_r: &[f32],
+        out_l: &mut [f32],
+        out_r: &mut [f32],
+    ) -> Option<usize> {
+        self.process_from(Some((in_l, in_r)), out_l, out_r)
+    }
+
+    fn process_from(&mut self, input: Option<(&[f32], &[f32])>, out_l: &mut [f32], out_r: &mut [f32]) -> Option<usize> {
         let len = out_l.len().min(out_r.len()).min(BLOCK_SIZE);
         let mut done = 0;
         let mut swapped = None;
@@ -2963,7 +2990,13 @@ impl LivePlayer {
             }
             let next = self.waiting.iter().flatten().map(|(at, _)| (at - self.clock) as usize).min();
             let chunk = next.map_or(len - done, |n| n.clamp(1, len - done));
-            let s = self.process_span(&mut out_l[done..done + chunk], &mut out_r[done..done + chunk]);
+            // Short of samples, the rest of the block is silence.
+            let input = input.map(|(l, r)| {
+                let have = l.len().min(r.len());
+                let part = done.min(have)..(done + chunk).min(have);
+                (&l[part.clone()], &r[part])
+            });
+            let s = self.process_span(input, &mut out_l[done..done + chunk], &mut out_r[done..done + chunk]);
             swapped = swapped.or(s);
             self.clock += chunk as u64;
             done += chunk;
@@ -2971,7 +3004,7 @@ impl LivePlayer {
         swapped
     }
 
-    fn process_span(&mut self, out_l: &mut [f32], out_r: &mut [f32]) -> Option<usize> {
+    fn process_span(&mut self, input: Option<(&[f32], &[f32])>, out_l: &mut [f32], out_r: &mut [f32]) -> Option<usize> {
         let len = out_l.len().min(out_r.len()).min(BLOCK_SIZE);
         let (out_l, out_r) = (&mut out_l[..len], &mut out_r[..len]);
         let Some(engine) = self.engine.as_mut() else {
@@ -2985,6 +3018,15 @@ impl LivePlayer {
             let until = engine.samples_until_bar();
             if until < len {
                 swapped = Some(self.swap_now(until));
+            }
+        }
+        // Every engine that sounds hears it: the one that plays, and the one
+        // fading or blending out under it.
+        if let Some((l, r)) = input {
+            let leaving = self.fading.as_mut().map(|f| &mut f.0);
+            let mixing = self.blending.as_mut().map(|b| &mut b.old);
+            for e in self.engine.iter_mut().chain(leaving).chain(mixing) {
+                e.set_input(l, r);
             }
         }
         let engine = self.engine.as_mut().expect("engine present");

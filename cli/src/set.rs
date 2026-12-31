@@ -889,6 +889,7 @@ fn flag<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
 fn cmd_play(args: &[String]) -> Result<(), String> {
     let (mut dir, mut phrase, mut ramp, mut blend) = (None, None, 4.0f32, 0.0f32);
     let (mut device, mut rate, mut midi, mut tui, mut glass) = (None, None, None, false, false);
+    let mut input = None;
     let mut auto = false;
     let mut record = None;
     let mut i = 0;
@@ -929,6 +930,10 @@ fn cmd_play(args: &[String]) -> Result<(), String> {
                 device = Some(value(i).ok_or("--device needs a name")?);
                 i += 1;
             }
+            "--input" => {
+                input = Some(value(i).ok_or("--input needs an input device's name, or `default`")?);
+                i += 1;
+            }
             "--rate" => {
                 rate = Some(value(i).and_then(|v| v.parse().ok()).ok_or("--rate needs a number in Hz")?);
                 i += 1;
@@ -963,6 +968,10 @@ fn cmd_play(args: &[String]) -> Result<(), String> {
     // multiple of 8: a step lands on the bar its predecessor ends.
     let phrase = phrase.unwrap_or(if auto { 1 } else { 8 });
     if let Some(name) = record {
+        // A take is a script that renders the same again; a guitar is not in it.
+        if input.is_some() {
+            return Err("a take cannot hold a live input yet: play with --input or --record, not both".into());
+        }
         let header = TakeHeader {
             phrase,
             ramp_bars: ramp,
@@ -976,7 +985,7 @@ fn cmd_play(args: &[String]) -> Result<(), String> {
     let mut nav = crate::setnav::SetNav::new(steps, phrase, ramp);
     nav.blend_bars = blend;
     nav.auto = auto;
-    crate::live::run(&first, true, device, rate, midi, Default::default(), Some(nav), tui, glass)
+    crate::live::run(&first, true, device, rate, midi, input, Default::default(), Some(nav), tui, glass)
 }
 
 fn cmd_render(args: &[String]) -> Result<(), String> {

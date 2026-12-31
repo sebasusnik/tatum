@@ -61,7 +61,10 @@ fn no_song_allocates_while_it_plays() {
         let (mut l, mut r) = ([0.0f32; BLOCK_SIZE], [0.0f32; BLOCK_SIZE]);
         COUNT.store(0, Relaxed);
         ARMED.with(|a| a.set(true));
+        // Something coming in, for the songs that listen to a live input.
+        let live = [0.1f32; BLOCK_SIZE];
         for _ in 0..(SAMPLE_RATE as usize * 120 / BLOCK_SIZE) {
+            engine.set_input(&live, &live);
             engine.process_block_stereo(&mut l, &mut r);
         }
         ARMED.with(|a| a.set(false));

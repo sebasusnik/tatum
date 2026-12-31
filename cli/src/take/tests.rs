@@ -7,6 +7,7 @@
 
 use super::*;
 use crate::set::{load, parse_script, render_set, Act, Cue, TakeHeader};
+use std::sync::atomic::AtomicUsize;
 use tatum_core::dsl::ast::VoiceMove;
 
 const RIG: &str = r#"

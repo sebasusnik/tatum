@@ -46,6 +46,7 @@ impl SongEngine {
         track_bufs_l: &mut [[f32; BLOCK_SIZE]],
         track_bufs_r: &mut [[f32; BLOCK_SIZE]],
         range: core::ops::Range<usize>,
+        input_at: usize,
         mut taps: Option<&mut super::meters::Taps>,
         last: bool,
     ) {
@@ -65,11 +66,15 @@ impl SongEngine {
                 continue;
             }
             if inst_idx < self.instruments.len() {
-                let is_stereo = self.instruments[inst_idx].process_block_stereo_at(
-                    &mut track_bufs_l[ti][a..b],
-                    &mut track_bufs_r[ti][a..b],
-                    a,
-                );
+                let (out_l, out_r) = (&mut track_bufs_l[ti][a..b], &mut track_bufs_r[ti][a..b]);
+                let is_stereo = match &mut self.instruments[inst_idx] {
+                    SongInstrument::Input(m) => {
+                        let part = input_at + a..input_at + b;
+                        m.process(&self.input_l[part.clone()], &self.input_r[part], out_l, out_r);
+                        true
+                    }
+                    inst => inst.process_block_stereo_at(out_l, out_r, a),
+                };
                 if !is_stereo {
                     // Mono instrument rendered into L; copy to R
                     let (l, r) = (&track_bufs_l[ti], &mut track_bufs_r[ti]);
@@ -119,21 +124,53 @@ impl SongEngine {
     /// fall, which is to say on the tempo and on the sample rate.
     pub fn process_block_stereo(&mut self, output_l: &mut [f32], output_r: &mut [f32]) {
         let len = output_l.len().min(BLOCK_SIZE);
+        self.play_block(&mut output_l[..len], &mut output_r[..len]);
+        // What was handed over is played: a caller that stops handing
+        // anything over gets silence, not the last block over and over.
+        if self.input_len > 0 {
+            self.input_l[..self.input_len].fill(0.0);
+            self.input_r[..self.input_len].fill(0.0);
+            self.input_len = 0;
+        }
+    }
+
+    /// Hand the engine the live signal that goes with the next block, for
+    /// the song's `module input`s: as many samples as the block is about to
+    /// have, at the engine's rate. Without it they play silence.
+    pub fn set_input(&mut self, input_l: &[f32], input_r: &[f32]) {
+        if !self.has_input {
+            return;
+        }
+        let len = input_l.len().min(input_r.len()).min(BLOCK_SIZE);
+        self.input_l[..len].copy_from_slice(&input_l[..len]);
+        self.input_r[..len].copy_from_slice(&input_r[..len]);
+        self.input_len = self.input_len.max(len);
+    }
+
+    /// Whether the song has a `module input`: what [`Self::set_input`] is
+    /// handed is heard.
+    pub fn has_input(&self) -> bool {
+        self.has_input
+    }
+
+    fn play_block(&mut self, output_l: &mut [f32], output_r: &mut [f32]) {
+        let len = output_l.len();
         let Some(at) = self.scene_change_within(len) else {
-            return self.process_part(output_l, output_r);
+            return self.process_part(output_l, output_r, 0);
         };
-        self.process_part(&mut output_l[..at], &mut output_r[..at]);
+        self.process_part(&mut output_l[..at], &mut output_r[..at], 0);
         if let (Some(t), Some(first)) = (self.taps.as_deref(), self.taps_first.as_deref_mut()) {
             first.copy_from(t, at);
         }
-        self.process_part(&mut output_l[at..len], &mut output_r[at..len]);
+        self.process_part(&mut output_l[at..len], &mut output_r[at..len], at);
         if let (Some(t), Some(first)) = (self.taps.as_deref_mut(), self.taps_first.as_deref()) {
             t.put_before(first, at, len - at);
         }
     }
 
-    /// One block, or the part of one either side of a scene change.
-    fn process_part(&mut self, output_l: &mut [f32], output_r: &mut [f32]) {
+    /// One block, or the part of one either side of a scene change, which
+    /// starts `input_at` samples into the live input.
+    fn process_part(&mut self, output_l: &mut [f32], output_r: &mut [f32], input_at: usize) {
         let len = output_l.len().min(BLOCK_SIZE);
 
         // Clear output
@@ -144,6 +181,14 @@ impl SongEngine {
 
         if !self.running {
             return;
+        }
+        if self.has_input {
+            let part = input_at..input_at + len;
+            for inst in self.instruments.iter_mut() {
+                if let SongInstrument::Input(m) = inst {
+                    m.expect(&self.input_l[part.clone()], &self.input_r[part.clone()]);
+                }
+            }
         }
         let mut taps = self.taps.take();
         if let Some(t) = taps.as_deref_mut() {
@@ -172,7 +217,14 @@ impl SongEngine {
         let mut rendered = 0;
         for s in 0..len {
             if s > rendered && self.event_due() {
-                self.render_tracks(&mut track_bufs_l, &mut track_bufs_r, rendered..s, taps.as_deref_mut(), false);
+                self.render_tracks(
+                    &mut track_bufs_l,
+                    &mut track_bufs_r,
+                    rendered..s,
+                    input_at,
+                    taps.as_deref_mut(),
+                    false,
+                );
                 rendered = s;
             }
             self.sample_counter += 1.0;
@@ -323,7 +375,7 @@ impl SongEngine {
 
         // Render what is left of the block, now that it is known which
         // tracks are skipped whole.
-        self.render_tracks(&mut track_bufs_l, &mut track_bufs_r, rendered..len, taps.as_deref_mut(), true);
+        self.render_tracks(&mut track_bufs_l, &mut track_bufs_r, rendered..len, input_at, taps.as_deref_mut(), true);
         self.song_clock = self.song_clock.wrapping_add(len as u32);
 
         // Apply insert FX per track (mono processing applied to both channels)

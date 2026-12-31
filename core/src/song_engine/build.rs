@@ -12,6 +12,7 @@ use crate::graph::voice::Instrument;
 use crate::modules::bass::BassModule;
 use crate::modules::beats::BeatsModule;
 use crate::modules::fm::FmModule;
+use crate::modules::input::InputModule;
 use crate::modules::keys::KeysModule;
 use crate::params::{self, ParamId, ModuleKind};
 use crate::output::OutputStage;
@@ -203,6 +204,18 @@ impl SongEngine {
                 m.set_bpm(tempo);
                 SongInstrument::Beats(m)
             }
+            CompiledInstrumentKind::Input(preset) => {
+                let mut m = InputModule::new();
+                for (name, value) in &preset.params {
+                    if let Some(spec) = params::lookup(ModuleKind::Input, name) {
+                        if let ParamId::Input(p) = spec.id {
+                            m.set_param(p, *value);
+                        }
+                    }
+                }
+                m.settle();
+                SongInstrument::Input(m)
+            }
         }
     }
 
@@ -375,6 +388,7 @@ impl SongEngine {
         let humanize_timing = song.globals.humanize_timing.unwrap_or(0.0).clamp(0.0, 1.0);
 
         let track_buf_count = tracks.len();
+        let has_input = instruments.iter().any(|i| matches!(i, SongInstrument::Input(_)));
         let mut engine = Self {
             instruments,
             instrument_names,
@@ -459,6 +473,10 @@ impl SongEngine {
             track_rests: vec![false; track_buf_count],
             track_bufs_l: vec![[0.0f32; BLOCK_SIZE]; track_buf_count],
             track_bufs_r: vec![[0.0f32; BLOCK_SIZE]; track_buf_count],
+            input_l: [0.0; BLOCK_SIZE],
+            input_r: [0.0; BLOCK_SIZE],
+            input_len: 0,
+            has_input,
             taps: None,
             taps_first: None,
             running: false,

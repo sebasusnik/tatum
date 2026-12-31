@@ -219,6 +219,50 @@ eight times*.
 `keys` and `fm` take `spread` (0 to 100%): how far across the field the notes of a chord
 sit. See the recipe *Width born in the voice*.
 
+### A live input
+
+`module input` is a sound card's input as an instrument: a guitar, a bass or a
+microphone, in a track like any other sound.
+
+```
+module input gtr {
+    source left        # left | right | both: input 1, input 2, or the pair in stereo
+    gain 6db           # up to 24db, before the chain
+    gate -55db         # a noise gate, at a level of the input; 0, the default, is none
+}
+
+track gtr {
+    using gtr          # no `play`: it plays what comes in
+    level 0.8  delay_send 0.25  reverb_send 0.3
+    out > svf(5khz, 0.15) as filt > saturate(2) as dirt > master
+}
+
+midi {
+    cc 20 > gtr filt cutoff 200hz..6khz
+    cc 21 > gtr filt resonance 5%..75%
+}
+```
+
+It has everything a track has: a chain, sends, a bus, `sidechain` (or
+`sidechain ... from=gtr`, so the guitar ducks the pads), scenes that bring it in and
+out, `auto` lanes and knobs on any named node. It plays no notes, so `velocity`, `gate`
+on the track, `arp` and a key zone do nothing to it or are an error. A save while you
+play keeps it sounding: an edit elsewhere does not touch it, and an edited chain fades
+in as the old one fades out.
+
+It is silent unless the session listens to an input: `tatum watch song.synth --input
+<device>`, or `tatum render song.synth --input guitar.wav` for a recording. See "A live
+guitar" in [CLI.md](CLI.md#a-live-guitar), and `examples/live_guitar.synth`.
+
+The song's loudness is measured without it, when the song is loaded, so set its level
+by ear against the rest. In a song that is nothing but a live input nothing is
+levelled; the limiter at the end holds the peak in both.
+
+The engine never opens a sound card. Whoever runs it hands over the samples, block by
+block (`LivePlayer::process_with_input`, or `SongEngine::set_input` before
+`process_block_stereo`), which is what lets the same song and the same chain run
+somewhere else.
+
 ## Patterns
 
 Sixteen steps per bar by default. Melodic steps are scale degrees (`1.2` = degree 1,

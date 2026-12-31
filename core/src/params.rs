@@ -18,6 +18,7 @@ use crate::modules::bass::BassParam;
 use crate::modules::fm::FmParam;
 use crate::modules::keys::KeysParam;
 use crate::modules::beats::BeatsParam;
+use crate::modules::input::InputParam;
 
 /// Which built-in module a parameter belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,6 +27,8 @@ pub enum ModuleKind {
     Fm,
     Keys,
     Beats,
+    /// A live signal from outside: it plays no notes.
+    Input,
 }
 
 impl ModuleKind {
@@ -39,6 +42,7 @@ impl ModuleKind {
             "fm" => Some(Self::Fm),
             "keys" => Some(Self::Keys),
             "beats" => Some(Self::Beats),
+            "input" => Some(Self::Input),
             _ => None,
         }
     }
@@ -49,10 +53,11 @@ impl ModuleKind {
             Self::Fm => "fm",
             Self::Keys => "keys",
             Self::Beats => "beats",
+            Self::Input => "input",
         }
     }
 
-    pub const ALL: [ModuleKind; 4] = [Self::Bass, Self::Fm, Self::Keys, Self::Beats];
+    pub const ALL: [ModuleKind; 5] = [Self::Bass, Self::Fm, Self::Keys, Self::Beats, Self::Input];
 }
 
 /// Typed parameter id, wrapping each module's own enum.
@@ -62,6 +67,7 @@ pub enum ParamId {
     Fm(FmParam),
     Keys(KeysParam),
     Beats(BeatsParam),
+    Input(InputParam),
 }
 
 /// Accepted value range for a parameter, as the module's `set_param` interprets it.
@@ -451,6 +457,7 @@ pub const FM_WAVEFORMS: &[&str] = &["sine", "half_sine", "abs_sine", "quarter_si
 pub const FM_LFO_TARGETS: &[&str] = &["pitch", "amplitude", "mod_index"];
 pub const FILTER_LFO_TARGETS: &[&str] = &["cutoff", "pitch", "amplitude"];
 pub const VOICE_MODES: &[&str] = &["poly", "unison", "octave", "fifth", "ringmod"];
+pub const INPUT_SOURCES: &[&str] = &["left", "right", "both"];
 pub const STUTTER_DRUMS: &[&str] = &["kick", "snare", "hihat", "clap", "tom"];
 
 const ENV_TIME_DOC: &str =
@@ -848,6 +855,14 @@ pub const BEATS_PARAMS: &[ParamSpec] = &[
     spec!("stutter_drum", ParamId::Beats(BeatsParam::StutterDrum), Range::Choice(STUTTER_DRUMS), 0.0, "Which drum the stutter retriggers"),
 ];
 
+// ── Input ──
+
+pub const INPUT_PARAMS: &[ParamSpec] = &[
+    spec!("source", ParamId::Input(InputParam::Source), Range::Choice(INPUT_SOURCES), 0.0, "Which side of the interface's input pair is heard. `left` is its input 1 and `right` its input 2, each in the middle of the field; `both` keeps the pair in stereo"),
+    spec!("gain", ParamId::Input(InputParam::Gain), Range::Gain { max: 16.0 }, 1.0, "Gain on what comes in, before the track's chain: up to +24 dB. It decides how hard a `saturate` or a `compressor` after it is driven"),
+    spec!("gate", ParamId::Input(InputParam::Gate), Range::Gain { max: 1.0 }, 0.0, "Noise gate: the input level it opens at, like `-50db`, read before the gain. It closes 6 dB lower. 0 is no gate"),
+];
+
 // ── Lookup ──
 
 /// All parameters of a module kind.
@@ -857,6 +872,7 @@ pub fn specs(kind: ModuleKind) -> &'static [ParamSpec] {
         ModuleKind::Fm => FM_PARAMS,
         ModuleKind::Keys => KEYS_PARAMS,
         ModuleKind::Beats => BEATS_PARAMS,
+        ModuleKind::Input => INPUT_PARAMS,
     }
 }
 
@@ -961,7 +977,12 @@ pub struct TrackOption {
 }
 
 pub const TRACK_OPTIONS: &[TrackOption] = &[
-    TrackOption { name: "play", range: "pattern name", default: "required", doc: "Pattern the track loops" },
+    TrackOption {
+        name: "play",
+        range: "pattern name",
+        default: "required",
+        doc: "Pattern the track loops. A track using a `module input` needs none",
+    },
     TrackOption {
         name: "using",
         range: "module or instrument name",

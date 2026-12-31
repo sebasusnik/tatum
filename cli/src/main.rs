@@ -1,5 +1,6 @@
 mod analyze;
 mod audit;
+mod capture;
 mod controls;
 mod fmt;
 mod debug;
@@ -14,6 +15,7 @@ mod stage;
 mod take;
 mod keys;
 mod resample;
+mod ring;
 mod tui;
 
 use std::fs;
@@ -63,20 +65,20 @@ fn print_usage() {
         "tatum - DSL-powered synthesizer
 
 USAGE:
-    tatum render <song.synth> [-o output.wav] [--bars N] [--solo a,b] [--mute c]
+    tatum render <song.synth> [-o output.wav] [--bars N] [--input guitar.wav] [--solo a,b] [--mute c]
     tatum check <song.synth>
     tatum fmt --units <song.synth>      rewrite knob positions (cutoff 0.1) in their units
-    tatum params [bass|fm|keys|beats|track|fx] [--json]
-    tatum play <song.synth> [--tui] [--device <name>] [--rate <hz>] [--midi <name>]
+    tatum params [bass|fm|keys|beats|input|track|fx] [--json]
+    tatum play <song.synth> [--tui] [--device <name>] [--input <name>] [--rate <hz>] [--midi <name>]
     tatum set render <dir> [-o out.wav] | set check <dir> | set next <dir> <file>
-    tatum set play <dir> [--tui] [--auto] [--phrase 8] [--midi <name>] [--record <name>]
+    tatum set play <dir> [--tui] [--auto] [--phrase 8] [--input <name>] [--midi <name>] [--record <name>]
     tatum audit <song.synth> [--bars N] [--json] [--strict]
     tatum debug <song.synth> [--bars N | A-B] [--dry] [-o dir] [--solo a,b] [--mute c]
     tatum analyze <reference.wav> [--from 1:04] [--to 1:36]
     tatum compare <reference.wav> <song.synth | other.wav> [--from S] [--to S] [--bars N | A-B] [--solo a,b]
     tatum design <sound.synth> [--library <dir>] [--port N] [--no-open]
     tatum kick fit <reference.wav> [--from S] [--to S] [--bpm N] [--ms 230] [--effort 1] [--hit hit.wav]
-    tatum watch <song.synth> [--tui] [--device <name>] [--rate <hz>] [--midi <name>] [--buffer <frames>]
+    tatum watch <song.synth> [--tui] [--device <name>] [--input <name>] [--rate <hz>] [--midi <name>] [--buffer <frames>]
     tatum midi monitor [<song.synth> | <set dir> [--step N]] [--midi <name>] | midi list
     tatum tui-shot <song.synth | set dir> [--at <seconds>] [--size 160x48] [--font f.ttf] [--frames N] [-o shot.png]
 
@@ -88,13 +90,16 @@ COMMANDS:
     watch     Play, and re-evaluate the file every time it is saved: value edits
               apply at once, anything else takes over on the next bar; a save
               that does not compile is reported and the last good version keeps
-              playing. --list-devices shows the output devices. The engine runs
+              playing. --list-devices shows the audio devices. The engine runs
               at 44.1 kHz; a device that only offers another rate (Bluetooth:
               48 kHz) gets the output resampled. --rate forces the device rate.
               A MIDI controller plays the song through its `midi {{ }}` block:
               knobs and faders on parameters, the keys on a track, the pads on
               drums. Every MIDI input is read unless --midi names one;
               --list-midi shows them.
+              --input <name> listens to a sound card's input, a guitar for
+              one, and plays it through the song's `module input`; without
+              it nothing is recorded. --list-devices shows the inputs too.
               --tui runs full screen: the bar and the scene, the arrangement
               or the set's steps, the mix as a scrolling spectrogram, a lane
               per track, the knobs as they turn and the session's log; its
@@ -203,7 +208,7 @@ fn cmd_params(args: &[String]) {
         Some(name) => match ModuleKind::from_str(name) {
             Some(k) => vec![k],
             None => {
-                eprintln!("error: unknown module '{}' (expected bass, fm, keys, or beats)", name);
+                eprintln!("error: unknown module '{}' (expected bass, fm, keys, beats, or input)", name);
                 std::process::exit(2);
             }
         },
@@ -288,13 +293,14 @@ fn cmd_render(args: &[String]) {
     let isolation = debug::take_isolation(&mut args);
     if args.is_empty() {
         eprintln!("error: missing input file");
-        eprintln!("usage: tatum render <song.synth> [-o output.wav] [--bars N]");
+        eprintln!("usage: tatum render <song.synth> [-o output.wav] [--bars N] [--input guitar.wav]");
         process::exit(1);
     }
 
     let path = &args[0];
     let mut output_path = String::from("output.wav");
     let mut bars: Option<u32> = None;
+    let mut input: Option<String> = None;
 
     // Parse flags
     let mut i = 1;
@@ -310,6 +316,14 @@ fn cmd_render(args: &[String]) {
                 i += 1;
                 if i < args.len() {
                     bars = args[i].parse().ok();
+                }
+            }
+            "--input" => {
+                i += 1;
+                input = args.get(i).cloned();
+                if input.is_none() {
+                    eprintln!("error: --input needs a WAV, to play through the song's `module input`");
+                    process::exit(1);
                 }
             }
             _ => {}
@@ -330,10 +344,29 @@ fn cmd_render(args: &[String]) {
     let mut engine = tatum_core::song_engine::SongEngine::from_compiled(debug::compile_or_exit(&source, &isolation));
     engine.set_output_gain(debug::output_gain_or_exit(&source));
 
+    let (in_l, in_r) = match &input {
+        Some(path) => capture::from_wav(std::path::Path::new(path)).unwrap_or_else(|e| {
+            eprintln!("error: {}", e);
+            process::exit(1);
+        }),
+        None => Default::default(),
+    };
+    match (input.is_some(), engine.has_input()) {
+        (true, false) => eprintln!("note: the song has no `module input`, so {} is not heard", input.unwrap()),
+        (false, true) => {
+            eprintln!("note: the song has a live input, silent here; --input guitar.wav plays a recording into it")
+        }
+        _ => {}
+    }
+
     let render_bars = bars.unwrap_or_else(|| {
         let arr = engine.arrangement_bars();
         if arr > 0 {
             arr
+        } else if !in_l.is_empty() {
+            // The whole recording, to the end of its last bar.
+            let bar = tatum_core::SAMPLE_RATE * 60.0 / engine.tempo() * engine.steps_per_bar() as f32 / 4.0;
+            (in_l.len() as f32 / bar).ceil() as u32
         } else {
             4
         }
@@ -345,7 +378,7 @@ fn cmd_render(args: &[String]) {
     engine.reset_meters();
     // Listened to as it renders: what `tatum debug` would find, said here.
     let mut listener = tatum_debug::Listener::new(&mut engine);
-    let (out_l, out_r) = engine.render_each(render_bars, |e, l, r| listener.feed(e, l, r));
+    let (out_l, out_r) = engine.render_with_input(render_bars, (&in_l, &in_r), |e, l, r| listener.feed(e, l, r));
     let heard = listener.findings();
 
     if out_l.iter().chain(out_r.iter()).any(|v| !v.is_finite()) {

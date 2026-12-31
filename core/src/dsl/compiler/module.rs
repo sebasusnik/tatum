@@ -18,7 +18,7 @@ pub(super) fn compile_module_def(mod_def: &ModuleDef) -> Result<CompiledInstrume
         Some(k) => k,
         None => {
             return Err(vec![CompileError::new(format!(
-                "module '{}': unknown module type '{}' (expected bass, fm, keys, or beats)",
+                "module '{}': unknown module type '{}' (expected bass, fm, keys, beats, or input)",
                 mod_def.name, mod_def.module_type
             ))])
         }
@@ -64,6 +64,10 @@ pub(super) fn compile_module_def(mod_def: &ModuleDef) -> Result<CompiledInstrume
         ModuleKind::Beats => {
             let preset = ModulePreset { params: valid };
             CompiledInstrumentKind::Beats(preset)
+        }
+        ModuleKind::Input => {
+            let preset = ModulePreset { params: valid };
+            CompiledInstrumentKind::Input(preset)
         }
         ModuleKind::Fm => {
             let mut preset = FmPreset { params: valid, ..Default::default() };

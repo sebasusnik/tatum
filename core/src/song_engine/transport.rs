@@ -58,7 +58,19 @@ impl SongEngine {
     /// [`Self::render`], handing each block to `each` as it is made, with
     /// the engine so its taps can be read: how `tatum render` listens for
     /// clicks and noise in the same pass that writes the file.
-    pub fn render_each(&mut self, bars: u32, mut each: impl FnMut(&Self, &[f32], &[f32])) -> (Vec<f32>, Vec<f32>) {
+    pub fn render_each(&mut self, bars: u32, each: impl FnMut(&Self, &[f32], &[f32])) -> (Vec<f32>, Vec<f32>) {
+        self.render_with_input(bars, (&[], &[]), each)
+    }
+
+    /// [`Self::render_each`] with a recording played into the song's
+    /// `module input`s from its first sample; past its end they are silent.
+    pub fn render_with_input(
+        &mut self,
+        bars: u32,
+        input: (&[f32], &[f32]),
+        mut each: impl FnMut(&Self, &[f32], &[f32]),
+    ) -> (Vec<f32>, Vec<f32>) {
+        let input_len = input.0.len().min(input.1.len());
         let total_samples = (bars as f32 * self.steps_per_bar as f32 * self.samples_per_step) as usize;
         let mut out_l = Vec::with_capacity(total_samples + BLOCK_SIZE);
         let mut out_r = Vec::with_capacity(total_samples + BLOCK_SIZE);
@@ -70,6 +82,8 @@ impl SongEngine {
             let chunk = (total_samples - rendered).min(BLOCK_SIZE);
             let mut bl = [0.0f32; BLOCK_SIZE];
             let mut br = [0.0f32; BLOCK_SIZE];
+            let part = rendered.min(input_len)..(rendered + chunk).min(input_len);
+            self.set_input(&input.0[part.clone()], &input.1[part]);
             self.process_block_stereo(&mut bl[..chunk], &mut br[..chunk]);
             each(self, &bl[..chunk], &br[..chunk]);
             out_l.extend_from_slice(&bl[..chunk]);
@@ -183,6 +197,11 @@ impl SongEngine {
         for t in self.tracks.iter_mut() {
             t.heard = t.target();
             t.heard_duck = t.sidechain_amount.unwrap_or(self.sidechain_amount);
+            // A track the first scene leaves out has nothing to fade out,
+            // but a live signal would be heard doing it.
+            if matches!(self.instruments.get(t.instrument_idx), Some(super::instrument::SongInstrument::Input(_))) {
+                t.leaving = 0;
+            }
         }
         self.reverb_wet_heard = self.reverb_wet_level;
         self.delay_wet_heard = self.delay_wet_level;

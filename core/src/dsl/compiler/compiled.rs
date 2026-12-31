@@ -290,6 +290,7 @@ pub enum CompiledInstrumentKind {
     Fm(FmPreset),
     Keys(ModulePreset),
     Beats(ModulePreset),
+    Input(ModulePreset),
 }
 
 impl CompiledInstrumentKind {

@@ -60,6 +60,7 @@ pub fn cmd(args: &[String], watch: bool) {
     let mut device: Option<&str> = None;
     let mut rate: Option<u32> = None;
     let mut midi: Option<&str> = None;
+    let mut input: Option<&str> = None;
     let mut tui = false;
     let mut glass = false;
     let mut i = 0;
@@ -78,6 +79,16 @@ pub fn cmd(args: &[String], watch: bool) {
                 rate = args.get(i).and_then(|s| s.parse().ok());
                 if rate.is_none() {
                     eprintln!("error: --rate needs a number in Hz (for example 48000)");
+                    std::process::exit(1);
+                }
+            }
+            "--input" => {
+                i += 1;
+                input = args.get(i).map(|s| s.as_str());
+                if input.is_none() {
+                    eprintln!(
+                        "error: --input needs part of an input device's name, or `default` (--list-devices shows them)"
+                    );
                     std::process::exit(1);
                 }
             }
@@ -126,16 +137,26 @@ pub fn cmd(args: &[String], watch: bool) {
     }
     let Some(path) = path else {
         eprintln!("error: missing input file");
-        eprintln!("usage: tatum {} <song.synth> [--device <name>] [--midi <name>] [--tui | --glass]", verb);
+        eprintln!(
+            "usage: tatum {} <song.synth> [--device <name>] [--input <name>] [--midi <name>] [--tui | --glass]",
+            verb
+        );
         std::process::exit(1);
     };
-    if let Err(msg) = run(path, watch, device, rate, midi, isolation, None, tui, glass) {
+    if let Err(msg) = run(path, watch, device, rate, midi, input, isolation, None, tui, glass) {
         eprintln!("error: {}", msg);
         std::process::exit(1);
     }
 }
 
 fn list_devices() {
+    println!("outputs (--device):");
+    list_outputs();
+    println!("\ninputs (--input), for a song's `module input`:");
+    crate::capture::list();
+}
+
+fn list_outputs() {
     let host = cpal::default_host();
     let default = host.default_output_device().and_then(|d| d.description().ok()).map(|d| d.to_string());
     match host.output_devices() {
@@ -218,6 +239,21 @@ pub(crate) fn open_device(wanted: Option<&str>) -> Result<cpal::Device, String> 
     }
 }
 
+/// One block of the song, with what came in since the last one if the
+/// session listens to an input.
+fn render(
+    player: &mut LivePlayer,
+    capture: &mut Option<crate::capture::Capture>,
+    l: &mut [f32],
+    r: &mut [f32],
+) -> Option<usize> {
+    let Some(capture) = capture else { return player.process(l, r) };
+    let (mut in_l, mut in_r) = ([0.0f32; BLOCK_SIZE], [0.0f32; BLOCK_SIZE]);
+    let n = l.len();
+    capture.pull(&mut in_l[..n], &mut in_r[..n]);
+    player.process_with_input(&in_l[..n], &in_r[..n], l, r)
+}
+
 /// The live session. With `set`, `path` is its first step, the file watched
 /// is whichever step plays, and the keys and pads move through the steps.
 /// With `tui` it runs on one full screen instead of printing lines.
@@ -228,6 +264,7 @@ pub fn run(
     device_name: Option<&str>,
     forced_rate: Option<u32>,
     midi_name: Option<&str>,
+    input_name: Option<&str>,
     isolation: tatum_core::dsl::isolate::Isolation,
     mut set: Option<crate::setnav::SetNav>,
     tui: bool,
@@ -256,9 +293,9 @@ pub fn run(
             return Err("the song does not compile".into());
         }
     }
-    let (tempo, bars, tracks) = {
+    let (tempo, bars, tracks, has_input) = {
         let e = player.engine().expect("loaded");
-        (e.tempo(), e.arrangement_bars(), e.track_count())
+        (e.tempo(), e.arrangement_bars(), e.track_count(), e.has_input())
     };
 
     let device = open_device(device_name)?;
@@ -271,6 +308,16 @@ pub fn run(
     // None at the engine's own rate: the samples reach the device untouched.
     let mut resampler = if rate == SAMPLE_RATE as u32 { None } else { Some(Resampler::new(SAMPLE_RATE as u32, rate)) };
     let device_desc = device.description().map(|d| d.to_string()).unwrap_or_else(|_| "?".into());
+
+    // The live input, only when asked for: a song that has one must not open
+    // a laptop's microphone next to its speakers on its own.
+    let (live_input, mut capture) = match input_name {
+        Some(name) => {
+            let (input, capture) = crate::capture::open(name, rate)?;
+            (Some(input), Some(capture))
+        }
+        None => (None, None),
+    };
 
     // Room for a burst of knob values on top of saves: a knob sends one plan
     // per thing it moves, per engine.
@@ -324,7 +371,7 @@ pub fn run(
                     let frames = chunk.len() / 2;
                     match resampler.as_mut() {
                         None => {
-                            if let Some(bar) = player.process(&mut l[..frames], &mut r[..frames]) {
+                            if let Some(bar) = render(&mut player, &mut capture, &mut l[..frames], &mut r[..frames]) {
                                 let _ = event_tx.try_send(Event::Swapped { bar });
                             }
                             if let Some(t) = &telemetry_cb {
@@ -337,7 +384,7 @@ pub fn run(
                             while rs.needed(frames) > 0 && rs.can_push() {
                                 let mut bl = [0.0f32; BLOCK_SIZE];
                                 let mut br = [0.0f32; BLOCK_SIZE];
-                                if let Some(bar) = player.process(&mut bl, &mut br) {
+                                if let Some(bar) = render(&mut player, &mut capture, &mut bl, &mut br) {
                                     let _ = event_tx.try_send(Event::Swapped { bar });
                                 }
                                 if let Some(t) = &telemetry_cb {
@@ -404,6 +451,20 @@ pub fn run(
     let (key_tx, key_rx) = channel::<crate::keys::Key>();
     let (quit_tx, quit_rx) = sync_channel::<()>(1);
 
+    // What the live input is, or why the song's is silent.
+    let listening = match (&live_input, has_input) {
+        (Some(input), _) => Some(format!(
+            "live input: {}{}{}",
+            input.name,
+            if input.mono { " (one channel)" } else { "" },
+            if input.rate == SAMPLE_RATE as u32 { String::new() } else { format!(" at {} Hz", input.rate) },
+        )),
+        (None, true) => {
+            Some("the song has a live input, silent until you start with --input <device> (--list-devices)".into())
+        }
+        (None, false) => None,
+    };
+
     let mut ui = match &telemetry {
         Some(t) => {
             let mut screen =
@@ -411,6 +472,9 @@ pub fn run(
                     .map_err(|e| format!("cannot open the screen: {}", e))?;
             screen.glass = glass;
             screen.say(format!("{} {}", verb(watch), path), crate::tui::Tone::Info);
+            if let Some(line) = &listening {
+                screen.say(line.clone(), crate::tui::Tone::Info);
+            }
             Ui::Screen(Box::new(screen))
         }
         None => Ui::Plain(Status::new()),
@@ -427,6 +491,9 @@ pub fn run(
                 "no arrangement: loops until you stop it".to_string()
             }
         );
+        if let Some(line) = &listening {
+            eprintln!("  {}", line);
+        }
         if !inputs.names.is_empty() && (planner.has_knobs() || midi_name.is_some()) {
             eprintln!("  midi: {}", inputs.names.join(", "));
         } else if inputs.names.is_empty() && planner.has_knobs() {
@@ -1071,6 +1138,7 @@ pub fn run(
     }
     drop(inputs);
     drop(stream);
+    drop(live_input);
     // Put the terminal back before the summary is printed on it.
     drop(ui);
 
@@ -1099,6 +1167,14 @@ pub fn run(
             "{} audio dropout{} (the device ran out of sound to play); `--buffer 1024` gives each callback more room",
             dropouts,
             if dropouts == 1 { "" } else { "s" }
+        );
+    }
+    let gaps = crate::capture::GAPS.load(Ordering::Relaxed);
+    if gaps > 0 {
+        eprintln!(
+            "the live input ran short {} time{} (a few while it settles are normal); more than that asks for a bigger `--buffer`",
+            gaps,
+            if gaps == 1 { "" } else { "s" }
         );
     }
     if watch {

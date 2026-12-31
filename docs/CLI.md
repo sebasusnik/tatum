@@ -51,8 +51,8 @@ report is in [MIX.md](MIX.md#reading-a-mix).
 ## play and watch
 
 ```
-tatum play  song.synth [--tui] [--device <name>] [--rate <hz>] [--midi <name>] [--buffer <frames>]
-tatum watch song.synth [--tui] [--device <name>] [--rate <hz>] [--midi <name>] [--buffer <frames>]
+tatum play  song.synth [--tui] [--device <name>] [--input <name>] [--rate <hz>] [--midi <name>] [--buffer <frames>]
+tatum watch song.synth [--tui] [--device <name>] [--input <name>] [--rate <hz>] [--midi <name>] [--buffer <frames>]
 tatum midi monitor [<song.synth> | <set dir> [--step N]] [--midi <name>]
 tatum midi list
 ```
@@ -64,7 +64,10 @@ touch, and a save that does not compile is reported while the last good version 
 playing. A song without `scene` and `arrange` loops: that is a live set in one file.
 See "Livecoding semantics" in [DSL.md](DSL.md#livecoding-semantics).
 
-- `--device <name>` picks the output device; `--list-devices` lists them.
+- `--device <name>` picks the output device; `--list-devices` lists them, and the inputs.
+- `--input <name>` plays a sound card's input, a guitar for one, through the song's
+  `module input` ("A live guitar" below). Without the flag no input is opened, whatever
+  the song says.
 - The engine renders at 44.1 kHz. A device that only offers another rate, as every
   Bluetooth headphone does at 48 kHz, gets the output resampled; `--rate` forces one.
 - A MIDI controller plays the song through its `midi { }` block: knobs and faders on
@@ -82,6 +85,39 @@ See "Livecoding semantics" in [DSL.md](DSL.md#livecoding-semantics).
 
 On exit both print the worst audio callback time against its budget, and how many
 dropouts the device reported.
+
+### A live guitar
+
+A song with a `module input` ([DSL.md](DSL.md#a-live-input)) plays what a sound card
+hears:
+
+```
+tatum play --list-devices
+tatum watch examples/live_guitar.synth --input scarlett --device scarlett --buffer 128
+```
+
+`--input` takes part of the device's name, or `default`. Use one device for both ways:
+its input and its output then run on one clock. Two devices work as well; the ring
+between them trims or waits when their clocks drift apart, crossfaded, at the cost of
+some delay. Listen on headphones, or away from the speakers with a microphone: what
+the song plays must not come back in.
+
+- **Delay.** The guitar comes out a buffer on the way in, a buffer on the way out and
+  the interface's own converters later, plus 1.7 ms of the limiter's look-ahead. Those
+  buffers are what `--buffer` sets: 128 frames are 2.9 ms each way at 44.1 kHz. Start
+  there; go to 64 if it holds, and to 256 if the summary on exit counts gaps or
+  dropouts.
+- **No delay at all on the dry sound.** Turn on the interface's direct monitoring, which
+  sends the guitar to its outputs without going through the computer, and have the
+  track play only what the effects add: `out > hall(0.6) > master`, since a `hall` in a
+  chain is wet only. A reverb that starts a few milliseconds late is a predelay.
+- **Rates.** An input that does not run at 44.1 kHz is resampled on the way in, as an
+  output is on the way out.
+- `tatum render song.synth --input guitar.wav` plays a recording in instead, from the
+  first bar: the same chain, no sound card. A song with no arrangement renders to the
+  end of the recording.
+- A take (`set play --record`) is a script that renders the same again, and a live
+  input is not in it yet, so the two flags together are an error.
 
 ## debug
 
@@ -335,7 +371,7 @@ walked in filename order. A step's header says how long it holds and what it is:
 tatum set check  <dir> [--bars N] [--json]
 tatum set render <dir> [-o set.wav] [--bars N] [--phrase 1] [--ramp 4] [--blend 0] [--perform script.txt]
 tatum set next   <dir> <candidate.synth> [--json] [--max-voices N]
-tatum set play   <dir> [--tui] [--auto] [--phrase 8] [--ramp 4] [--blend 0] [--device <name>] [--midi <name>] [--buffer <frames>] [--record <name>]
+tatum set play   <dir> [--tui] [--auto] [--phrase 8] [--ramp 4] [--blend 0] [--device <name>] [--midi <name>] [--input <name>] [--buffer <frames>] [--record <name>]
 tatum set controls <dir> [--step N] [--bars 2]
 ```
 

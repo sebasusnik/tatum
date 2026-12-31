@@ -54,6 +54,10 @@ pub(super) fn validate_perform(song: &Song) -> Vec<CompileError> {
                 line,
                 format!("{}: '{}' plays drums; a key zone plays notes", head, play.track),
             )),
+            Some(Some("input")) => errors.push(CompileError::at(
+                line,
+                format!("{}: '{}' plays a live input, not notes; a key zone plays notes", head, play.track),
+            )),
             Some(_) => {}
         }
         if let Some(k) = &play.kick {
@@ -276,6 +280,7 @@ fn validate_maps(song: &Song, maps: &[MidiMapDef], head: impl Fn(&str, &str) -> 
                     None => errors.push(err(format!("no track named '{}'", track))),
                     Some((_, Some("beats"))) => errors
                         .push(err(format!("'{}' plays drums, which the pads play: `pad 36 > {} kick`", track, track))),
+                    Some((_, Some("input"))) => errors.push(err(format!("'{}' plays a live input, not notes", track))),
                     Some(_) => {}
                 },
                 _ => errors.push(err(String::from("the keys play one track: `keys > solo`"))),
@@ -303,6 +308,7 @@ fn validate_maps(song: &Song, maps: &[MidiMapDef], head: impl Fn(&str, &str) -> 
                 ["gate", d] => errors.push(err(format!("a gate chops in 1/4, 1/8, 1/16 or 1/32, got '{}'", d))),
                 ["play", track, rest @ ..] if rest.len() <= 1 => match module_of(track) {
                     None => errors.push(err(format!("no track named '{}'", track))),
+                    Some((_, Some("input"))) => errors.push(err(format!("'{}' plays a live input, not notes", track))),
                     Some((_, kind)) => {
                         if crate::midi::play_note(song, track, rest.first().copied()).is_none() {
                             errors.push(err(match kind {

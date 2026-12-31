@@ -224,6 +224,14 @@ pub struct SongEngine {
     /// track of the song never has its chain's modulation stopped.
     track_rests: Vec<bool>,
 
+    /// The live signal that goes with the coming block, and how much of it
+    /// was handed over; see [`SongEngine::set_input`].
+    input_l: [f32; BLOCK_SIZE],
+    input_r: [f32; BLOCK_SIZE],
+    input_len: usize,
+    /// Whether any instrument is a `module input`, to hear it.
+    has_input: bool,
+
     /// What `tatum debug` listens to: every part of the last block on its own.
     /// `None` unless asked for; see [`Taps`].
     taps: Option<Box<Taps>>,

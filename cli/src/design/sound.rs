@@ -346,7 +346,7 @@ fn parse_graph(inst: &InstrumentDef) -> Result<Graph, String> {
 
 fn parse_module(m: &ModuleDef, text: &str) -> Result<Module, String> {
     let kind = ModuleKind::from_str(&m.module_type)
-        .ok_or_else(|| format!("unknown module type '{}' (bass, fm, keys or beats)", m.module_type))?;
+        .ok_or_else(|| format!("unknown module type '{}' (bass, fm, keys, beats or input)", m.module_type))?;
     let lines: Vec<&str> = text.lines().collect();
     let mut params_out: Vec<ModuleParam> = Vec::new();
     for p in &m.params {

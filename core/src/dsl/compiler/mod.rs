@@ -12,6 +12,7 @@ use alloc::format;
 
 use crate::dsl::ast::*;
 use crate::dsl::error::{CompileError, CompileResult};
+use crate::params::ModuleKind;
 
 mod chains;
 mod compiled;
@@ -43,6 +44,11 @@ use pattern::compile_pattern;
 use track::compile_track;
 pub use track::variant_key;
 use validate::{validate_automations, validate_midi, validate_perform, validate_scale};
+
+/// Whether `instrument` is a `module input`: a live signal, not notes.
+pub fn plays_input(song: &Song, instrument: &str) -> bool {
+    song.module_defs.iter().any(|m| m.name == instrument && m.module_type == ModuleKind::Input.as_str())
+}
 
 // ── Compiler ──
 
@@ -142,6 +148,31 @@ pub fn compile(song: &Song) -> CompileResult<CompiledSong> {
             ))),
             // Names that do match a declared bus were already compiled in step 3.
             _ => {}
+        }
+    }
+
+    // 3c. A track on a `module input` plays what comes in, so it needs no
+    // `play`: it is given a bar of rests, under the empty name the parser
+    // leaves. Only a song with such a track gets one.
+    let unplayed: Vec<&TrackDef> = song
+        .tracks
+        .iter()
+        .chain(song.scenes.iter().flat_map(|s| s.tracks.iter()))
+        .filter(|t| t.play.is_empty())
+        .collect();
+    if unplayed.iter().any(|t| plays_input(song, &t.using_instrument)) {
+        patterns.push(CompiledPattern {
+            name: String::new(),
+            steps: vec![CompiledStep::Rest; 16],
+            steps_per_row: 16,
+            lanes: Vec::new(),
+        });
+        // The rests are for the live tracks alone.
+        for t in unplayed.iter().filter(|t| !plays_input(song, &t.using_instrument)) {
+            errors.push(CompileError::new(format!(
+                "track '{}': no `play <pattern>`; only a track using a `module input` goes without",
+                t.name
+            )));
         }
     }
 

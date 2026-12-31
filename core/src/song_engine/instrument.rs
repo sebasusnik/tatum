@@ -5,6 +5,7 @@ use crate::graph::voice::{Instrument, Source};
 use crate::modules::bass::{BassModule, BassParam};
 use crate::modules::beats::BeatsModule;
 use crate::modules::fm::FmModule;
+use crate::modules::input::InputModule;
 use crate::modules::keys::KeysModule;
 use crate::params::{self, ParamId, ModuleKind};
 use crate::Module;
@@ -20,6 +21,8 @@ pub(super) enum SongInstrument {
     Fm(FmModule),
     Keys(KeysModule),
     Beats(BeatsModule),
+    /// A live signal: it plays what the engine is handed, not notes.
+    Input(InputModule),
 }
 
 impl SongInstrument {
@@ -30,6 +33,7 @@ impl SongInstrument {
             Self::Fm(_) => "fm",
             Self::Keys(_) => "keys",
             Self::Beats(_) => "beats",
+            Self::Input(_) => "input",
         }
     }
 
@@ -40,6 +44,7 @@ impl SongInstrument {
             Self::Fm(m) => m.note_on(note, velocity),
             Self::Keys(m) => m.note_on(note, velocity),
             Self::Beats(m) => m.note_on(note, velocity),
+            Self::Input(_) => {}
         }
     }
 
@@ -85,7 +90,7 @@ impl SongInstrument {
             Self::Bass(m) => m.pitch_bend_ratio = ratio,
             Self::Fm(m) => m.pitch_bend_ratio = ratio,
             Self::Keys(m) => m.pitch_bend_ratio = ratio,
-            Self::Graph(_) | Self::Beats(_) => {}
+            Self::Graph(_) | Self::Beats(_) | Self::Input(_) => {}
         }
     }
 
@@ -113,6 +118,7 @@ impl SongInstrument {
             Self::Fm(m) => m.note_off(note),
             Self::Keys(m) => m.note_off(note),
             Self::Beats(m) => m.note_off(note),
+            Self::Input(_) => {}
         }
     }
 
@@ -123,6 +129,8 @@ impl SongInstrument {
             Self::Fm(m) => Module::process_block(m, output),
             Self::Keys(m) => Module::process_block(m, output),
             Self::Beats(m) => Module::process_block(m, output),
+            // `render_tracks` plays it, with the block's input at hand.
+            Self::Input(_) => output.fill(0.0),
         }
     }
 
@@ -170,6 +178,7 @@ impl SongInstrument {
             Self::Fm(m) => m.is_idle(),
             Self::Keys(m) => m.is_idle(),
             Self::Beats(m) => m.is_idle(),
+            Self::Input(m) => m.is_idle(),
         }
     }
 
@@ -192,7 +201,7 @@ impl SongInstrument {
             // envelope for `edepth` to reach. `fm` has no filter and a kit
             // none per drum: `plock_ignored` says so when a song writes them.
             Self::Keys(m) => m.stage_plock(cutoff, resonance),
-            Self::Fm(_) | Self::Beats(_) => {}
+            Self::Fm(_) | Self::Beats(_) | Self::Input(_) => {}
         }
     }
 
@@ -203,6 +212,7 @@ impl SongInstrument {
             Self::Fm(m) => Module::reset(m),
             Self::Keys(m) => Module::reset(m),
             Self::Beats(m) => Module::reset(m),
+            Self::Input(m) => m.reset(),
         }
     }
 
@@ -228,6 +238,7 @@ impl SongInstrument {
             Self::Fm(m) => m.set_bpm(bpm),
             Self::Keys(m) => m.set_bpm(bpm),
             Self::Beats(m) => m.set_bpm(bpm),
+            Self::Input(_) => {}
         }
     }
 
@@ -278,6 +289,7 @@ impl SongInstrument {
             Self::Fm(_) => Some(ModuleKind::Fm),
             Self::Keys(_) => Some(ModuleKind::Keys),
             Self::Beats(_) => Some(ModuleKind::Beats),
+            Self::Input(_) => Some(ModuleKind::Input),
         }
     }
 }
@@ -290,6 +302,7 @@ pub(super) fn apply_param(inst: &mut SongInstrument, id: ParamId, value: f32) ->
         (SongInstrument::Fm(m), ParamId::Fm(p)) => m.set_param(p, value),
         (SongInstrument::Keys(m), ParamId::Keys(p)) => m.set_param(p, value),
         (SongInstrument::Beats(m), ParamId::Beats(p)) => m.set_param(p, value),
+        (SongInstrument::Input(m), ParamId::Input(p)) => m.set_param(p, value),
         _ => return false,
     }
     true
