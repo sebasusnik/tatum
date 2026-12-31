@@ -12,6 +12,46 @@ tatum params fm                 # parameter reference for one module type
 tatum params --json             # machine-readable registry (for tools and agents)
 ```
 
+## A kit
+
+`use techno` starts a song from a kit that comes with tatum: its sounds, a mix with sends
+and a master, and figures by name. There is no file to have. This is a whole song:
+
+```
+use techno
+scale D minor
+chords 1'9 1'9 6'9/2 4'9/2
+
+kick four
+hat ghost
+clap backbeat
+bass rolling
+stab chase
+lead { - - 1.4 -  - 3.4:0.7 - - }
+```
+
+| sound | figures for it |
+|---|---|
+| `kick` | `four` |
+| `hat`, `openhat` | `offbeat` `ghost` `shuffle` `sixteen` |
+| `clap` | `backbeat` `late` |
+| `perc` | `tumble` `climb` |
+| `bass` | `rolling` `root` `pulse` `run` |
+| `stab` | `chase` `push` `early` |
+| `pad` | `hold` |
+| `lead` | `riff` `answer` |
+
+A figure is a pattern like any other, so any sound can play any of them. Nothing plays
+until a line says so. A song that says nothing else is at `tempo 128` in `scale A minor` on
+`chords 1'9`.
+
+The song has the last word wherever its `use` is: `bass rolling level 0.8` keeps the rest of
+the kit's track, and an `instrument bass { ... }` or a `pattern rolling { ... }` of the song
+replaces the kit's. The kick is tuned to A1 and stays there in any scale. To see or copy
+what is in the kit, it is [one file](../core/src/kits/techno.synth).
+
+The name has no quotes. `use "file.synth"` is [a file of yours](#livecoding-semantics).
+
 ## Globals
 
 ```

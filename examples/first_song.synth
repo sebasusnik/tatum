@@ -1,0 +1,21 @@
+# First song -- a whole loop from a kit that comes with tatum.
+#
+# `use techno` brings the sounds, the figures (`four`, `rolling`, `chase`...) and
+# the mix. The numbers are degrees of the scale: change `scale` and it all moves.
+# Take a line out, add one, change a word, and save: with `tatum watch` it is
+# heard on the next bar. docs/DSL.md has the kit: "A kit".
+
+use techno
+
+tempo 130
+scale D minor
+chords 1'9 1'9 6'9/2 4'9/2
+
+kick four
+hat ghost
+openhat offbeat
+clap backbeat
+bass rolling
+stab chase
+pad hold
+lead { - - 1.4 -  - 3.4:0.7 - -  5.4 - - 4.4:0.6  - - - - } every 4 rev

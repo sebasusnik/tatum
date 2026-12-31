@@ -1,0 +1,129 @@
+# techno: a 909, an analogue bass and stab, FM bells and a pad.
+#
+# `use techno` at the top of a song puts all of this in it: the sounds, a mix
+# with its sends and master, and figures by name. Nothing here plays until a
+# line of the song says so (`kick four`), and any line can be written again.
+#
+# Songs depend on this file: a sound or a figure here does not change once it
+# is out. Something new gets a new name.
+tempo 128
+scale A minor
+chords 1'9
+swing 0.54
+humanize 0.05 timing 0.004
+sidechain 0.35 attack=2ms release=120ms
+delay sync=dotted_eighth feedback=0.38 filter=0.5
+reverb size=0.7 damp=0.4 predelay=28 sidechain=0.45
+delay_return  { in > highpass(500hz, 0.05) > lowpass(7khz, 0.05) > autopan(0.45, bars=4) > out }
+reverb_return { in > highpass(500hz, 0.05) > lowpass(7500hz, 0.05, lfo_bars=16, lfo_depth=1500) > out }
+
+# Sounds.
+instrument kick {
+    kick(A1, start=1100hz, knee=180hz, snap=5ms, body=58ms, hold=55ms, release=190ms, drive=0.26, click=-27db, tone=3800hz) as k
+    k > out
+}
+instrument hat { hat(decay=48ms, band=8200hz, floor=5800hz, noise=0.45, vary=0.1) as h
+    h > out }
+instrument openhat { hat(decay=260ms, band=7200hz, floor=5000hz, noise=0.4) as h
+    h > out }
+instrument clap { clap(bursts=4, spacing=11ms, tail=200ms, band=1300hz, vary=0.06) as c
+    c > out }
+instrument perc { tom(D3, start=0, drop=34ms, hold=10ms, release=240ms, click=-30db, tone=3khz) as t
+    t > out }
+instrument bass {
+    osc saw(55) as a
+    osc square(55, pitch=0.05) as b
+    osc sine(55) as sub
+    a > gain(0.42) > filt
+    b > gain(0.32) > filt
+    ladder(420hz, 0.2, ea=0.001, ed=0.13, es=0.2, edepth=1300) as filt
+    vel(1.2) > filt.cutoff
+    filt > highpass(95hz, 0.05) > todo
+    sub > gain(0.58) > todo
+    adsr(0.002, 0.2, 0.6, 0.05) as todo
+    todo > out
+}
+instrument stab {
+    analog 30%
+    spread 70%
+    osc saw(110) as a
+    osc saw(110, pitch=0.1) as b
+    osc saw(110, pitch=-0.1) as c
+    a > filt
+    b > filt
+    c > filt
+    ladder(1900hz, 0.14, ea=0.003, ed=0.28, es=0.12, edepth=3600) as filt
+    vel(1) > filt.cutoff
+    filt > adsr(0.004, 0.32, 0.1, 0.25) as amp
+    amp > chorus(0.3) > out
+}
+module fm lead {
+    algorithm two_op  level 1.9  mod_index 36%  feedback 8%  spread 40%
+    op1_ratio 3.5x
+    op0_envelope 0.002 0.8 0.0 0.7
+    op1_envelope 0.001 0.4 0.0 0.35
+    vibrato_rate 4.5hz  vibrato_depth 3%
+}
+instrument pad {
+    gain 0.2
+    analog 35%
+    spread 90%
+    osc saw(110, pitch=0.11) as a
+    osc saw(110, pitch=-0.11) as b
+    a > filt
+    b > filt
+    svf(1150hz, 0.12) as filt
+    lfo(1, 0.6, bars=8, shape=tri) > filt.cutoff
+    filt > adsr(0.35, 0.8, 0.85, 1.1) as amp
+    amp > out
+}
+
+# Figures. A `_` takes its note from `on` or from `chords`.
+pattern rest     { -*16 }
+
+pattern four     { kick: {X - - -}*4 }
+
+pattern offbeat  { hat: {- - x -}*4 }
+pattern ghost    { hat: {- o x -}*4 }
+pattern shuffle  { hat: {- - x -  - - x o}*2 }
+pattern sixteen  { hat: {o x X x}*4 }
+
+pattern backbeat { clap: {- - - -  X - - -}*2 }
+pattern late     { clap: - - - -  X - - -  - - - -  X - - o }
+
+pattern tumble   { - - 1:0.8 -  - 5:0.5 - -  1:0.6 - - 3:0.6  - - 5:0.5 - }
+pattern climb    { 5:0.6 - - 1:0.8  - - 5:0.5 -  - 1:0.7 - -  3:0.6 - 1:0.5 - }
+
+pattern rolling  { {- _:0.7 _:0.9 _:0.7}*4 }
+pattern root     { _:0.9 - - -  - - - _:0.55  - - _+7:0.7 -  - - _:0.5 - }
+pattern pulse    { - - _:0.9 -  - _:0.55 - _:0.8  - - _+12:0.6 -  - _+7:0.6 _:0.7 - }
+pattern run      { - _:0.6 _:0.9 -  - - _:0.6 _+12:0.7  - - _:0.85 -  _+7:0.6 - _:0.7 - }
+
+pattern chase    { - - - _:0.85  - - _:0.6 -  - _:0.8 - -  - - - - }
+pattern push     { - - _:0.85 -  - _:0.6 - -  _:0.8 - - _:0.55  - - - - }
+pattern early    { _:0.85 - - _:0.7  - - _:0.8 -  - - - -  - - _:0.5 - }
+
+pattern hold     { _:0.6 ..*15 }
+
+pattern riff     { - - - -  1.4 - - 3.4:0.7  - - 4.4:0.75 -  - - 7.4:0.6 - }
+pattern answer   { - - 1.4 -  - - - 4.4:0.6  - - 5.4:0.5 -  - 7.4:0.75 - - }
+
+# The mix: each sound at its level and in its place, silent for now.
+bus kit
+bus low
+kit { in > compressor(-13, ratio=3, attack=10, release=80, makeup=1.5db) > saturate(0.35) > eq(low=1, high=0.5) > master }
+low { in > compressor(-15, ratio=3, attack=14, release=80, makeup=2db) > mono(140) > master }
+
+track kick { play rest level 0.95 out > low }
+track hat { play rest level 1.5 pan 0.35 out > kit }
+track openhat { play rest level 1.1 pan -0.35 out > kit }
+track clap { play rest level 0.95 pan -0.08 reverb_send 0.18 out > highpass(400hz, 0.05) > kit }
+track perc { play rest level 0.34 pan -0.5 reverb_send 0.15 delay_send 0.1 out > highpass(110hz, 0.05) > kit }
+track bass { play rest level 1.2 gate 0.7 sidechain 0.4 from=kick out > lowpass(2600hz, 0.05) as lp > low }
+track stab { play rest level 0.34 gate 0.55 pan 0.15 delay_send 0.28 reverb_send 0.22 sidechain 0.4 from=kick
+    out > highpass(280hz, 0.05) > lowpass(8khz, 0.05) as lp > autopan(0.3, bars=8) > master }
+track lead { play rest level 0.17 gate 0.7 pan -0.45 delay_send 0.4 reverb_send 0.4 sidechain 0.3 from=kick
+    out > highpass(420hz, 0.05) > lowpass(8khz, 0.05) as lp > master }
+track pad { play rest level 0.065 gate 1.0 reverb_send 0.35 sidechain 0.45 from=kick
+    out > highpass(260hz, 0.05) > lowpass(6khz, 0.05) as lp > phaser(0.25, bars=8) > autopan(0.5, bars=8) > master }
+master { in > lowpass(20khz, 0.05) as dj > highpass(24hz, 0.05) > glue(0.25) > highshelf(7khz, 1db) > clip(1, ceiling=-3db) > out }

@@ -411,6 +411,7 @@ impl Parser {
             automations: Vec::new(),
             perform: Default::default(),
             chords: Vec::new(),
+            kits: Vec::new(),
             plain_tracks: Vec::new(),
         };
         // Where the first top-level `auto` is, for the error if the song
@@ -519,6 +520,26 @@ impl Parser {
                     let which = name.clone();
                     self.advance();
                     self.parse_send_fx_globals(&which, &mut song.globals);
+                }
+                // `use techno`: its tokens are already at the top (`with_kits`).
+                Token::Ident(ref name) if name == "use" && matches!(self.peek_ahead(1), Token::Ident(_)) => {
+                    self.advance();
+                    let (line, col) = (self.span().line, self.span().col);
+                    let kit = self.expect_ident().unwrap_or_default();
+                    if crate::kits::named(&kit).is_none() {
+                        let has: Vec<&str> = crate::kits::KITS.iter().map(|(n, _)| *n).collect();
+                        self.errors.push(ParseError {
+                            line,
+                            col,
+                            message: format!(
+                                "there is no kit called '{}' (there is: {}). A file goes with its name in quotes, `use \"{}.synth\"`",
+                                kit,
+                                has.join(", "),
+                                kit
+                            ),
+                        });
+                    }
+                    song.kits.push(kit);
                 }
                 // `chords 1'9 4'9`; one called `chords` can still play a pattern.
                 Token::Ident(ref name)

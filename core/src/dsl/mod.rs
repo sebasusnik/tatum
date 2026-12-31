@@ -17,6 +17,7 @@ use parser::Parser;
 /// Parse a .synth source string into a Song AST.
 pub fn parse(source: &str) -> ParseResult<Song> {
     let (tokens, dots) = tokenize_with_dots(source);
+    let (tokens, dots) = crate::kits::with_kits(tokens, dots);
     let parser = Parser::new(tokens).with_dots(dots);
     parser.parse_song()
 }
