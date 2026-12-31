@@ -33,13 +33,15 @@ python3 -m http.server -d dist                     # http://localhost:8000
   before has been heard.
 - `page/index.html`: the screen. `code.js` finds in the text the step that
   sounds, `themes.js` has the colours.
-- `page/mini.html`: the same songs on a screen with nothing but the text, said in
-  orders: `bass rolling` in place of `track bass { play { ... } on C#2 }`. Each
-  line draws its rhythm, hollow until it sounds. `page/orders.js` turns the songs
-  into orders and the orders into what the engine reads; the figures become
-  patterns that go with the sounds, and `test.mjs` checks that both ways of saying
-  a song play the same samples. It is an experiment beside `index.html`, which
-  does not use it.
+- `page/mini.html`: the same songs on a screen with little more than the text. A
+  song is said in orders, `bass rolling` in place of
+  `track bass { play { ... } on C#2 }`, and each line draws its rhythm, hollow
+  until it sounds. A switch shows the same song with its notes in place, each
+  step lit as it sounds; the patterns and the sounds have a tab each, and
+  everything can be edited. `page/orders.js` turns the songs into orders and
+  back. The engine gets the same text either way, so the switch is not heard, and
+  `test.mjs` checks that no song changes on the way there and back. It is an
+  experiment beside `index.html`, which does not use it.
 - `rigs.mjs` writes `dist/rigs.js` and measures the gain that levels each rig, so
   the page does not have to: finding it means rendering a song.
 - `page/engine.head.js`, `page/engine.tail.js`: the engine in an AudioWorklet, or

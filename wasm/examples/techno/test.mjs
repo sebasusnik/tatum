@@ -6,8 +6,8 @@ import vm from "node:vm";
 
 const read = (name) => fs.readFileSync(new URL("dist/" + name, import.meta.url));
 const scope = vm.createContext({ console, WebAssembly, Uint8Array, Float32Array, JSON, Math });
-const { library, figures, toOrders, toSynth, drawn, Engine, compose, rigText, RIGS, moves, writing, readText, lit } = vm.runInContext(
-  read("engine.js") + "\n" + read("rigs.js") + "\n" + read("code.js") + "\n" + read("moves.js") + "\n" + read("compose.js") + "\n" + read("orders.js") + "\n;({ library, figures, toOrders, toSynth, drawn, Engine, compose, rigText, RIGS, moves, writing, readText: read, lit })", scope);
+const { library, figures, readFigures, chordsOf, toOrders, toNotes, toSynth, drawn, Engine, compose, rigText, RIGS, moves, writing, readText, lit } = vm.runInContext(
+  read("engine.js") + "\n" + read("rigs.js") + "\n" + read("code.js") + "\n" + read("moves.js") + "\n" + read("compose.js") + "\n" + read("orders.js") + "\n;({ library, figures, readFigures, chordsOf, toOrders, toNotes, toSynth, drawn, Engine, compose, rigText, RIGS, moves, writing, readText: read, lit })", scope);
 const wasm = read("tatum.wasm"), encoder = new TextEncoder();
 const load = (engine, song, text, rig = song.rig) => engine.load(encoder.encode(rigText(rig, song) + "\n" + text), RIGS[rig].gain);
 const songs = Array.from({ length: 200 }, (_, i) => compose(((i * 40503 + 17) % 65536).toString(16)));
@@ -154,4 +154,29 @@ test("an order that cannot be is said with its line, and what is drawn has as ma
   assert.equal(drawn("snare: x(2,16,4)").map((x) => (x.v ? "x" : "-")).join(""), "----x-------x---");
   for (const x of songs) for (const [who, set] of Object.entries(figures(x).all)) for (const [name, body] of Object.entries(set))
     assert.ok(drawn(body).length % (who === "lead" ? 1 : 16) === 0 && drawn(body).some((y) => y.v > 0), `${x.title} ${who} ${name}: ${body}`);
+});
+
+test("a song goes to orders and back to its notes, and to and fro, without a change", () => {
+  for (const s of songs) {
+    const figs = figures(s), again = readFigures("# mine\n" + library(figs), figs);
+    assert.deepEqual(JSON.parse(JSON.stringify(again.all)), JSON.parse(JSON.stringify(figs.all)), s.title);
+    for (const text of new Set(s.steps.flatMap((x) => x.texts))) {
+      assert.equal(toNotes(toOrders(text, s, figs), figs), text, s.title);
+      assert.ok([null, s.chords].includes(chordsOf(text)), s.title);
+    }
+  }
+});
+
+test("what is changed by hand survives the way there and back", () => {
+  const s = perRig[0], figs = figures(s), name = Object.keys(figs.all.bass)[0], added = [];
+  const orders = `tempo 120\nchords Am7 F6/3\nbass ${name} every 4 rev level 0.5\nhats offbeat + sixteen\n# lead melody up 2\nfilter all 9khz > 300hz over 4\nstab { _:0.5 -*15 } on Dm7\n# a note of mine`;
+  const notes = toNotes(orders, figs);
+  assert.match(notes, /track bass .* on A1 F1 every 4 rev level 0.5/);
+  assert.match(notes, /^# track lead .* up 2 \}$/m);
+  assert.equal(toNotes(toOrders(notes, { chords: "Am7 F6/3" }, figs, (who, body) => { added.push(who, body); figs.all[who].mine = body; return "mine"; }), figs), notes);
+  assert.deepEqual(added, ["stab", "_:0.5 -*15"]);
+  assert.equal(readFigures("pattern a_b { - \npattern hats_x { x }", figs).broken, 1);
+  const engine = new Engine(wasm), got = load(engine, s, library(figs) + "\n" + toSynth(orders, figs).text);
+  assert.ok(got.ok, JSON.stringify(got));
+  assert.ok(load(engine, s, library(figs) + "\n" + toSynth(orders, figs, true).text).ok);
 });
