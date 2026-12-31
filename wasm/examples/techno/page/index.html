@@ -103,7 +103,7 @@ footer{position:sticky;bottom:0;background:var(--metal);z-index:3;flex-wrap:wrap
 <div id="steps" role="group" aria-label="Partes del tema"></div>
 </section>
 <main>
-<div id="tabs"><button id="tab-song" aria-selected="true" role="tab" aria-controls="pane-song">tema.synth<span></span></button><button id="tab-kit" role="tab" aria-selected="false" aria-controls="pane-kit">sonidos.synth<span></span></button><label for="rig">Sonido<select id="rig"></select></label><button id="restore" hidden>Volver al original</button></div>
+<div id="tabs"><button id="tab-song" aria-selected="true" role="tab" aria-controls="pane-song">tema.synth<span></span></button><button id="tab-kit" role="tab" aria-selected="false" aria-controls="pane-kit">sonidos.synth<span></span></button><label for="rig">Sonidos de<select id="rig"></select></label><button id="restore" hidden>Volver al original</button></div>
 <div class="pane" id="pane-song"><div class="code"><pre id="ghost" class="ghost" aria-hidden="true"></pre><pre id="view" class="view" aria-hidden="true"></pre><textarea id="text" aria-label="El código del tema" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off"></textarea></div></div>
 <div class="pane" id="pane-kit" hidden><div class="code"><pre class="view" id="kitview" aria-hidden="true"></pre><textarea id="kittext" aria-label="El código de los sonidos" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off"></textarea></div></div>
 </main>
@@ -123,7 +123,8 @@ let rig = "", good = ""; // the sounds playing; the last notes the engine took
 let heard = read(""), coming = null; // what sounds, read; what was evaluated and waits for its bar line
 let edits = {}, sure = {}, drafts = {}; // what the viewer wrote: sounds by song and rig, the same as last evaluated, notes by song
 let mode = "idle"; // idle | demo | mine
-let k = 0, run = 0, on = false, shift = 0, ready = "", rolling = false; // ready: the song whose loudness the engine has
+let k = 0, run = 0, on = false, shift = 0, rolling = false;
+let picks = {}; // the sounds picked for a song, where they are not its own
 const time = (s) => { const t = Math.round(s.bars * 240 / s.bpm); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`; };
 const before = (i) => now.steps.slice(0, i).reduce((a, s) => a + s.bars, 0);
 
@@ -131,6 +132,7 @@ const before = (i) => now.steps.slice(0, i).reduce((a, s) => a + s.bars, 0);
 let ctx, send, ear, ids = 0, plays = 0; // plays: a place said before a stop or a start is an old one
 const waiting = new Map();
 const hear = (m) => {
+  if (m.fell) { console.warn("engine fell:", m.fell); state(`El motor se cayó y volvió a arrancar solo. (${m.fell})`, true); }
   if (m.where) { const p = plays; return setTimeout(() => p === plays && show(m.where), 1000 * (ctx.outputLatency || 0)); }
   waiting.get(m.id)?.(m.result);
   waiting.delete(m.id);
@@ -158,7 +160,7 @@ async function wake() {
     });
     const here = new Engine(wasm);
     node = ctx.createScriptProcessor(2048, 0, 2);
-    node.onaudioprocess = ({ outputBuffer: b }) => { here.fill(b.getChannelData(0), b.getChannelData(1)); hear({ where: here.where() }); };
+    node.onaudioprocess = ({ outputBuffer: b }) => { here.fill(b.getChannelData(0), b.getChannelData(1)); hear(here.news()); };
     send = (m) => { const a = here.answer(m); queueMicrotask(() => hear(a)); };
   }
   ear = new AnalyserNode(ctx, { fftSize: 4096, smoothingTimeConstant: 0.72, minDecibels: -88, maxDecibels: -22 });
@@ -170,10 +172,11 @@ const kitKey = () => now.seed + " " + rig;
 const kitText = () => edits[kitKey()] ?? rigText(rig, now);
 const kitHeard = () => sure[kitKey()] ?? rigText(rig, now);
 const pos = () => (where?.step ?? 0) / BAR;
-const play = async (yes) => { if (rolling !== yes) { rolling = false; await ask({ play: yes }); plays++; where = null; rolling = yes; } };
+const play = async (yes) => { await warm; if (rolling !== yes) { rolling = false; await ask({ play: yes }); plays++; where = null; rolling = yes; } };
 // Evaluates: the engine changes over on the next bar line, or keeps what it has.
 const load = async (t, kit = kitHeard()) => {
-  const seed = now.seed, got = await ask({ load: utf8.encode(kit + "\n" + t) });
+  await warm;
+  const seed = now.seed, got = await ask({ load: utf8.encode(kit + "\n" + t), gain: RIGS[rig].gain });
   if (got.ok && seed === now.seed) {
     good = t; sure[kitKey()] = kit;
     coming = { map: read(t), step: rolling ? (Math.floor(pos()) + 1) * BAR : 0 };
@@ -181,22 +184,14 @@ const load = async (t, kit = kitHeard()) => {
   }
   return got;
 };
-// A song's loudness is measured on its fullest moment, once, before it starts.
-let pending = null;
-async function prepare(me) {
-  if (ready === now.seed) return true;
-  if (pending?.seed !== now.seed) {
-    const s = now, all = utf8.encode(kitHeard() + "\n" + s.full);
-    ready = ""; where = null; good = ""; heard = read(""); coming = null; rolling = false;
-    pending = { seed: s.seed, done: Promise.all([ask({ play: false }), ask({ fresh: true }), ask({ load: all })]).then(([, , got]) => {
-      if (pending?.seed === s.seed) { pending = null; if (got.ok) ready = s.seed; }
-      return got;
-    }) };
-  }
-  const s = now, got = await pending.done;
-  if (me !== run) return false;
-  if (!got.ok) complain(got, s.full);
-  return got.ok;
+// The first seconds of a browser with the engine are its slowest: they go by
+// before the first click, unheard.
+let warm = Promise.resolve();
+async function warmUp() {
+  await ask({ load: utf8.encode(rigText(rig, now) + "\n" + now.full), gain: RIGS[rig].gain });
+  await ask({ play: true });
+  for (let i = 0; i < 24 && mode === "idle"; i++) await ask({ skip: 30 });
+  await ask({ play: false });
 }
 
 // ---- the screen
@@ -296,7 +291,7 @@ function buttons() {
   });
   [...$("list").children].forEach((li, i) => {
     list[i] === now ? li.firstChild.setAttribute("aria-current", "true") : li.firstChild.removeAttribute("aria-current");
-    li.querySelector("span").textContent = list[i].title + (drafts[list[i].seed] != null ? " *" : "");
+    li.querySelector("span").textContent = named(list[i]) + (drafts[list[i].seed] != null ? " *" : "");
   });
 }
 function fit() {
@@ -304,15 +299,19 @@ function fit() {
 }
 function listing() {
   $("list").replaceChildren(...list.map((s, i) => el("li", {}, el("button", { id: "song-" + i, onclick: () => open(s) },
-    el("b", { textContent: i + 1, style: "font-weight:400" }), el("span", { textContent: s.title }), el("time", { textContent: time(s) }), el("small", { textContent: `${s.key}, ${s.bpm} bpm` })))));
+    el("b", { textContent: i + 1, style: "font-weight:400" }), el("span", { textContent: named(s) }), el("time", { textContent: time(s) }), el("small", { textContent: `${s.key}, ${s.bpm} bpm` })))));
   $("total").textContent = list.length;
 }
+// A song with the sounds of another style says so wherever it is named.
+const named = (s) => s.title + (picks[s.seed] ? " con " + RIGS[picks[s.seed]].label : "");
+const title = () => { $("name").textContent = named(now); };
 // Puts a song on the screen, silent.
 function face(s) {
   run++;
-  now = s; rig = s.rig; k = 0; shift = 0; where = null; good = ""; heard = read(""); coming = null;
-  $("name").textContent = s.title;
+  now = s; rig = picks[s.seed] ?? s.rig; k = 0; shift = 0; where = null; good = ""; heard = read(""); coming = null;
+  title();
   $("info").textContent = `${s.key}   ${s.bpm} bpm   ${time(s)}`;
+  $("rig").replaceChildren(...[s.rig, ...Object.keys(RIGS).filter((id) => id !== s.rig)].map((id) => el("option", { value: id, textContent: RIGS[id].label + (id === s.rig ? " (original)" : "") })));
   $("rig").value = rig;
   $("steps").style.gridTemplateColumns = s.steps.map((p) => (p.name.length + Math.sqrt(p.bars)).toFixed(2) + "fr").join(" ");
   $("steps").replaceChildren(...s.steps.map((p, i) => el("button", { id: "step-" + i, textContent: p.name, title: p.name, ariaLabel: p.name, onclick: () => start(() => demo(i)) })));
@@ -340,11 +339,10 @@ async function write(to, me) {
 async function demo(from) {
   const me = ++run, s = now, bar = 240000 / s.bpm;
   mode = "demo"; k = from; delete drafts[s.seed];
-  state(ready === s.seed ? "" : "Preparando el tema: mido su volumen…");
+  state("");
   if (from === 0) await play(false);
   if (me !== run) return;
   draw(s.steps[from].texts[0]); buttons();
-  if (!(await prepare(me))) return;
   // One change at a time: written in silence, evaluated just before its
   // phrase, and left to sound.
   let at = 0, bars = 0;
@@ -360,9 +358,10 @@ async function demo(from) {
         if (!(await write(t, me)) || !(await until(at + bars - 0.4, me))) return;
       } else say(part.name, part.say);
       press();
-      const got = await load(t);
+      let got = await load(t);
+      if (got.crash && me === run) got = await load(t); // it started again: once more
       if (me !== run) return;
-      if (!got.ok) return complain(got);
+      if (!got.ok) { hands(); return complain(got); }
       at = rolling ? Math.floor(pos()) + 1 : 0;
       await play(true);
       if (me !== run) return;
@@ -411,13 +410,17 @@ function drawKit() {
 // The notes that were sounding, with these sounds.
 async function sounds(msg) {
   drawKit();
-  if (!ctx || !good) return marks();
+  if (!ctx || !good) { marks(); return state(msg); }
   const got = await load(good, kitText());
   if (got.ok) state(msg); else complain(got);
 }
-$("rig").replaceChildren(...Object.entries(RIGS).map(([id, r]) => el("option", { value: id, textContent: r.label })));
-$("rig").onchange = () => { rig = $("rig").value; sounds(`${RIGS[rig].label}: las mismas notas con otros sonidos, desde el compás siguiente.`); };
-$("restore").onclick = () => { delete edits[kitKey()]; delete sure[kitKey()]; sounds("Volvió el original."); };
+$("rig").onchange = () => {
+  rig = $("rig").value;
+  if (rig === now.rig) delete picks[now.seed]; else picks[now.seed] = rig;
+  title(); buttons();
+  sounds("Es el mismo tema, " + (rig === now.rig ? "otra vez con sus sonidos" : `ahora con los sonidos de ${RIGS[rig].label}`) + (rolling && good ? ", desde el compás siguiente." : ". Tocá Play."));
+};
+$("restore").onclick = () => { delete edits[kitKey()]; delete sure[kitKey()]; sounds("Volvieron los sonidos sin tus cambios."); };
 $("kittext").oninput = () => { edits[kitKey()] = $("kittext").value; drawKit(); marks(); state(unheard()); };
 const tab = (kitOn) => {
   $("pane-kit").hidden = !kitOn; $("pane-song").hidden = kitOn;
@@ -439,7 +442,7 @@ function because(e, notes = text) {
   if (!line) return e.msg;
   return (line <= above ? `Sonidos, línea ${line}: ` : `Línea ${line - above}: `) + e.msg;
 }
-const complain = (got, notes) => state(got.crash ?? because(got.errors[0], notes).replace(/[.?]?$/, (c) => (c === "?" ? "?" : ".")) + " Mientras, sigue sonando lo anterior.", true);
+const complain = (got, notes) => state(got.crash ? `El motor se cayó con este cambio y volvió a arrancar. (${got.crash})` : because(got.errors[0], notes).replace(/[.?]?$/, (c) => (c === "?" ? "?" : ".")) + " Mientras, sigue sonando lo anterior.", true);
 const touch = matchMedia("(pointer: coarse)").matches, keyName = /Mac|iP/.test(navigator.platform) ? "Cmd" : "Ctrl";
 document.querySelector("kbd").textContent = keyName + " Enter";
 const unheard = () => touch ? "Sin evaluar. Tocá Evaluar para que suene." : `Sin evaluar. ${keyName}+Enter para que suene.`;
@@ -461,7 +464,6 @@ $("text").oninput = () => {
 };
 // Notes and sounds as they are on the screen, on the next bar line.
 async function mine() {
-  if (!(await prepare(run))) return;
   press();
   const t = text, got = await load(t, kitText());
   if (mode !== "mine") return;
@@ -593,20 +595,19 @@ $("theme").onchange = () => { wear($("theme").value); try { localStorage.setItem
 if (/iP(hone|ad)/.test(navigator.userAgent)) document.querySelector("[name=viewport]").content += ",maximum-scale=1"; // no zoom on focus
 files.then(() => {
   // Everything that takes a while happens before the first click, where the browser lets it.
-  start.up = wake();
-  start.up.then(() => { if (mode === "idle") prepare(run); }, () => { start.up = ctx = null; });
+  start.up ??= wake();
+  start.up.then(() => { if (mode === "idle") warm = warmUp(); }, () => { start.up = ctx = null; });
   $("play").disabled = false; if (mode === "idle") state("Tocá Play. Cuando quieras, cambiá el código y evaluá." + (/iP(hone|ad)/.test(navigator.userAgent) ? " Sacá el modo silencio del iPhone." : "")); }, (e) => state("No se pudo bajar el motor: " + e, true));
-globalThis.claude?.hot?.snapshot?.(() => ({ theme, seeds: list.map((s) => s.seed), seed: now.seed, rig, edits, sure, drafts, mine: mode === "mine" }));
+globalThis.claude?.hot?.snapshot?.(() => ({ theme, seeds: list.map((s) => s.seed), seed: now.seed, picks, edits, sure, drafts, mine: mode === "mine" }));
 const boot = (d) => {
   let saved = d?.theme;
   try { saved ??= localStorage.getItem("tatum-theme"); } catch {}
   wear(saved);
-  edits = d?.edits ?? {}; sure = d?.sure ?? {}; drafts = d?.drafts ?? {};
+  edits = d?.edits ?? {}; sure = d?.sure ?? {}; picks = d?.picks ?? {}; drafts = d?.drafts ?? {};
   for (const s of d?.seeds ?? []) try { list.push(compose(s)); } catch {}
   while (list.length < 7) list.push(compose(newSeed()));
   listing();
   face(list.find((s) => s.seed === d?.seed) ?? list[0]);
-  if (d?.rig in RIGS) { rig = $("rig").value = d.rig; drawKit(); }
   if (d?.mine && drafts[now.seed] != null) { mode = "mine"; draw(drafts[now.seed]); mine0(); }
   else { draw(now.steps[0].texts[0]); say("", "Cada visita arma temas nuevos. Tocá Play y mirá cómo se escribe este."); }
   buttons();

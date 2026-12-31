@@ -33,6 +33,9 @@ python3 -m http.server -d dist                     # http://localhost:8000
   before has been heard.
 - `page/index.html`: the screen. `code.js` finds in the text the step that
   sounds, `themes.js` has the colours.
+- `rigs.mjs` writes `dist/rigs.js` and measures the gain that levels each rig, so
+  the page does not have to: finding it means rendering a song.
 - `page/engine.head.js`, `page/engine.tail.js`: the engine in an AudioWorklet, or
   in the page where there is no worklet. `build.sh` puts wasm-bindgen's glue
-  between the two.
+  between the two. If the engine panics, `engine.tail.js` starts another
+  instance, plays on from that bar and tells the page what the panic said.

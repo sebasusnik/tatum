@@ -173,3 +173,23 @@ fn more_roots_than_a_line_can_hold_is_an_error() {
     let e = compiler::compile(&song).err().expect("too many");
     assert!(e[0].message.contains("65 versions of the pattern; the most is 64"), "{e:?}");
 }
+
+/// A screen that lights the note a track is on needs its place in the list:
+/// the same chord may be written twice.
+#[test]
+fn a_track_says_which_place_of_its_list_it_is_on() {
+    let mut e = SongEngine::from_source(
+        "tempo 120\nmodule keys pad {}\ntrack pad { play { _ -*15 } on Gm9 Gm9 Cm9 Gm9 every 2 rev using pad out > master }\n",
+    )
+    .expect("compiles");
+    e.start();
+    let (mut l, mut r) = ([0.0f32; tatum_core::BLOCK_SIZE], [0.0f32; tatum_core::BLOCK_SIZE]);
+    let mut seen = Vec::new();
+    while seen.len() < 6 {
+        e.process_block_stereo(&mut l, &mut r);
+        if seen.len() < e.current_bar() + 1 {
+            seen.push(e.track_alternative(0));
+        }
+    }
+    assert_eq!(seen, [0, 1, 2, 3, 0, 1]);
+}

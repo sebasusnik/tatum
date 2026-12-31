@@ -15,7 +15,8 @@ CARGO_PROFILE_WASM_OPT_LEVEL=3 cargo build --manifest-path $root/Cargo.toml -p t
 rm -rf dist && mkdir dist
 wasm-bindgen --target no-modules --out-dir dist/glue "$target/wasm32-unknown-unknown/wasm/tatum_wasm.wasm"
 mv dist/glue/tatum_wasm_bg.wasm dist/tatum.wasm
-cat page/engine.head.js dist/glue/tatum_wasm.js page/engine.tail.js > dist/engine.js
+# The glue in a function: each call is a new instance of the engine.
+{ cat page/engine.head.js; echo "const glue = () => {"; cat dist/glue/tatum_wasm.js; echo "return wasm_bindgen; };"; cat page/engine.tail.js; } > dist/engine.js
 rm -r dist/glue
 cp page/index.html page/moves.js page/compose.js page/themes.js page/code.js dist/
-node rigs.mjs > dist/rigs.js
+node rigs.mjs

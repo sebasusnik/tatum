@@ -86,7 +86,7 @@ function read(text) {
 }
 
 // The places of the text that sound for one of the engine's positions.
-function lit(song, { name, pattern, step }) {
+function lit(song, { name, pattern, at: turn, step }) {
   // A line with several notes or transforms plays versions of its pattern,
   // named `riff [bass #2]`: the odd ones of an `every N rev` run backwards.
   const [, plain, nth] = /^(.*?)(?: \[\w+ #(\d+)\])?$/.exec(pattern);
@@ -96,7 +96,8 @@ function lit(song, { name, pattern, step }) {
     const at = step % lane.length;
     out.push(lane[+nth > 0 && song.backwards.has(name) ? lane.length - 1 - at : at]);
   }
-  const root = on && song.roots[name]?.find((r) => r[0] === on[2]);
+  // The same chord may be written twice: it is the one whose turn it is.
+  const root = on && [song.roots[name]?.[turn]].concat(song.roots[name]).find((r) => r?.[0] === on[2]);
   if (root) out.push([root[1], root[2]]);
   return out;
 }
