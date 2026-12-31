@@ -410,6 +410,7 @@ impl Parser {
             midi: Vec::new(),
             automations: Vec::new(),
             perform: Default::default(),
+            chords: Vec::new(),
             plain_tracks: Vec::new(),
         };
         // Where the first top-level `auto` is, for the error if the song
@@ -519,6 +520,16 @@ impl Parser {
                     self.advance();
                     self.parse_send_fx_globals(&which, &mut song.globals);
                 }
+                // `chords 1'9 4'9`; one called `chords` can still play a pattern.
+                Token::Ident(ref name)
+                    if name == "chords"
+                        && !matches!(self.peek_ahead(1), Token::LBrace)
+                        && !matches!(self.peek_ahead(1), Token::Ident(w) if crate::dsl::chords::parse(w).is_none()) =>
+                {
+                    self.advance();
+                    song.chords = self.parse_roots("`chords`", "`chords 1'9 4'9` or `chords Am9 Dm9`");
+                }
+                Token::Ident(_) if self.short_track_next() => self.parse_short_track(&mut song.tracks),
                 Token::Ident(_) => {
                     self.try_parse_bus_chain_or_error(&mut song);
                 }

@@ -1447,6 +1447,10 @@ impl Parser {
                     self.advance();
                     self.parse_automation(&mut scene.automations, false);
                 }
+                // `bass rolling`, and `bass` alone: as the top level has it.
+                Token::Ident(ref name) if self.short_track_next() || self.lone_track_next(name) => {
+                    self.parse_short_track(&mut scene.tracks);
+                }
                 // Override: reverb_mix = 0.2 or delay_mix = 0.18
                 Token::Ident(ref target) => {
                     let target = target.clone();
@@ -1463,7 +1467,7 @@ impl Parser {
                             line,
                             col,
                             message: format!(
-                                "scene '{}': unexpected '{}' (expected track, auto, tempo, or <override> = value)",
+                                "scene '{}': unexpected '{}' (expected track, auto, tempo, <override> = value, or a track's name and what it plays)",
                                 scene.name, target
                             ),
                         });
