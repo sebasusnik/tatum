@@ -64,7 +64,7 @@ footer{border-top:1px solid var(--line);padding-block:8px max(14px,env(safe-area
 @media(max-width:760px){:root{--row:36px}
 #view,#text{width:100%;font-size:16px}#sheet.code{--row:27px}.code>*{font-size:15px!important}nav{gap:4px 16px;font-size:15px}nav button{font-size:15px}
 .steps{left:56%;width:44%;gap:1px}.steps s:nth-child(4n+1):not(:first-child){margin-left:2px}.wait .steps s::after{border-width:1px}
-.long .steps{left:0;width:100%;height:7px;top:auto;bottom:1px}.noted .steps{display:none}
+.long .steps{left:0;width:100%;height:7px;top:auto;bottom:1px}#view .long [data-note]::after{top:auto;bottom:calc(100% - 3px)}.noted .steps{display:none}
 #view .names{left:max(56%,calc(var(--n)*1ch + 14px));right:0;width:auto;height:calc(var(--row) - 10px);top:5px}.names s{font-size:11px;overflow:hidden}
 /* On a phone the words of a line are two rows that slide, and what is said has a row of its own. */
 #words{display:grid;gap:0}#words div{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin-right:-20px;padding-right:20px}#words button{flex:none}
