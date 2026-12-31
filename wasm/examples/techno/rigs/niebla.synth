@@ -1,0 +1,93 @@
+# niebla: dub techno. Golpes blandos, acordes que se deshacen en el eco.
+swing 0.54
+humanize 0.06 timing 0.004
+sidechain 0.45 attack=2ms release=160ms
+delay sync=dotted_eighth feedback=0.62 filter=0.28 wow=18% flutter=8%
+reverb size=0.9 damp=0.66 predelay=40 sidechain=0.5
+delay_return  { in > highpass(420hz, 0.1) > lowpass(4200hz, 0.1, lfo_bars=16, lfo_depth=1700) > autopan(0.55, bars=8) > out }
+reverb_return { in > highpass(380hz, 0.05) > lowpass(4200hz, 0.05, lfo_bars=16, lfo_depth=1200) > out }
+
+instrument kick {
+    kick(KICK, start=420hz, snap=9ms, body=85ms, hold=70ms, release=330ms, drive=0.18, click=-24db, tone=2800hz, vary=0.03) as k
+    k > out
+}
+instrument hats { hat(decay=55ms, band=6400hz, floor=4400hz, noise=0.55, vary=0.12) as h
+    h > out }
+instrument open { hat(decay=210ms, band=6800hz, floor=4800hz, noise=0.5) as h
+    h > out }
+instrument clap { clap(bursts=3, spacing=12ms, tail=190ms, band=1500hz, vary=0.08) as c
+    c > out }
+instrument perc { snare(430hz, snap=2ms, body=38ms, wires=28ms, band=2600hz, balance=0.2) as s
+    s > out }
+instrument bass {
+    analog 10%
+    osc saw(55) as a
+    osc square(55, pitch=0.07) as b
+    osc sine(55) as sub
+    a > gain(0.42) > voz
+    b > gain(0.3) > voz
+    ladder(400hz, 0.4, ea=0.002, ed=0.17, es=0.12, edepth=1400) as voz
+    vel(1.2) > voz.cutoff
+    voz > highpass(95hz, 0.05) > todo
+    sub > gain(0.62) > todo
+    adsr(0.003, 0.3, 0.75, 0.07) as todo
+    todo > saturate(1) > out
+}
+instrument stab {
+    analog 30%
+    spread 55%
+    osc saw(110) as a
+    osc saw(110, pitch=0.09) as b
+    osc pulse(110, width=0.38, pitch=-0.07) as c
+    a > filt
+    b > filt
+    c > gain(0.6) > filt
+    ladder(1100hz, 0.36, ea=0.006, ed=0.2, es=0.08, edepth=3400) as filt
+    vel(1) > filt.cutoff
+    wander(0.12hz, 0.7) > filt.cutoff
+    filt > adsr(0.006, 0.24, 0.05, 0.3) as amp
+    amp > out
+}
+module fm lead {
+    algorithm two_op  level 2.0  mod_index 38%  feedback 8%
+    op1_ratio 2x
+    op0_envelope 0.002 0.5 0.0 0.4
+    op1_envelope 0.001 0.2 0.0 0.15
+    vibrato_rate 4.2hz  vibrato_depth 4%
+}
+instrument air {
+    gain 0.25
+    analog 40%
+    spread 80%
+    osc saw(110, pitch=0.1) as a
+    osc triangle(110, pitch=-0.08) as b
+    noise() as n
+    a > gain(0.5) > filt
+    b > filt
+    svf(1100hz, 0.24) as filt
+    wander(0.08hz, 0.8) > filt.cutoff
+    n > bandpass(2600hz, 0.12) > gain(0.1) > amp
+    filt > amp
+    adsr(1.2, 1.0, 0.8, 1.8) as amp
+    amp > out
+}
+
+pattern nada { -*16 }
+bus kit
+bus low
+kit { in > compressor(-14, ratio=2.4, attack=14, release=110, makeup=1.5db) > saturate(1.2) > master }
+low { in > compressor(-16, ratio=3, attack=18, release=90, makeup=2db) > mono(140) > master }
+
+track kick { play nada level 0.95 out > low }
+track hats { play nada level 1.5 pan 0.22 delay_send 0.06 out > kit }
+track open { play nada level 0.75 pan -0.18 reverb_send 0.08 out > lowpass(11khz, 0.05) > kit }
+track clap { play nada level 0.95 pan -0.06 reverb_send 0.3 delay_send 0.08 out > highpass(400hz, 0.05) > lowpass(6khz, 0.05) > kit }
+track perc { play nada level 0.8 pan -0.35 reverb_send 0.25 delay_send 0.3 out > highpass(300hz, 0.05) > kit }
+track bass { play nada level 1.05 gate 0.9 sidechain 0.45 from=kick out > lowpass(2200hz, 0.05) as lp > low }
+track stab { play nada level 0.37 gate 0.5 delay_send 0.45 reverb_send 0.35 sidechain 0.5 from=kick
+    out > highpass(230hz, 0.05) > saturate(1.4) > lowpass(5200hz, 0.08) as lp > autopan(0.3, bars=8) > master }
+track lead { play nada level 0.23 gate 0.6 pan 0.3 delay_send 0.4 reverb_send 0.4 sidechain 0.4 from=kick
+    out > highpass(300hz, 0.05) > lowpass(3800hz, 0.08) as lp > tape(0.35) > master }
+track air { play nada level 0.08 gate 1.0 reverb_send 0.4 sidechain 0.55 from=kick
+    out > highpass(260hz, 0.05) > lowpass(5khz, 0.05) as lp > phaser(0.35, bars=8) > master }
+master { in > lowpass(20khz, 0.05) as dj > highpass(24hz, 0.05) > tape(0.25) > glue(0.25) > out }

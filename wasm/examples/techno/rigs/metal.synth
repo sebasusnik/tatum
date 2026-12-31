@@ -1,0 +1,81 @@
+# metal: seco y percusivo. Toms, chapas y campanas FM.
+swing 0.53
+humanize 0.03 timing 0.003
+sidechain 0.35 attack=1ms release=90ms
+delay sync=dotted_eighth feedback=0.4 filter=0.42
+reverb size=0.42 damp=0.7 predelay=10 sidechain=0.5
+delay_return  { in > highpass(450hz, 0.05) > lowpass(6khz, 0.05) > autopan(0.6, bars=2) > out }
+reverb_return { in > highpass(450hz, 0.05) > lowpass(6500hz, 0.05) > out }
+
+instrument kick {
+    kick(KICK, start=1400hz, knee=190hz, snap=4ms, body=66ms, hold=85ms, release=180ms, drive=0.42, click=-23db, tone=3600hz) as k
+    k > out
+}
+instrument hats { hat(decay=38ms, band=8800hz, floor=6000hz, noise=0.15, pitch=240hz, vary=0.1) as h
+    h > out }
+instrument open { hat(decay=170ms, band=8000hz, floor=5400hz, noise=0.12, pitch=230hz) as h
+    h > out }
+instrument clap { clap(bursts=4, spacing=8ms, tail=130ms, band=1700hz, vary=0.05) as c
+    c > saturate(1.4) > out }
+instrument perc { tom(LOW2, start=0, drop=26ms, hold=8ms, release=190ms, click=-26db, tone=4khz) as t
+    t > out }
+instrument bass {
+    osc square(55) as a
+    osc saw(55, pitch=12) as b
+    osc sine(55) as sub
+    a > gain(0.42) > filt
+    b > gain(0.24) > filt
+    ladder(480hz, 0.4, ea=0.003, ed=0.12, es=0.08, edepth=2800) as filt
+    vel(1.6) > filt.cutoff
+    filt > saturate(2.4) > highpass(100hz, 0.05) > todo
+    sub > gain(0.6) > todo
+    adsr(0.002, 0.22, 0.4, 0.05) as todo
+    todo > saturate(1.6) > out
+}
+module fm stab {
+    algorithm dual_pairs  waveform abs_sine  level 1.8  mod_index 42%  spread 60%
+    op1_ratio 2.76x  op3_ratio 5.4x
+    op0_envelope 0.001 0.5 0.0 0.35
+    op1_envelope 0.001 0.2 0.0 0.15
+    op2_envelope 0.001 0.35 0.0 0.3
+    op3_envelope 0.001 0.06 0.0 0.05
+    lfo_target mod_index  lfo_waveform triangle  lfo_sync bars_16  lfo_depth 20%
+}
+module fm lead {
+    algorithm two_op  level 1.8  mod_index 46%  feedback 8%
+    op1_ratio 3.5x
+    op0_envelope 0.001 0.5 0.0 0.35
+    op1_envelope 0.001 0.18 0.0 0.15
+    lfo_target mod_index  lfo_waveform triangle  lfo_sync bars_8  lfo_depth 25%
+}
+instrument air {
+    spread 90%
+    osc saw(110, pitch=0.05) as a
+    osc pulse(110, width=0.2, pitch=7) as b
+    a > filt
+    b > gain(0.4) > filt
+    svf(900hz, 0.55, bandpass) as filt
+    lfo(1, 1, bars=8, shape=tri) > gain(1.2) > filt.cutoff
+    filt > adsr(0.8, 0.8, 0.8, 1.2) as amp
+    amp > out
+}
+
+pattern nada { -*16 }
+bus kit
+bus low
+kit { in > compressor(-15, ratio=4, attack=8, release=60, makeup=3db) > saturate(1.6) > master }
+low { in > compressor(-15, ratio=3.5, attack=12, release=60, makeup=2db) > mono(140) > master }
+
+track kick { play nada level 0.95 out > low }
+track hats { play nada level 1.65 pan 0.25 out > kit }
+track open { play nada level 1 pan -0.25 out > kit }
+track clap { play nada level 0.95 pan -0.05 reverb_send 0.12 out > highpass(500hz, 0.05) > kit }
+track perc { play nada level 0.42 pan -0.3 reverb_send 0.1 delay_send 0.08 out > highpass(110hz, 0.05) > panenv(0.6, release=150) > kit }
+track bass { play nada level 1.9 gate 0.55 sidechain 0.45 from=kick out > compressor(-20, ratio=3, attack=1, release=60, makeup=4.5db) > lowpass(3khz, 0.05) as lp > low }
+track stab { play nada level 0.45 gate 0.5 pan -0.4 delay_send 0.42 reverb_send 0.35 sidechain 0.45 from=kick
+    out > highpass(260hz, 0.05) > saturate(1.4) > lowpass(6500hz, 0.05) as lp > chorus(0.4, rate=0.7hz, depth=1.5ms, delay=5ms) > master }
+track lead { play nada level 0.19 gate 0.5 pan 0.45 delay_send 0.4 reverb_send 0.28 sidechain 0.35 from=kick
+    out > highpass(320hz, 0.05) > saturate(1.4) > lowpass(7khz, 0.05) as lp > autopan(0.5, bars=2) > master }
+track air { play nada level 0.21 gate 1.0 reverb_send 0.4 sidechain 0.6 from=kick
+    out > highpass(300hz, 0.05) > lowpass(6khz, 0.05) as lp > autopan(0.6, bars=8) > master }
+master { in > lowpass(20khz, 0.05) as dj > highpass(24hz, 0.05) > glue(0.35) > out }

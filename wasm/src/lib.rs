@@ -176,6 +176,30 @@ impl Tatum {
         self.result_buf.as_ptr()
     }
 
+    /// Where every track is, for a screen that lights the text up as it
+    /// plays: `[{"name","pattern","step","rms"}]`. `rms` is since the last
+    /// call. A pattern the file does not name is called as the engine calls
+    /// it: `{bass}`, `{riff on A2}`.
+    pub fn track_positions(&mut self) -> *const u8 {
+        let mut json = String::from("[");
+        if let Some(e) = self.player.engine_mut() {
+            for i in 0..e.track_count() {
+                let comma = if i > 0 { "," } else { "" };
+                json.push_str(&alloc::format!(
+                    r#"{comma}{{"name":"{}","pattern":"{}","step":{},"rms":{:.4}}}"#,
+                    e.track_name(i),
+                    e.pattern_name(e.track_pattern(i)),
+                    e.track_step(i),
+                    e.track_rms(i),
+                ));
+            }
+            e.reset_meters();
+        }
+        json.push(']');
+        self.result_buf = json.into_bytes();
+        self.result_buf.as_ptr()
+    }
+
     pub fn set_track_level(&mut self, idx: usize, level: f32) {
         if let Some(engine) = self.player.engine_mut() {
             engine.set_track_level(idx, level);

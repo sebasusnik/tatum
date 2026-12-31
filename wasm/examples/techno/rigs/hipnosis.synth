@@ -1,0 +1,91 @@
+# hipnosis: secuencias que giran contra el compás, casi sin acordes.
+swing 0.53
+humanize 0.04 timing 0.003
+sidechain 0.4 attack=1ms release=130ms
+delay sync=dotted_eighth feedback=0.46 filter=0.36
+reverb size=0.72 damp=0.6 predelay=24 sidechain=0.5
+delay_return  { in > highpass(420hz, 0.05) > lowpass(5khz, 0.05) > autopan(0.7, bars=2) > out }
+reverb_return { in > highpass(420hz, 0.05) > lowpass(6khz, 0.05, lfo_bars=8, lfo_depth=1500) > out }
+
+instrument kick {
+    kick(KICK, start=900hz, knee=170hz, snap=4ms, body=72ms, hold=75ms, release=210ms, drive=0.3, click=-24db, tone=3khz) as k
+    k > out
+}
+instrument hats { hat(decay=42ms, band=8200hz, floor=5800hz, noise=0.35, vary=0.1) as h
+    h > out }
+instrument open { hat(decay=190ms, band=7800hz, floor=5600hz, noise=0.3) as h
+    h > out }
+instrument clap { clap(bursts=4, spacing=9ms, tail=170ms, band=1400hz, vary=0.06) as c
+    c > out }
+instrument perc { snare(500hz, snap=1ms, body=30ms, wires=18ms, band=3600hz, balance=0.15, drive=0.2) as s
+    s > out }
+instrument bass {
+    osc saw(55) as a
+    osc saw(55, pitch=12) as b
+    osc sine(55) as sub
+    a > gain(0.45) > filt
+    b > gain(0.22) > filt
+    ladder(420hz, 0.34, ea=0.001, ed=0.11, es=0.14, edepth=2300) as filt
+    vel(1.4) > filt.cutoff
+    filt > saturate(1.6) > highpass(100hz, 0.05) > todo
+    sub > gain(0.6) > todo
+    adsr(0.002, 0.2, 0.55, 0.05) as todo
+    todo > saturate(1.2) > out
+}
+instrument stab {
+    analog 20%
+    spread 60%
+    osc saw(110) as a
+    osc pulse(110, width=0.3, pitch=0.08) as b
+    a > filt
+    b > filt
+    ladder(1300hz, 0.38, ea=0.002, ed=0.16, es=0.03, edepth=3400) as filt
+    vel(1.2) > filt.cutoff
+    filt > adsr(0.002, 0.22, 0.03, 0.22) as amp
+    amp > out
+}
+instrument lead {
+    analog 12%
+    osc saw(220) as a
+    osc square(220, pitch=0.06) as b
+    a > filt
+    b > gain(0.5) > filt
+    ladder(1100hz, 0.5, ea=0.001, ed=0.13, es=0.03, edepth=3600) as filt
+    vel(1.6) > filt.cutoff
+    lfo(1, 0.9, bars=8, shape=tri) > filt.cutoff
+    filt > adsr(0.002, 0.16, 0.02, 0.12) as amp
+    amp > out
+}
+instrument air {
+    gain 0.25
+    analog 45%
+    spread 90%
+    osc saw(110, pitch=0.12) as a
+    osc saw(110, pitch=-0.11) as b
+    a > filt
+    b > filt
+    svf(640hz, 0.28) as filt
+    lfo(1, 0.8, bars=16) > filt.cutoff
+    filt > adsr(1.0, 1.0, 0.85, 1.5) as amp
+    amp > out
+}
+
+pattern nada { -*16 }
+bus kit
+bus low
+kit { in > compressor(-14, ratio=3, attack=10, release=80, makeup=1.5db) > saturate(1.4) > master }
+low { in > compressor(-15, ratio=3, attack=15, release=70, makeup=2db) > mono(140) > master }
+
+track kick { play nada level 0.95 out > low }
+track hats { play nada level 1.55 pan 0.25 out > kit }
+track open { play nada level 0.85 pan -0.2 reverb_send 0.05 out > kit }
+track clap { play nada level 0.98 pan 0.05 reverb_send 0.18 out > highpass(450hz, 0.05) > kit }
+track perc { play nada level 0.55 pan -0.4 reverb_send 0.12 delay_send 0.2 out > highpass(400hz, 0.05) > kit }
+track bass { play nada level 1.5 gate 0.7 sidechain 0.45 from=kick out > compressor(-20, ratio=2.5, attack=2, release=70, makeup=3.5db) > lowpass(2400hz, 0.05) as lp > low }
+track stab { play nada level 0.62 gate 0.4 pan -0.15 delay_send 0.5 reverb_send 0.3 sidechain 0.5 from=kick
+    out > highpass(260hz, 0.05) > saturate(1.4) > lowpass(6khz, 0.08) as lp > chorus(0.4, rate=0.4hz, depth=2ms, delay=6ms) > autopan(0.35, bars=6) > master }
+track lead { play nada level 0.48 gate 0.5 pan 0.2 delay_send 0.42 reverb_send 0.26 sidechain 0.45 from=kick
+    out > highpass(300hz, 0.05) > saturate(2.4) > lowpass(6500hz, 0.12) as lp > autopan(0.85, bars=4) > master }
+track air { play nada level 0.125 gate 1.0 reverb_send 0.45 sidechain 0.6 from=kick
+    out > highpass(320hz, 0.05) > lowpass(4500hz, 0.05) as lp > vowel(o, u, bars=8, mix=0.55) > master }
+master { in > lowpass(20khz, 0.05) as dj > highpass(24hz, 0.05) > glue(0.3) > out }
