@@ -28,6 +28,9 @@ pub struct Song {
     /// it plays, and the computer keys that call them. Read by a live
     /// session, like `midi`.
     pub perform: PerformSetup,
+    /// Tracks that name no instrument and got a plain module of their own
+    /// name: it is in `module_defs` like any other. Only `check` reads this.
+    pub plain_tracks: Vec<String>,
 }
 
 /// `zone`, `lock` and `key` lines of the `midi` blocks, the `perform`
@@ -577,11 +580,41 @@ pub struct DrumStep {
     pub plock: PLock,
 }
 
+/// One of the patterns of a `play` line, as the line wrote it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlayItem {
+    /// The pattern's name: one the file gave it, or for `{ ... }` the one its
+    /// track gives it (`is_inline`).
+    pub pattern: String,
+}
+
+impl PatternDef {
+    /// The name of the notes written inside a track: `{lead}`, `{drop.lead}`
+    /// in a scene, `{lead 2}` for the second of a line. No name in a file can
+    /// have a brace, so none can take it; and it comes from the track and not
+    /// from a count, so a live edit above it leaves the track playing.
+    pub fn inline_name(scene: Option<&str>, track: &str, nth: usize) -> String {
+        let scene = scene.map(|s| alloc::format!("{}.", s)).unwrap_or_default();
+        let nth = if nth > 1 { alloc::format!(" {}", nth) } else { String::new() };
+        alloc::format!("{{{}{}{}}}", scene, track, nth)
+    }
+
+    /// Whether a pattern's name is one no file wrote.
+    pub fn is_inline(name: &str) -> bool {
+        name.starts_with('{')
+    }
+}
+
 /// Track definition.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TrackDef {
     pub name: String,
     pub play: String, // pattern name
+    /// What the line says it plays, for showing it back and writing it again:
+    /// `play` and `play_also` can hold names no file has.
+    pub written: Vec<PlayItem>,
+    /// Where the `play` is.
+    pub play_line: Line,
     /// `play a, b, c`: the patterns after the first, one loop each in turn.
     pub play_also: Vec<String>,
     /// `play a every 4 rev shift 2`: what is done to the pattern, in order.
@@ -609,8 +642,21 @@ impl TrackDef {
         if self.play.is_empty() {
             self.play = from.play.clone();
             self.play_also = from.play_also.clone();
+            self.written = from.written.clone();
+            self.play_line = from.play_line;
             self.transforms = from.transforms.clone();
         }
+    }
+
+    /// The patterns of the `play` line in the words of the file, without the
+    /// transforms. Notes written in place read `{...}`.
+    pub fn play_words(&self) -> String {
+        let words: Vec<&str> = self
+            .written
+            .iter()
+            .map(|i| if PatternDef::is_inline(&i.pattern) { "{...}" } else { i.pattern.as_str() })
+            .collect();
+        words.join(", ")
     }
 }
 

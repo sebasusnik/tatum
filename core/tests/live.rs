@@ -152,6 +152,29 @@ fn swap_on_a_scene_boundary_is_bit_identical() {
     assert_identical(&reference, &(l, r), "arranged, scene boundary");
 }
 
+/// Notes written inside a track have a name nobody wrote. It comes from the
+/// track, so a track put above with notes of its own is not taken for this
+/// one: the edit is heard as it is with every pattern named.
+#[test]
+fn a_track_above_one_with_its_notes_inside_leaves_it_playing() {
+    const LINE: &str = "1.1 - 1.3 -  1.5 .. .. ..  .. .. .. -  1.5 - 1.3 -";
+    const HOLD: &str = "[1.3 3.3 5.3]:0.8 ..*15";
+    let named = LIVE.replace("1.1 - 1.3 -  1.5 - 1.3 -  1.1 - 1.3 -  1.5 - 1.3 -", LINE);
+    let inside = LIVE
+        .replace("play line using low", &format!("play {{ {LINE} }} using low"))
+        .replace("play hold using pad", &format!("play {{ {HOLD} }} using pad"));
+    assert!(!inside.contains("play line") && !inside.contains("play hold"));
+    let at = 4 * BAR + BAR / 3;
+    let named_edit =
+        named.replace("track kick", "pattern g { E3 - G3 - }\ntrack ghost { play g using low level 0.2 }\ntrack kick");
+    let inside_edit = inside
+        .replace("track kick", "# a comment\n\ntrack ghost { play { E3 - G3 - } using low level 0.2 }\n\ntrack kick");
+    let reference = render_live(&named, &[(at, &named_edit)], 8);
+    let live = render_live(&inside, &[(at, &inside_edit)], 8);
+    assert_eq!((live.2, reference.2), (vec![5], vec![5]), "the swap lands on the next bar");
+    assert_identical(&(reference.0, reference.1), &(live.0, live.1), "a track above");
+}
+
 #[test]
 fn changing_one_track_leaves_every_other_sample_untouched() {
     // The bass pattern changes at bar 4. Kick, pad, reverb and delay tails

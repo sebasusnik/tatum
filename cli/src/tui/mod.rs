@@ -90,12 +90,13 @@ impl SongInfo {
                 .iter()
                 .map(|t| compiled.patterns.get(t.pattern_idx).is_some_and(|p| !p.lanes.is_empty()))
                 .collect(),
-            // Transformed versions carry a ` [` in their name; they are not
+            // Transformed versions carry a ` [` in their name and notes
+            // written inside a track have no name a file can say; neither is
             // something to write on a line.
             patterns: compiled
                 .patterns
                 .iter()
-                .filter(|p| !p.name.contains(" ["))
+                .filter(|p| !p.name.contains(" [") && !tatum_core::dsl::ast::PatternDef::is_inline(&p.name))
                 .map(|p| (p.name.clone(), !p.lanes.is_empty()))
                 .collect(),
             compiled: compiled.patterns.clone(),

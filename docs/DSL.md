@@ -245,6 +245,9 @@ pattern riff { 1.2:0.9  -  ~5.2:0.8  ..  [1.3 3.3 5.3]:0.6  ..  ..  .. }
 | `<x o - X>` on a drum lane | hits inside ONE step, each at its own velocity, `-` a gap: a flam, a 32nd ghost, a roll that swells instead of a machine gun |
 | `1.2:0.8(cutoff=0.4, edepth=0.3, res=0.6, gate=0.5)` | per-step parameter lock: `gate` on every module; the filter on `bass` (it stays until the next lock) and on `keys` and instrument graphs (that note only; `keys` has no filter envelope for `edepth`). `res=` is 0..1 like every filter's resonance, and a value outside it is an error with its line; `cutoff=`, `edepth=` and `gate=` have no one range (it depends on the module), so they are not checked |
 
+A pattern played by one track can be written inside it, with no name to make up:
+`play { 1.2:0.9 - ~5.2:0.8 .. }`. See [Notes inside the track](#notes-inside-the-track).
+
 Drum patterns use labeled lanes:
 
 ```
@@ -361,6 +364,43 @@ track pad { play chords using cloud level 0.3 reverb_send 0.5
                 > lowpass(3000, 0.05, lfo_bars=16, lfo_depth=1200)
                 > autopan(0.4, bars=8) > master }
 ```
+
+### Notes inside the track
+
+`play` takes the notes themselves in place of a pattern's name. Everything a pattern can
+hold can go in the braces, drum lanes too, and the transforms and the track's other options
+follow them:
+
+```
+track bass { play { 1.2:0.9 - - 1.2  - 3.2 - 5.1 } every 4 rev using acid level 0.6 }
+
+track drums {
+    play {
+        kick: X - - -  X - - -  X - - -  X - - -
+        hat:  - - x -  - - x -  - - x -  - - x x:0.5
+    }
+}
+```
+
+It goes wherever a pattern's name does: in a list, where the loops take turns
+(`play riff, { 5.2 - 4.2 - }`), and in a scene's track. The notes belong to that track. A
+pattern two tracks share, or one a pad calls, still needs a name.
+
+**A track with no `using` plays the instrument that has its name**, so `module bass acid`
+is what `track acid` plays unless it says otherwise. If there is none and the track writes
+its notes in place, it gets a plain module: `beats` for drum lanes, `keys` for notes, and
+`tatum check` says so (`default_instrument`). It is called as the track is, so
+`auto lead cutoff 400hz > 4khz` already reaches it, and the day the sound matters
+`module keys lead { cutoff 900hz attack 20ms }` is all there is to add. These two lines are
+a song:
+
+```
+track drums { play { kick: X - - -  X - - - } }
+track lead  { play { Am9:0.6 .. .. ..  - - E4 - } }
+```
+
+A track that plays a pattern by name gets no such default: there, no `using` is an error,
+because it is nearly always a forgotten word or a misspelt track.
 
 ### Choke
 
@@ -2656,6 +2696,7 @@ never moves" instead of only "this parses". Each one came from a real session.
 | --- | --- | --- |
 | `static_pad` | a `keys`/`fm` track holds notes for 8+ steps with no LFO, vibrato, arp or `auto` | sustained sounds that do not move stop being heard as sound and start being heard as a drone of level |
 | `level_used_as_fader` | a sustained track's `level` moves more than 3 dB between scenes | a continuous bed is not a fader; riding it is audible as the bed changing volume under everything else |
+| `default_instrument` | a track writes its notes in place, has no `using`, and nothing has its name | it plays a plain `keys` or `beats`, which is a start and not a sound: give it parameters with a `module` of the track's name, or another instrument with `using` |
 | `dry_mix` | nothing uses `reverb_send`, `delay_send` or a bus | everything sits at the same depth |
 | `mono_mix` | fewer than a third of the tonal tracks are panned off centre | instruments in the same place cannot be told apart |
 | `chord_into_mono_voice` | a chord plays through a `keys` module whose `voice_mode` is not `poly`, or through a `bass`, which has one voice | only the last note of the chord sounds: unison, octave and fifth stack their voices on one note, and `bass` has one to begin with. Exempt when the track has an `arp`, where the chord is the note set the arpeggiator walks rather than something meant to sound at once. `fm` is eight-voice and is never flagged |

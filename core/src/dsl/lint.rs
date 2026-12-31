@@ -993,6 +993,19 @@ pub fn lint_song(song: &Song) -> Vec<Lint> {
         ));
     }
 
+    // ── default_instrument: a track that never said what it sounds like ──
+    for name in &song.plain_tracks {
+        let Some(m) = song.module_defs.iter().find(|m| &m.name == name) else { continue };
+        out.push(lint(
+            "default_instrument",
+            format!("track '{}' has no `using`, so it plays a plain `{}` module, called '{}' too", name, m.module_type, name),
+            &format!(
+                "Give it a sound: `module {} {} {{ ... }}` sets this one's parameters, and `using <instrument>` on the track plays another.",
+                m.module_type, name
+            ),
+        ));
+    }
+
     // ── unused definitions ──
     for m in &song.module_defs {
         if !all_tracks.iter().any(|t| t.using_instrument == m.name) {
@@ -1012,7 +1025,7 @@ pub fn lint_song(song: &Song) -> Vec<Lint> {
     let unplayed: Vec<&str> = song
         .patterns
         .iter()
-        .filter(|p| !all_tracks.iter().any(|t| t.play == p.name))
+        .filter(|p| !all_tracks.iter().any(|t| t.play == p.name || t.play_also.contains(&p.name)))
         // A pattern a pad has a track play is played: `pad 36 > latch fig play cel5`.
         .filter(|p| {
             !song

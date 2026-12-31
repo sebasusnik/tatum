@@ -26,6 +26,8 @@ impl Parser {
             name: new.name,
             play: new.play,
             play_also: new.play_also,
+            written: new.written,
+            play_line: new.play_line,
             transforms: new.transforms,
             using_instrument: if new.using_instrument.is_empty() {
                 old.using_instrument.clone()
@@ -197,6 +199,8 @@ impl Parser {
             name,
             play: String::new(),
             play_also: Vec::new(),
+            written: Vec::new(),
+            play_line: Line::default(),
             transforms: Vec::new(),
             using_instrument: String::new(),
             velocity: None,
@@ -220,20 +224,7 @@ impl Parser {
 
             match self.peek().clone() {
                 Token::Play => {
-                    self.advance();
-                    if let Some(pat) = self.expect_ident() {
-                        track.play = pat;
-                    }
-                    // `play a, b, c`: one loop of each in turn.
-                    while matches!(self.peek(), Token::Comma) {
-                        self.advance();
-                        if let Some(pat) = self.expect_ident() {
-                            track.play_also.push(pat);
-                        }
-                    }
-                    while let Some(t) = self.parse_transform(&track.name) {
-                        track.transforms.push(t);
-                    }
+                    self.parse_play(&mut track);
                 }
                 Token::Using => {
                     self.advance();
@@ -325,6 +316,42 @@ impl Parser {
 
         self.expect(&Token::RBrace);
         Self::define_track(tracks, track);
+    }
+
+    /// `play riff`, `play a, b, c`, one loop of each in turn, or the notes
+    /// themselves, `play { ... }`; then what is done to them.
+    fn parse_play(&mut self, track: &mut TrackDef) {
+        track.play_line = Line(self.span().line);
+        self.advance();
+        let mut written = Vec::new();
+        let mut inline = 0;
+        loop {
+            self.skip_newlines();
+            let pattern = if matches!(self.peek(), Token::LBrace) {
+                self.advance();
+                inline += 1;
+                let name = PatternDef::inline_name(self.scene.as_deref(), &track.name, inline);
+                let mut inlines = core::mem::take(&mut self.inline);
+                self.parse_pattern_body(name.clone(), &mut inlines);
+                self.inline = inlines;
+                Some(name)
+            } else {
+                self.expect_ident()
+            };
+            written.extend(pattern.map(|pattern| PlayItem { pattern }));
+            if !matches!(self.peek(), Token::Comma) {
+                break;
+            }
+            self.advance();
+        }
+        let mut names = written.iter().map(|i| i.pattern.clone());
+        track.play = names.next().unwrap_or_default();
+        track.play_also = names.collect();
+        track.written = written;
+        track.transforms.clear();
+        while let Some(t) = self.parse_transform(&track.name) {
+            track.transforms.push(t);
+        }
     }
 
     /// Put a track in a list of them, on top of one of the same name.

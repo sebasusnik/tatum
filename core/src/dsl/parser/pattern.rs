@@ -53,7 +53,8 @@ impl Parser {
         }
     }
 
-    fn parse_pattern_body(&mut self, name: String, patterns: &mut Vec<PatternDef>) {
+    /// The steps up to the closing brace, into `patterns` under `name`.
+    pub(super) fn parse_pattern_body(&mut self, name: String, patterns: &mut Vec<PatternDef>) {
         let mut rows: Vec<Vec<Step>> = Vec::new();
         let mut lane_labels: Vec<String> = Vec::new();
         let mut current_row: Vec<Step> = Vec::new();

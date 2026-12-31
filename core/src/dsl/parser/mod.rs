@@ -37,6 +37,10 @@ pub struct Parser {
     /// Reserved words taken as node names by an `as` in the instrument being
     /// read: where one is wired later, the error says it is a name.
     reserved_names: Vec<String>,
+    /// The notes written inside tracks (`play { ... }`), as patterns.
+    inline: Vec<PatternDef>,
+    /// The scene being read, for the names of the patterns inside it.
+    scene: Option<String>,
 }
 
 impl Parser {
@@ -48,6 +52,8 @@ impl Parser {
             dots: Vec::new(),
             reverb_ranged: [None, None],
             reserved_names: Vec::new(),
+            inline: Vec::new(),
+            scene: None,
         }
     }
 
@@ -393,6 +399,7 @@ impl Parser {
             midi: Vec::new(),
             automations: Vec::new(),
             perform: Default::default(),
+            plain_tracks: Vec::new(),
         };
         // Where the first top-level `auto` is, for the error if the song
         // turns out to have scenes.
@@ -544,8 +551,10 @@ impl Parser {
         if !self.errors.is_empty() {
             return Err(self.errors);
         }
-        resolve::inherit_in_scenes(&mut song);
-        Ok(song)
+        match resolve::resolve(&mut song, self.inline) {
+            errors if errors.is_empty() => Ok(song),
+            errors => Err(errors),
+        }
     }
 }
 

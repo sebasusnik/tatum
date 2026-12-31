@@ -70,7 +70,8 @@ In a set, `g` or `Tab` lists every step, with the one playing and the one queued
 ![The step picker over a set of 111 steps](img/tui-steps.png)
 
 The transform keys write into the file, as if typed (see "Transforming a pattern" in [DSL.md](DSL.md#transforming-a-pattern)), so
-the save plays and the change stays. `--glass` is `--tui` painted with cell backgrounds
+the save plays and the change stays. Notes written in the line itself (`play { ... }`) are
+never touched, only the words after them. `--glass` is `--tui` painted with cell backgrounds
 only, for a terminal that makes them translucent (Ghostty: `background-opacity-cells`).
 
 ## A picture of the screen: `tui-shot`

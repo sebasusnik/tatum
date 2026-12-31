@@ -143,11 +143,11 @@ fn detect(x: &[f32], candidates: &[f32]) -> Option<f32> {
 fn written_notes(song: &Song, track: &str) -> Vec<f32> {
     let mut patterns: BTreeSet<&str> = BTreeSet::new();
     if let Some(t) = song.tracks.iter().find(|t| t.name == track) {
-        patterns.insert(&t.play);
+        patterns.extend(core::iter::once(&*t.play).chain(t.play_also.iter().map(String::as_str)));
     }
     for sc in &song.scenes {
         if let Some(t) = sc.tracks.iter().find(|t| t.name == track) {
-            patterns.insert(&t.play);
+            patterns.extend(core::iter::once(&*t.play).chain(t.play_also.iter().map(String::as_str)));
         }
     }
     let mut midi: BTreeSet<u8> = BTreeSet::new();

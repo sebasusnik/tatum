@@ -1409,6 +1409,9 @@ impl Parser {
             automations: Vec::new(),
             tracks: Vec::new(),
         };
+        // Two scenes may have one name; their patterns may not.
+        let same = scenes.iter().filter(|s| s.name == scene.name).count();
+        self.scene = Some(if same > 0 { format!("{} {}", scene.name, same + 1) } else { scene.name.clone() });
 
         loop {
             self.skip_newlines();
@@ -1468,6 +1471,7 @@ impl Parser {
             scene.extends = Some(parent);
             self.extend_scene(&mut scene, at, scenes);
         }
+        self.scene = None;
         scenes.push(scene);
     }
 }
