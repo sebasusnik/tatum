@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&display=swap">
 <style>
-:root{color-scheme:light dark;--bg:light-dark(#fff,#161618);--ink:light-dark(#131315,#ededf0);--soft:light-dark(#66666c,#a0a0a8);--line:light-dark(#d9d9de,#36363c);--hot:light-dark(#d9330f,#ff7350);--on:light-dark(#fff,#161618);--note:light-dark(#1a4fc0,#8db6ff);--chord:light-dark(#7a35a8,#d0a4ff);--num:light-dark(#8a5600,#e2b45c);--verb:light-dark(#0a6b5c,#6dcdb9);--row:46px;--mono:"IBM Plex Mono",Menlo,Consolas,monospace}
+:root{color-scheme:light dark;--bg:light-dark(#fff,#161618);--ink:light-dark(#131315,#ededf0);--soft:light-dark(#66666c,#a0a0a8);--line:light-dark(#d9d9de,#36363c);--hot:light-dark(#d9330f,#ff7350);--on:light-dark(#fff,#161618);--note:light-dark(#1a4fc0,#8db6ff);--chord:light-dark(#7a35a8,#d0a4ff);--num:light-dark(#8a5600,#e2b45c);--verb:light-dark(#0a6b5c,#6dcdb9);--row:40px;--mono:"IBM Plex Mono",Menlo,Consolas,monospace}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0;border-radius:0}[hidden]{display:none!important}
 html,body{height:100%}
@@ -27,7 +27,7 @@ header button{border:0;padding:0;min-height:32px;color:var(--soft);text-decorati
 #view .wait>.who,#view .wait>.name,#view.code .wait>.top{color:var(--hot)}
 #view mark{background:color-mix(in srgb,var(--hot) 28%,transparent);color:inherit}
 #view u{border-left:.55em solid var(--hot);margin-right:-.55em;text-decoration:none}
-#view .here::before{content:"";position:absolute;left:-14px;top:12px;bottom:12px;width:3px;background:var(--ink)}
+#view .here::before{content:"";position:absolute;left:-14px;top:9px;bottom:9px;width:3px;background:var(--ink)}
 nav{display:flex;align-items:center;gap:4px 22px;border-bottom:1px solid var(--line);min-height:44px}
 nav button{border:0;padding:0;border-bottom:3px solid transparent;color:var(--soft)}nav button:hover{color:var(--ink);border-color:transparent}nav [aria-selected=true]{color:var(--ink);font-weight:600;border-color:var(--ink)!important}
 #flip{margin-left:auto;display:flex;align-items:center;gap:10px;min-height:44px;cursor:pointer;white-space:nowrap}
@@ -36,10 +36,10 @@ nav button{border:0;padding:0;border-bottom:3px solid transparent;color:var(--so
 #sheet.code{--row:29px}.code>*{width:100%!important;font-size:16px!important}
 #view.code b{font-weight:400}#view .top{font-weight:600}
 #view .hit{color:var(--note)}#view .chord{color:var(--chord)}#view .num,#view .vel{color:var(--num)}#view .verb{color:var(--verb)}#view .rest,#view .rem,#view .off,#view .mark{color:var(--soft)}
-#view.code .on,#view.code .on i{background:var(--hot);color:var(--on)}#view.code .live .top{color:var(--hot)}#view.code .idle{opacity:.6}
+#view i.on,#view.code .on,#view.code .on i{background:var(--hot);color:var(--on)}#view.code .live .top{color:var(--hot)}#view.code .idle{opacity:.6}
 #view.code .wait::before{content:"";position:absolute;left:-14px;top:5px;bottom:5px;width:3px;background:var(--hot)}#view.code .here::before{top:5px;bottom:5px}
 /* The rhythm of a line: hollow while it is only written, solid when it sounds. */
-.steps{position:absolute;left:calc(100% + 24px);width:calc(100%*46/54 - 24px);bottom:8px;height:calc(var(--row) - 16px);display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:2px}
+.steps{position:absolute;left:calc(100% + 24px);width:calc(100%*46/54 - 24px);top:7px;height:calc(var(--row) - 14px);display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:2px}
 .steps s{position:relative;border-bottom:1px solid var(--line)}.steps s:nth-child(4n+1):not(:first-child){margin-left:4px}
 .steps s::after{content:"";position:absolute;inset:auto 0 0;height:var(--h,0);bottom:var(--y,0);background:var(--ink);border:0 solid var(--hot)}
 .wait .steps s::after{background:none;border-width:1.5px}.wait .steps s:not([style])::after{border:0}
@@ -55,10 +55,12 @@ footer{border-top:1px solid var(--line);padding-block:8px max(14px,env(safe-area
 #resume{margin-left:auto}#eval{margin-left:auto;min-width:150px}#resume:not([hidden])+#eval{margin-left:0}
 #bar #eval.due{background:var(--hot);border-color:var(--hot);color:var(--on);font-weight:600}#bar #eval.hit,#bar #eval.due:active{background:var(--ink);border-color:var(--ink);color:var(--on)}
 @media(pointer:coarse){#words button{min-height:42px}}
-/* Every line is as tall as any other, so a tap falls on the line it is on. */
-@media(max-width:760px){:root{--row:54px}
-#view,#text{width:100%;font-size:17px}#sheet.code{--row:27px}.code>*{font-size:15px!important}nav{gap:4px 16px;font-size:15px}nav button{font-size:15px}
-.steps{left:0;width:100%;height:14px;bottom:2px}
+/* The rhythm goes beside its order, or at its foot when the order is long. Every
+   line is as tall as any other, so a tap falls on the line it is on. */
+@media(max-width:760px){:root{--row:36px}
+#view,#text{width:100%;font-size:16px}#sheet.code{--row:27px}.code>*{font-size:15px!important}nav{gap:4px 16px;font-size:15px}nav button{font-size:15px}
+.steps{left:56%;width:44%;gap:1px}.steps s:nth-child(4n+1):not(:first-child){margin-left:2px}.wait .steps s::after{border-width:1px}
+.long .steps{left:0;width:100%;height:7px;top:auto;bottom:1px}.noted .steps{display:none}
 /* On a phone the words of a line are two rows that slide, and what is said has a row of its own. */
 #words{display:grid;gap:0}#words div{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin-right:-20px;padding-right:20px}#words button{flex:none}
 #bar{flex-wrap:wrap;gap:8px}#say{flex:1 0 100%;order:-1;margin:0}#words[hidden]~#bar #say{min-height:2.8em}#bar #eval{flex:1;min-width:0;padding:0}#resume{margin:0}
@@ -200,19 +202,26 @@ function tokens(l) {
   }
   return out;
 }
+// The steps written in an order, for each of its figures in braces: their lanes.
+function inline(l) {
+  const out = [];
+  for (let i = l.indexOf("{"); i >= 0; i = l.indexOf("{", i)) { const end = pastBrace(l, i); out.push(lanes(l, i + 1, end - 1)); i = end; }
+  return out;
+}
 function orders(t, caret, pick) {
   let from = 0;
   $("view").innerHTML = t.split("\n").map((l) => {
     const signs = [[pick[0], "<mark>"], [pick[1], "</mark>"], [caret, "<u></u>"]].map(([p, tag]) => [p - from, tag]).filter(([p]) => p >= 0 && p <= l.length);
     from += l.length + 1;
-    const words = tokens(l), cuts = [...new Set([0, l.length, ...words.flatMap(([a, b]) => [a, b]), ...signs.map((x) => x[0])])].sort((a, b) => a - b);
+    const words = tokens(l), steps = isOff(l) ? [] : inline(l).flat(2), cuts = [...new Set([0, l.length, ...steps.flat(), ...words.flatMap(([a, b]) => [a, b]), ...signs.map((x) => x[0])])].sort((a, b) => a - b);
     let out = "";
     cuts.forEach((a, i) => {
       for (const [p, tag] of signs) if (p === a) out += tag;
       const piece = esc(l.slice(a, cuts[i + 1] ?? a)), kind = words.find(([x, y]) => a >= x && a < y)?.[2];
-      if (piece) out += kind === "who" ? `<b class=who>${piece}</b>` : kind ? `<i class=${kind}>${piece}</i>` : piece;
+      const at = steps.find(([x, y]) => a >= x && a < y)?.[0];
+      if (piece) out += kind === "who" ? `<b class=who>${piece}</b>` : kind || at !== undefined ? `<i class="${kind ?? ""}"${at === undefined ? "" : ` data-step=${at}`}>${piece}</i>` : piece;
     });
-    return `<div${isOff(l) ? " class=off" : ""}>${out || "<br>"}</div>`;
+    return `<div class="${isOff(l) ? "off" : steps.length ? "noted" : l.length > 19 ? "long" : ""}">${out || "<br>"}</div>`;
   }).join("");
   for (const [i, l, o, turns] of playing(t, figs)) {
     // The later of two lines of one instrument is the one that plays.
@@ -220,7 +229,8 @@ function orders(t, caret, pick) {
     const box = el("span", { className: "steps" });
     $("view").children[i].append(box);
     const s = { who: o.who, line: l, box, bar: -1, back: /\brev\b/.test(o.rest), some: /\b(every|sometimes|iter)\b/.test(o.rest),
-      items: turns.map((x) => ({ steps: shaped(drawn(x.body), o.rest), turns: x.on.length || 1 })) };
+      items: turns.map((x) => ({ steps: shaped(drawn(x.body), o.rest), turns: x.on.length || 1 })), order: o, loops: turns, lit: [] };
+    if (o.items.some((x) => !x.name)) { const found = inline(l); s.lanes = new Map(o.items.filter((x) => !x.name).map((x, i) => [x, found[i] ?? []])); }
     strips.push(s);
     cells(s, s.items[0].steps, 0);
   }
@@ -261,6 +271,15 @@ function cells(s, steps, bar) {
     return c;
   }));
 }
+// Which figure of an order sounds, and which of its steps.
+function within(t, o, turns) {
+  let at = t.at, i = 0;
+  while (i < turns.length - 1 && at >= (turns[i].on.length || 1)) at -= turns[i++].on.length || 1;
+  const total = drawn(turns[i].body).length;
+  let step = t.step % total;
+  if (/\brev\b/.test(o.rest) && +(/ \[\w+ #(\d+)\]$/.exec(t.pattern)?.[1] ?? 0) % 2) step = total - 1 - step;
+  for (const part of turns[i].parts) { const n = drawn(part.body).length; if (step < n) return { part, step }; step -= n; }
+}
 function light() {
   for (const s of strips) {
     const t = on && where?.tracks.find((x) => x.name === s.who), sounds = t && !s.box.parentNode.classList.contains("wait");
@@ -275,6 +294,11 @@ function light() {
       if (t.rms > 1e-4) cell = step % BAR;
     }
     [...s.box.children].forEach((c, i) => c.classList.toggle("on", i === cell));
+    if (!s.lanes) continue;
+    const now = cell < 0 ? null : within(t, s.order, s.loops), row = s.box.parentNode;
+    s.lit.forEach((e) => e.classList.remove("on"));
+    s.lit = !now ? [] : (s.lanes.get(now.part) ?? []).flatMap((lane) => [...row.querySelectorAll(`[data-step="${lane[now.step % lane.length][0]}"]`)]);
+    s.lit.forEach((e) => e.classList.add("on"));
   }
   if (!map) return;
   for (const e of $("view").querySelectorAll(".on,.live")) e.classList.remove("on", "live");
@@ -286,16 +310,8 @@ function light() {
   else for (const [, , o, turns] of playing(D.song.heard, sounding ?? figs)) {
     const t = loud.find((x) => x.name === o.who);
     if (!t) continue;
-    let at = t.at, i = 0;
-    while (i < turns.length - 1 && at >= turns[i].on.length + !turns[i].on.length) { at -= turns[i].on.length || 1; i++; }
-    const total = drawn(turns[i].body).length;
-    let step = t.step % total;
-    if (/\brev\b/.test(o.rest) && +(/ \[\w+ #(\d+)\]$/.exec(t.pattern)?.[1] ?? 0) % 2) step = total - 1 - step;
-    for (const x of turns[i].parts) {
-      const n = drawn(x.body).length;
-      if (step < n) { for (const lane of map.patterns[`${o.who}_${x.name}`] ?? []) glow(lane[step % lane.length][0]); break; }
-      step -= n;
-    }
+    const now = within(t, o, turns);
+    if (now) for (const lane of map.patterns[`${o.who}_${now.part.name}`] ?? []) glow(lane[now.step % lane.length][0]);
   }
 }
 const fresh = () => D.sound.text !== D.sound.good || (!open && D.figs.text !== D.figs.good)
