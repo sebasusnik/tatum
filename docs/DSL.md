@@ -243,6 +243,7 @@ pattern riff { 1.2:0.9  -  ~5.2:0.8  ..  [1.3 3.3 5.3]:0.6  ..  ..  .. }
 | `A2?0.5` `1.3:0.8?0.25` `[A3 C4]?0.5` | the chance a note, degree or chord sounds this time, drawn from the track's own seeded stream, so a render is the same every time. Drum hits take it the same way (`x?0.4`) |
 | `x(3,8)` `C3(3,8)` `x(5,8,2)` | a Euclidean rhythm: 3 hits spread as evenly as 8 steps allow (`x - - x - - x -`), optionally rotated. Expands to that many steps |
 | `{a b c}*4` | a **group**: those steps, that many times over (1 to 256), as if they were typed out. Everything a step can carry goes with it, a group can go inside another, and on a drum lane it repeats that stretch of the lane: `hat: {- - x -}*4`. Note that `<a b c>` is a run inside one step, not one of them per loop as in Strudel: for that, `play a, b, c` |
+| `_` `_+12` `_-5` | a **hole**: the note the track's `play` line gives with `on`, or so many semitones over or under it. See [One figure, many roots](#one-figure-many-roots) |
 | `<x o - X>` on a drum lane | hits inside ONE step, each at its own velocity, `-` a gap: a flam, a 32nd ghost, a roll that swells instead of a machine gun |
 | `1.2:0.8(cutoff=0.4, edepth=0.3, res=0.6, gate=0.5)` | per-step parameter lock: `gate` on every module; the filter on `bass` (it stays until the next lock) and on `keys` and instrument graphs (that note only; `keys` has no filter envelope for `edepth`). `res=` is 0..1 like every filter's resonance, and a value outside it is an error with its line; `cutoff=`, `edepth=` and `gate=` have no one range (it depends on the module), so they are not checked |
 
@@ -327,6 +328,34 @@ In a scene, a track's `play` line carries its own words; a scene that says
 line, words and all. `--tui` shows each track's words under its
 name, lit on the loops they change, and its keys write them into the file
 (`?` lists them; see [TUI.md](TUI.md)).
+
+### One figure, many roots
+
+A bass line is often one figure on four notes, and a pad one rhythm on four chords. Write
+the figure once with `_` where the note goes, and the notes on the `play` line after `on`:
+
+```
+pattern drive { _:0.9 - _ _  - _ _+12:0.7 -  _:0.9 - _ _  _+7 - _+12 - }
+pattern swell { _:0.6 ..*14 - }
+
+track bass { play drive on F#2 D2 B1 C#2 using acid }
+track pad  { play swell on F#m9 Dmaj9 Bm9 C#7sus4 using cloud }
+```
+
+Each loop of the pattern takes the next one and then they start over, exactly as
+`play a, b, c, d` does: that is what it stands for, and it renders the same. What `on`
+takes is a note (`F#2`), a degree (`1.2`, which follows the song's scale) or a chord symbol
+(`Bm9`, `Bm9/2`). Everything else stays in the pattern: a `_` carries velocity, chance,
+slide, locks, ratchets and Euclidean rhythms like any note, and can sit in `[_ _+7]` and
+`<_ _+12>`.
+
+- `_+N` and `_-N` count semitones, with the sign against the `_`: `_ - 1.2` is a hole, a
+  rest and a note. To follow the scale, use the transform after it: `on 1.2 4.2 up 2`.
+- A chord fills a `_` that stands alone. `_+12`, `~_` and a `_` inside brackets are one
+  note, so with a chord they are an error.
+- It goes in a list, in a scene and with notes in place: `play { _ - _+12 - } on A2 C3`.
+- A pattern with a `_` and no `on`, or an `on` for a pattern with no `_`, is an error. A
+  pad cannot give one: it plays patterns with their notes written.
 
 ## Tracks
 

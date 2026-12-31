@@ -1047,6 +1047,15 @@ impl Parser {
                 let Some(pat) = named(self) else { return Some(None) };
                 variant.play_also.push(pat);
             }
+            if matches!(self.peek(), Token::Ident(w) if w == "on") {
+                let (line, col) = (self.span().line, self.span().col);
+                let message = String::from(
+                    "midi: a pad plays patterns with their notes written; `on` goes on a track's `play` line",
+                );
+                self.errors.push(ParseError { line, col, message });
+                self.recover_to_line_end();
+                return Some(None);
+            }
         }
         // `q=1/16` and another mapping on the same line end the transforms.
         while !matches!((self.peek(), self.peek_ahead(1)), (Token::Ident(w), Token::Eq | Token::Number(_)) if w == "q" || w == "cc" || w == "pad" || w == "key")

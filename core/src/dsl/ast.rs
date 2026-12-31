@@ -561,6 +561,10 @@ pub enum NoteRef {
     Absolute(String), // "A1", "C#4", "G0"
     Degree(u8, u8),   // (degree 1-7, octave 0-9)
     Midi(u8),         // resolved, e.g. from a chord symbol
+    /// `_`, and `_+7`, that many semitones over it: the note that `play riff
+    /// on A2 C3` puts there, another each loop. The parser fills every one a
+    /// track plays, so only a pattern that nothing plays still has any.
+    Hole(i8),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -586,6 +590,17 @@ pub struct PlayItem {
     /// The pattern's name: one the file gave it, or for `{ ... }` the one its
     /// track gives it (`is_inline`).
     pub pattern: String,
+    /// `on A2 C3`: what fills the pattern's `_`, one loop each in turn.
+    pub on: Vec<Root>,
+}
+
+/// One of the notes or chords after `on`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Root {
+    /// As the line writes it: `F#2`, `1.2`, `Bm9/1`.
+    pub text: String,
+    /// A `Step::Note` or a `Step::Chord`.
+    pub step: Step,
 }
 
 impl PatternDef {
@@ -649,14 +664,23 @@ impl TrackDef {
     }
 
     /// The patterns of the `play` line in the words of the file, without the
-    /// transforms. Notes written in place read `{...}`.
+    /// transforms. Notes written in place read `{...}`, and `{_...}` where
+    /// `on` fills them: each still parses as what it stands for.
     pub fn play_words(&self) -> String {
-        let words: Vec<&str> = self
-            .written
-            .iter()
-            .map(|i| if PatternDef::is_inline(&i.pattern) { "{...}" } else { i.pattern.as_str() })
-            .collect();
-        words.join(", ")
+        let mut words = String::new();
+        for (i, item) in self.written.iter().enumerate() {
+            words += if i > 0 { ", " } else { "" };
+            words += match (PatternDef::is_inline(&item.pattern), item.on.is_empty()) {
+                (true, true) => "{...}",
+                (true, false) => "{_...}",
+                _ => &item.pattern,
+            };
+            for (k, root) in item.on.iter().enumerate() {
+                words += if k > 0 { " " } else { " on " };
+                words += &root.text;
+            }
+        }
+        words
     }
 }
 

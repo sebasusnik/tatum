@@ -268,12 +268,12 @@ pub fn lint_song(song: &Song) -> Vec<Lint> {
         }
         let floor_hz = 20.0 / detune;
         // every pattern this track plays, top level and in scenes
-        let played = core::iter::once(track.play.clone()).chain(
-            song.scenes.iter().filter_map(|sc| sc.tracks.iter().find(|t| t.name == track.name).map(|t| t.play.clone())),
-        );
+        let played = core::iter::once(track)
+            .chain(song.scenes.iter().filter_map(|sc| sc.tracks.iter().find(|t| t.name == track.name)))
+            .flat_map(|t| core::iter::once(&t.play).chain(t.play_also.iter()));
         let mut worst: Option<(f32, f32, String)> = None;
         for pat in played {
-            if let Some((lo, hi, name)) = note_span_hz(song, &pat) {
+            if let Some((lo, hi, name)) = note_span_hz(song, pat) {
                 if worst.as_ref().is_none_or(|(_, h, _)| hi > *h) {
                     worst = Some((lo, hi, name));
                 }

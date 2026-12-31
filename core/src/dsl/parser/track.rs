@@ -319,7 +319,8 @@ impl Parser {
     }
 
     /// `play riff`, `play a, b, c`, one loop of each in turn, or the notes
-    /// themselves, `play { ... }`; then what is done to them.
+    /// themselves, `play { ... }`; what goes in their `_`, `on A2 C3`; then
+    /// what is done to them.
     fn parse_play(&mut self, track: &mut TrackDef) {
         track.play_line = Line(self.span().line);
         self.advance();
@@ -338,7 +339,8 @@ impl Parser {
             } else {
                 self.expect_ident()
             };
-            written.extend(pattern.map(|pattern| PlayItem { pattern }));
+            let on = self.parse_on(&track.name);
+            written.extend(pattern.map(|pattern| PlayItem { pattern, on }));
             if !matches!(self.peek(), Token::Comma) {
                 break;
             }

@@ -197,6 +197,13 @@ fn past_comment(bytes: &[u8], i: usize) -> usize {
     bytes[i..].iter().position(|b| *b == b'\n').map_or(bytes.len(), |n| i + n)
 }
 
+/// The end of the word at `i`, as the language reads one: a name can hold a
+/// `#` (`F#2`), which is no comment there, and a number cannot.
+fn past_word(bytes: &[u8], i: usize) -> usize {
+    let number = bytes[i].is_ascii_digit();
+    bytes[i..].iter().position(|b| !(is_word(*b) || *b == b'#' && !number)).map_or(bytes.len(), |n| i + n)
+}
+
 /// Just past the brace that closes the one at `open`.
 fn past_brace(bytes: &[u8], open: usize) -> Option<usize> {
     let mut depth = 0;
@@ -205,6 +212,10 @@ fn past_brace(bytes: &[u8], open: usize) -> Option<usize> {
         match bytes[i] {
             b'#' => {
                 i = past_comment(bytes, i);
+                continue;
+            }
+            b if is_word(b) => {
+                i = past_word(bytes, i);
                 continue;
             }
             b'{' => depth += 1,
@@ -233,9 +244,7 @@ fn blocks(text: &str, keyword: &str, name: Option<&str>) -> Vec<(usize, usize)> 
             b'{' => i = past_brace(bytes, i).unwrap_or(bytes.len()),
             b if is_word(b) => {
                 let start = i;
-                while i < bytes.len() && is_word(bytes[i]) {
-                    i += 1;
-                }
+                i = past_word(bytes, i);
                 if &bytes[start..i] != keyword.as_bytes() {
                     continue;
                 }
@@ -282,7 +291,7 @@ fn play_span(block: &str) -> Option<Span> {
             b'{' => i = past_brace(bytes, i)?,
             b if is_word(b) => {
                 let start = i;
-                i = skip(i, &is_word);
+                i = past_word(bytes, i);
                 if &block[start..i] == "play" {
                     break;
                 }
@@ -410,6 +419,7 @@ mod tests {
     /// done to them, and never the notes: every op, on lines written every way.
     #[test]
     fn a_key_never_touches_notes_written_in_the_line() {
+        let notes_on = "{ _:0.9 - _ [E3 C3] }";
         let notes = "{\n        A2:0.9 - {C3 -}*2   # rev } level\n        E3*2 .. - -\n    }";
         let ops = [
             Op::Toggle(Toggle::Rev),
@@ -425,6 +435,7 @@ mod tests {
             format!(
                 "track lead {{\n    # play this\n    play {notes} shift 1\n    level 0.5\n}}\ntrack u {{ play q }}\n"
             ),
+            format!("track lead {{ play {notes_on} on A2 F#2 Bm9/1 1.2 rev level 0.3 using low }}\n"),
             format!("track lead {{ play riff, {notes},\n  turn slow 2 }}\n"),
         ] {
             // What the screen hands back is what the engine says it plays.
@@ -436,12 +447,12 @@ mod tests {
             for op in ops {
                 clause.apply(op);
                 text = rewrite(&text, "lead", &clause).unwrap();
-                assert!(text.contains(notes), "{text}");
+                assert!(text.contains(notes) || text.contains(&format!("{notes_on} on A2 F#2 Bm9/1 1.2")), "{text}");
                 let song = tatum_core::dsl::parse(&text).unwrap_or_else(|e| panic!("{e:?}\n{text}"));
                 assert_eq!(song.tracks[0].transforms, clause.transforms, "{text}");
                 assert_eq!(song.tracks[0].level, tatum_core::dsl::parse(&line).unwrap().tracks[0].level);
             }
-            let plain = line.replace(" shift 1", "").replace(" slow 2", "");
+            let plain = line.replace(" shift 1", "").replace(" slow 2", "").replace(" rev level 0.3", " level 0.3");
             assert_eq!(text, plain, "cleared, the line is as it was");
         }
     }
