@@ -24,6 +24,20 @@ pub fn resolve_note(note: &crate::dsl::ast::NoteRef, scale_intervals: &[u8], roo
             let midi = ((*octave as i16 + 1) * 12) + root_midi as i16 + semitones as i16;
             midi.clamp(0, 127) as u8
         }
+        crate::dsl::ast::NoteRef::Over { degree, flat, octave, up } => {
+            const MAJOR: [u8; 7] = [0, 2, 4, 5, 7, 9, 11];
+            let climb = |scale: &[u8], steps: usize| scale[steps % 7] as i16 + 12 * (steps / 7) as i16;
+            let at = *degree as usize - 1;
+            let root = if *flat { climb(&MAJOR, at) - 1 } else { climb(scale_intervals, at) };
+            let over = match up {
+                Up::Semitones(n) => root + *n as i16,
+                Up::Steps(n) => match scale_intervals.iter().position(|&s| s as i16 == root) {
+                    Some(i) => climb(scale_intervals, i + *n as usize),
+                    None => root + climb(&MAJOR, *n as usize),
+                },
+            };
+            ((*octave as i16 + 1) * 12 + root_midi as i16 + over).clamp(0, 127) as u8
+        }
     }
 }
 

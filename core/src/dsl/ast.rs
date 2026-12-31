@@ -20,6 +20,9 @@ pub struct Song {
     /// `midi { cc 74 > acid cutoff }`: which controller moves what. Read by a
     /// live session and ignored by a render.
     pub midi: Vec<MidiMapDef>,
+    /// `chords 1'9 4'9`: a bar each, for every track whose pattern has a `_`
+    /// and that says no `on`.
+    pub chords: Vec<Root>,
     /// `auto <target> a > b over 8` outside any scene: lanes of a song with
     /// no scenes, each over its own number of bars from the first bar this
     /// text plays. A song with scenes keeps its lanes in them.
@@ -28,6 +31,9 @@ pub struct Song {
     /// it plays, and the computer keys that call them. Read by a live
     /// session, like `midi`.
     pub perform: PerformSetup,
+    /// `use techno`: the kits the song starts from. What they define is in the
+    /// lists above like any other.
+    pub kits: Vec<String>,
     /// Tracks that name no instrument and got a plain module of their own
     /// name: it is in `module_defs` like any other. Only `check` reads this.
     pub plain_tracks: Vec<String>,
@@ -556,11 +562,29 @@ pub struct ChordStep {
     pub bare_symbol: Option<String>,
 }
 
+/// How far a note of a chord is over its root.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Up {
+    Semitones(u8),
+    /// Steps of the song's scale; of a major one, if it does not have the root.
+    Steps(u8),
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum NoteRef {
     Absolute(String), // "A1", "C#4", "G0"
     Degree(u8, u8),   // (degree 1-7, octave 0-9)
-    Midi(u8),         // resolved, e.g. from a chord symbol
+    /// A note of a chord by degree, where it is not just a `Degree`: of
+    /// `5'dom7`, or of `b2'7`.
+    Over {
+        degree: u8,
+        /// A semitone under that degree of the major scale, whatever the
+        /// song's: `b2` is always one semitone over the root.
+        flat: bool,
+        octave: u8,
+        up: Up,
+    },
+    Midi(u8), // resolved, e.g. from a chord symbol
     /// `_`, and `_+7`, that many semitones over it: the note that `play riff
     /// on A2 C3` puts there, another each loop. The parser fills every one a
     /// track plays, so only a pattern that nothing plays still has any.

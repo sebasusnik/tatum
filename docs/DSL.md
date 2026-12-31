@@ -12,6 +12,46 @@ tatum params fm                 # parameter reference for one module type
 tatum params --json             # machine-readable registry (for tools and agents)
 ```
 
+## A kit
+
+`use techno` starts a song from a kit that comes with tatum: its sounds, a mix with sends
+and a master, and figures by name. There is no file to have. This is a whole song:
+
+```
+use techno
+scale D minor
+chords 1'9 1'9 6'9/2 4'9/2
+
+kick four
+hat ghost
+clap backbeat
+bass rolling
+stab chase
+lead { - - 1.4 -  - 3.4:0.7 - - }
+```
+
+| sound | figures for it |
+|---|---|
+| `kick` | `four` |
+| `hat`, `openhat` | `offbeat` `ghost` `shuffle` `sixteen` |
+| `clap` | `backbeat` `late` |
+| `perc` | `tumble` `climb` |
+| `bass` | `rolling` `root` `pulse` `run` |
+| `stab` | `chase` `push` `early` |
+| `pad` | `hold` |
+| `lead` | `riff` `answer` |
+
+A figure is a pattern like any other, so any sound can play any of them. Nothing plays
+until a line says so. A song that says nothing else is at `tempo 128` in `scale A minor` on
+`chords 1'9`.
+
+The song has the last word wherever its `use` is: `bass rolling level 0.8` keeps the rest of
+the kit's track, and an `instrument bass { ... }` or a `pattern rolling { ... }` of the song
+replaces the kit's. The kick is tuned to A1 and stays there in any scale. To see or copy
+what is in the kit, it is [one file](../core/src/kits/techno.synth).
+
+The name has no quotes. `use "file.synth"` is [a file of yours](#livecoding-semantics).
+
 ## Globals
 
 ```
@@ -235,11 +275,14 @@ pattern riff { 1.2:0.9  -  ~5.2:0.8  ..  [1.3 3.3 5.3]:0.6  ..  ..  .. }
 |-------|---------|
 | `-` | rest |
 | `..` | tie: hold the previous step; `..*15` writes fifteen ties, `-*8` eight rests |
+| `1.3` | a degree of the song's `scale` (C major if it has none): 1 to 7, a point and the octave, 0 to 9. The octave is counted from the scale's root, so in A minor `3.3` is C4. `8.3` or `1.10` is an error |
+| `1` `5` `8` | a degree without its octave, 1 to 14 counting up from octave 3, as a chord with no octave does: `1` is `1.3`, `8` is `1.4`, `10` is `3.4`. `1.0` is octave 0. To put a line of them in a track's register, `octave` on its `play`: `play fig on 1 4 5 octave -1` |
 | `~note` | slide: glide into this note without retriggering the envelope (303 style). The previous note is held until the slide. Bass modules glide at their `glide` rate, and an `instrument` whose oscillator says `glide=220ms` slides there in that time, straight in pitch; other instruments fall back to a normal retrigger. A slide is one line: after a chord, on an `instrument` the last note written in the chord slides and the others end there, and on a `bass`, which has one voice, that note was the only one sounding. |
 | `[a b c]` | chord, any notes or degrees |
 | `<a b c>` | **subdivision**: those notes in sequence inside this ONE step, evenly spaced. Up to 8. Each one takes its own `:velocity` and its own `~`, and each releases the one before it, so a group is a run and not a chord. This is how a pattern gets finer than a sixteenth — steps are fixed at sixteen a bar, and the notes are spread across the step's *real* duration, so a subdivided step still swings. |
 | `a*3` | **ratchet**: the same note three times inside the step, the melodic spelling of the drum roll. Sugar for `<a a a>`. |
-| `Fm9` `Dbmaj7/2` `C7:0.6` | chord symbol: root, optional `#`/`b`, quality, optional `/octave` (default 3), then `:velocity` and `(locks)` as usual. Qualities: maj, m, 7, maj7, m7, 9, maj9, m9, add9, madd9, 6, m6, sus2, sus4, 7sus4, dim, dim7, m7b5, aug, 11, m11, 13, maj13, m13, 5, mmaj7. A note token with octave 7 or above (`C7`, `Ab9`) is read as a chord, from octave 3; for a power chord write `E5/3` (bare `E5` is the note). To be sure which you mean: the chord with an octave, `E7/3` (never a note), and the note of octave 7 in brackets, `[E7]` (a chord of one note, which is the note). `tatum check` warns `chord_or_note` when a pattern writes such a token bare and has no other chord symbol in it (`Fm9`, `C7/3`) but does have plain notes; a pattern of nothing but such chords (`C7 .. F7 .. G7 ..`) is plainly a progression and is not warned. |
+| `Fm9` `Dbmaj7/2` `C7:0.6` | chord symbol: root, optional `#`/`b`, quality, optional `/octave` (default 3), then `:velocity` and `(locks)` as usual. Qualities: maj, m, 7, maj7, m7, 9, maj9, m9, add9, madd9, 6, m6, sus2, sus4, 7sus4, dim, dim7, m7b5, aug, 11, m11, 13, maj13, m13, 5, mmaj7, and dom7 and dom9, which are 7 and 9. A note token with octave 7 or above (`C7`, `Ab9`) is read as a chord, from octave 3; for a power chord write `E5/3` (bare `E5` is the note). To be sure which you mean: the chord with an octave, `E7/3` (never a note), and the note of octave 7 in brackets, `[E7]` (a chord of one note, which is the note). `tatum check` warns `chord_or_note` when a pattern writes such a token bare and has no other chord symbol in it (`Fm9`, `C7/3`) but does have plain notes; a pattern of nothing but such chords (`C7 .. F7 .. G7 ..`) is plainly a progression and is not warned. |
+| `1'9` `6'7/2` `b2'7:0.6` | the chord on a degree, its notes from the scale: see [Chords by degree](#chords-by-degree) |
 | `A2?0.5` `1.3:0.8?0.25` `[A3 C4]?0.5` | the chance a note, degree or chord sounds this time, drawn from the track's own seeded stream, so a render is the same every time. Drum hits take it the same way (`x?0.4`) |
 | `x(3,8)` `C3(3,8)` `x(5,8,2)` | a Euclidean rhythm: 3 hits spread as evenly as 8 steps allow (`x - - x - - x -`), optionally rotated. Expands to that many steps |
 | `{a b c}*4` | a **group**: those steps, that many times over (1 to 256), as if they were typed out. Everything a step can carry goes with it, a group can go inside another, and on a drum lane it repeats that stretch of the lane: `hat: {- - x -}*4`. Note that `<a b c>` is a run inside one step, not one of them per loop as in Strudel: for that, `play a, b, c` |
@@ -249,6 +292,38 @@ pattern riff { 1.2:0.9  -  ~5.2:0.8  ..  [1.3 3.3 5.3]:0.6  ..  ..  .. }
 
 A pattern played by one track can be written inside it, with no name to make up:
 `play { 1.2:0.9 - ~5.2:0.8 .. }`. See [Notes inside the track](#notes-inside-the-track).
+
+### Chords by degree
+
+A degree with a `'` and a size after it is the chord on it, with the notes of the song's
+`scale`, so a progression follows the scale when it changes. It goes where a chord symbol
+goes, in a pattern and after `on`:
+
+```
+scale F# minor
+pattern swell { _:0.6 ..*14 - }
+track pad { play swell on 1'9 6'7/2 b2'7 5'7sus4/2 using cloud }   # F#m9 Dmaj7 Gmaj7 C#7sus4
+```
+
+- **A size stacks the scale's thirds**: `'5` is the triad, then `'7`, `'9`, `'11` and `'13`;
+  `'6` and `'add9` are the triad and that note. Every note is one of the scale's, also where
+  they make a chord that has no symbol. `1'9` in E phrygian has an F, the flat ninth, and
+  `5'9` in a minor scale has a flat ninth too: for the plain one say the type, `5'm9`.
+- **A type goes in the same place** and is as a chord symbol has it: `1'm9`, `5'sus4`,
+  `7'dim`. `7` and `9` being the scale's, a dominant chord is `dom7` or `dom9`: in C# minor
+  `5'7` is G#m7 and `5'dom7` is G#7.
+- **`'1` is the note alone**, with all that a note can carry: `5'1` is `5`.
+- **`b2` to `b7` count from the major scale**, whatever the song's: `b2` is always one
+  semitone over the root. If the song's scale has that note the chord is the scale's, so in
+  a minor scale `b6'7` is `6'7`; if not, it is a major one, with a major seventh:
+  `b2'7` in C# minor is Dmaj7. `b2'1` is the note, and can go in `[ ]` and `< >`. Without
+  the `'`, `b2` is the note B2 and `b7` the chord B7. There is no sharp, `#` being a comment:
+  `#4` is `b5`.
+- **The octave goes last**, `4'9/2`, and is that of the degree, 3 if it is not written.
+  Degrees count octaves from the scale's root and chord symbols from C, so in A minor
+  `6'5` is the F over A3, `F/4`. `8` to `14` are the degrees of the next one: `8'7` is `1'7/4`.
+- It is the `'` that makes a chord: `on 1 4 5` and `on 1.2 4.2` are notes. A chord inside
+  `[ ]` or `< >` is an error.
 
 Drum patterns use labeled lanes:
 
@@ -344,18 +419,53 @@ track pad  { play swell on F#m9 Dmaj9 Bm9 C#7sus4 using cloud }
 
 Each loop of the pattern takes the next one and then they start over, exactly as
 `play a, b, c, d` does: that is what it stands for, and it renders the same. What `on`
-takes is a note (`F#2`), a degree (`1.2`, which follows the song's scale) or a chord symbol
-(`Bm9`, `Bm9/2`). Everything else stays in the pattern: a `_` carries velocity, chance,
-slide, locks, ratchets and Euclidean rhythms like any note, and can sit in `[_ _+7]` and
-`<_ _+12>`.
+takes is a note (`F#2`), a degree (`1.2`, which follows the song's scale), a chord symbol
+(`Bm9`, `Bm9/2`) or a [chord by degree](#chords-by-degree) (`4'9`, `4'9/2`). Everything
+else stays in the pattern: a `_` carries velocity, chance, slide, locks, ratchets and
+Euclidean rhythms like any note, and can sit in `[_ _+7]` and `<_ _+12>`.
 
 - `_+N` and `_-N` count semitones, with the sign against the `_`: `_ - 1.2` is a hole, a
   rest and a note. To follow the scale, use the transform after it: `on 1.2 4.2 up 2`.
 - A chord fills a `_` that stands alone. `_+12`, `~_` and a `_` inside brackets are one
   note, so with a chord they are an error.
 - It goes in a list, in a scene and with notes in place: `play { _ - _+12 - } on A2 C3`.
-- A pattern with a `_` and no `on`, or an `on` for a pattern with no `_`, is an error. A
+- A pattern with a `_` and no `on` is an error unless the song has
+  [`chords`](#chords-for-the-whole-song), and so is an `on` for a pattern with no `_`. A
   pad cannot give one: it plays patterns with their notes written.
+
+### Chords for the whole song
+
+`chords` writes the harmony once. Every track whose pattern has a `_` and whose line has no
+`on` follows it:
+
+```
+scale C# minor
+chords 1'9 1'9 4'9 b2'7        # a bar each, then from the start
+
+pattern hook { - _:0.9 _:0.6 -  - _:0.7 - - }
+pattern roll { - _:0.7 _:0.9 _:0.7 }
+
+stab hook                      # C#m9 C#m9 F#m9 Dmaj7
+bass roll                      # C#2  C#2  F#2  D2
+lead hook on 5'7               # its own, whatever the song's are
+```
+
+What each track takes depends on its sound:
+
+| instrument | takes |
+|---|---|
+| a `bass` module, or a track or instrument with `bass` in its name | the root of the chord, an octave under it |
+| `keys` in a voice mode other than `poly` | the root |
+| anything else, and any track with an `arp` | the whole chord |
+
+A pattern that moves its note (`_+12`, `~_`, `[_ _+7]`) is a line, not a chord, so it takes
+the root too. To place a part, `octave -1` goes on its line.
+
+**A chord lasts a bar, not a loop**, which is where this differs from `on`: a figure of four
+steps plays each chord four times and one of two bars has two chords in it, so parts of
+different lengths stay together. To stay longer on a chord, write it again. A note held over
+the bar line stays on the chord it started with, and in a figure longer than a bar `rev`,
+`fast` and `iter` move the chords along with its steps.
 
 ## Tracks
 
@@ -431,6 +541,26 @@ track lead  { play { Am9:0.6 .. .. ..  - - E4 - } }
 
 A track that plays a pattern by name gets no such default: there, no `using` is an error,
 because it is nearly always a forgotten word or a misspelt track.
+
+### A track in one line
+
+The name of an instrument or a track starts a line that is a whole track. What follows is
+what would go after `play`, then the options:
+
+```
+bass roll                                 # track bass { play roll }
+bass roll on 1 4 octave -1 level 0.6      # track bass { play roll on 1 4 octave -1 level 0.6 }
+lead { 1 - - 3 } every 4 rev              # track lead { play { 1 - - 3 } every 4 rev }
+bass level 0.4                            # track bass { level 0.4 }
+```
+
+It is the same track, so a second line for it changes what it says and keeps the rest. In a
+scene the name alone is enough: `scene intro { drums` on one line and `pad level 0.2 }` on
+the next.
+
+The instrument, or the track, has to be in the file. A name that is not is an error, so
+`bas roll` is a typo and not one more track. `name { in > ... }` is still
+[a bus's chain](#effects-and-routing).
 
 ### Choke
 

@@ -162,7 +162,19 @@ pub fn rewrite(text: &str, track: &str, clause: &Clause) -> Result<String, Strin
         }
         Ok(())
     };
-    if let Some((start, end)) = blocks(text, "track", Some(track)).pop() {
+    let block = blocks(text, "track", Some(track)).pop();
+    // `bass roll rev`, if it is the last to say what the track plays.
+    if let Some(span) = short_plays(text, track).pop().filter(|s| block.is_none_or(|(start, _)| start < s.start)) {
+        let written = &text[span.start..span.patterns];
+        let play = if written.contains('{') {
+            with_words(written.to_string(), &clause.transforms)
+        } else {
+            elsewhere()?;
+            clause.text()
+        };
+        return Ok(format!("{}{}{}", &text[..span.start], play, &text[span.end..]));
+    }
+    if let Some((start, end)) = block {
         let block = &text[start..end];
         let new_block = match play_span(block) {
             Some(span) => {
@@ -326,13 +338,63 @@ fn play_span(block: &str) -> Option<Span> {
     Some(Span { start, patterns: patterns.unwrap_or(end), end })
 }
 
+/// What `track`'s own lines play, `bass roll rev`, outside any block: where
+/// each says so in `text`, in order. `bass level 0.5` says nothing of it.
+fn short_plays(text: &str, track: &str) -> Vec<Span> {
+    let bytes = text.as_bytes();
+    let mut found = Vec::new();
+    let (mut i, mut first) = (0, true);
+    while i < bytes.len() {
+        match bytes[i] {
+            b'#' => i = past_comment(bytes, i),
+            b'{' => i = past_brace(bytes, i).unwrap_or(bytes.len()),
+            b if is_word(b) => {
+                let start = i;
+                i = past_word(bytes, i);
+                if !std::mem::take(&mut first) || &text[start..i] != track {
+                    continue;
+                }
+                let rest = text[i..].trim_start_matches([' ', '\t']);
+                let word = rest.trim_start_matches(|c: char| c == '{' || c.is_whitespace());
+                let word = &word[..past_word_or_none(word)];
+                let says = rest.starts_with('{') && word != "in"
+                    || rest.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') && !OPTIONS.contains(&word);
+                if !says {
+                    continue;
+                }
+                // Read as the block it stands for.
+                const OPEN: &str = "{ play ";
+                if let Some(s) = play_span(&format!("{}{}", OPEN, rest)) {
+                    let at = |p: usize| text.len() - rest.len() + p - OPEN.len();
+                    i = at(s.end);
+                    found.push(Span { start: at(s.start), patterns: at(s.patterns), end: at(s.end) });
+                }
+            }
+            b => {
+                first = b == b'\n' || first && b.is_ascii_whitespace();
+                i += 1;
+            }
+        }
+    }
+    found
+}
+
+fn past_word_or_none(text: &str) -> usize {
+    if text.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_') {
+        past_word(text.as_bytes(), 0)
+    } else {
+        0
+    }
+}
+
 /// Whether a `scene` block in the text says what the track plays. One that
 /// only names the track plays the top-level line.
 fn in_a_scene(text: &str, track: &str) -> bool {
     blocks(text, "scene", None).into_iter().any(|(start, end)| {
         let scene = &text[start..end];
         let inside = scene.find('{').map_or("", |open| &scene[open + 1..scene.len() - 1]);
-        blocks(inside, "track", Some(track)).into_iter().any(|(a, b)| play_span(&inside[a..b]).is_some())
+        !short_plays(inside, track).is_empty()
+            || blocks(inside, "track", Some(track)).into_iter().any(|(a, b)| play_span(&inside[a..b]).is_some())
     })
 }
 
@@ -343,6 +405,30 @@ fn is_word(b: u8) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `bass roll` is a track too, wherever it stands.
+    #[test]
+    fn a_track_in_one_line_is_rewritten_where_it_is() {
+        let rev = |text: &str, play: &str| rewrite(text, "bass", &clause(&format!("{play} rev")));
+        let head = "module bass bass { }\n# bass roll\nchords 1 4\n";
+        for (line, play, after) in [
+            ("bass roll", "roll", "bass roll rev"),
+            ("  bass roll, a slow 2 level 0.5 # low", "roll, a", "  bass roll, a rev level 0.5 # low"),
+            ("bass roll on 1'9 b2'7", "roll on 1'9 b2'7", "bass roll on 1'9 b2'7 rev"),
+        ] {
+            let out = rev(&format!("{head}{line}\npad hold\n"), play).unwrap();
+            assert_eq!(out, format!("{head}{after}\npad hold\n"));
+        }
+        let out = rev("bass { 1 - # one\n 3 } level 0.4\n", "{ 1 }").unwrap();
+        assert_eq!(out, "bass { 1 - # one\n 3 } rev level 0.4\n");
+        // The last to say it is the one heard.
+        let out = rev("bass roll\ntrack bass { play a }\n", "a").unwrap();
+        assert_eq!(out, "bass roll\ntrack bass { play a rev }\n");
+        let out = rev("track bass { play a }\nbass roll\nbass level 0.2\n", "roll").unwrap();
+        assert_eq!(out, "track bass { play a }\nbass roll rev\nbass level 0.2\n");
+        assert!(rev("bass roll\nscene s { bass a }\n", "roll").is_err(), "the scene's line is the one heard");
+        assert!(rev("bass roll\nscene s { bass }\n", "roll").is_ok());
+    }
 
     fn clause(s: &str) -> Clause {
         Clause::parse(s).unwrap()
@@ -435,7 +521,7 @@ mod tests {
             format!(
                 "track lead {{\n    # play this\n    play {notes} shift 1\n    level 0.5\n}}\ntrack u {{ play q }}\n"
             ),
-            format!("track lead {{ play {notes_on} on A2 F#2 Bm9/1 1.2 rev level 0.3 using low }}\n"),
+            format!("track lead {{ play {notes_on} on A2 F#2 Bm9/1 1.2 5 4'9/2 rev level 0.3 using low }}\n"),
             format!("track lead {{ play riff, {notes},\n  turn slow 2 }}\n"),
         ] {
             // What the screen hands back is what the engine says it plays.
@@ -447,7 +533,10 @@ mod tests {
             for op in ops {
                 clause.apply(op);
                 text = rewrite(&text, "lead", &clause).unwrap();
-                assert!(text.contains(notes) || text.contains(&format!("{notes_on} on A2 F#2 Bm9/1 1.2")), "{text}");
+                assert!(
+                    text.contains(notes) || text.contains(&format!("{notes_on} on A2 F#2 Bm9/1 1.2 5 4'9/2")),
+                    "{text}"
+                );
                 let song = tatum_core::dsl::parse(&text).unwrap_or_else(|e| panic!("{e:?}\n{text}"));
                 assert_eq!(song.tracks[0].transforms, clause.transforms, "{text}");
                 assert_eq!(song.tracks[0].level, tatum_core::dsl::parse(&line).unwrap().tracks[0].level);

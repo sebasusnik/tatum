@@ -111,7 +111,7 @@ fn note_span_hz(song: &Song, pattern: &str) -> Option<(f32, f32, String)> {
     let mut hi: Option<(u8, String)> = None;
     let mut lo: Option<u8> = None;
     let mut consider = |n: &NoteRef| {
-        if matches!(n, NoteRef::Absolute(_) | NoteRef::Degree(..) | NoteRef::Midi(_)) {
+        if matches!(n, NoteRef::Absolute(_) | NoteRef::Degree(..) | NoteRef::Over { .. } | NoteRef::Midi(_)) {
             let midi = super::compiler::resolve_note(n, &intervals, root);
             let name = match n {
                 NoteRef::Absolute(s) => s.clone(),
@@ -1009,7 +1009,12 @@ pub fn lint_song(song: &Song) -> Vec<Lint> {
     }
 
     // ── unused definitions ──
+    // What a kit brought and the song left alone is not something to clean up.
+    let kits: Vec<Song> = song.kits.iter().filter_map(|k| crate::dsl::parse(crate::kits::named(k)?).ok()).collect();
     for m in &song.module_defs {
+        if kits.iter().any(|k| k.module_defs.contains(m)) {
+            continue;
+        }
         if !all_tracks.iter().any(|t| t.using_instrument == m.name) {
             out.push(lint(
                 "unused_module",
@@ -1037,6 +1042,7 @@ pub fn lint_song(song: &Song) -> Vec<Lint> {
                 .any(|v| v.play.as_deref() == Some(p.name.as_str()) || v.play_also.contains(&p.name))
         })
         .map(|p| p.name.as_str())
+        .filter(|p| !kits.iter().any(|k| k.patterns.iter().any(|q| q.name == *p)))
         .collect();
     let is_rig = song.arrangement.is_empty();
     if is_rig && unplayed.len() >= 3 {
