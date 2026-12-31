@@ -3,18 +3,89 @@
 // with the sounds; what is left on the screen is who plays what.
 //
 //   tempo 134
-//   chords C#m9 F#m9         what every line with a `_` follows
+//   key C# minor             the root and the mode: what a number is counted in
+//   chords i9 iv9            what every line with a `_` follows: a chord on a
+//                            degree of the key, or one by its name, C#m9
 //   kick four                a track and its figure
 //   bass rolling + walk      one figure after the other
-//   bass rolling on C#2      its own notes in place of the chords
+//   bass rolling on 1        its own notes in place of the chords
 //   hats offbeat every 4 rev whatever a `play` line takes, and any option
-//   lead { C4 - E4 - }       notes in place of a name
+//   lead 1 - 3 -             notes in place of a name: degrees of the key, 8 the
+//                            octave of 1, or C#4 - E4 -
 //   filter stab 300hz > 5khz over 8
 //   # clap backbeat          quiet
 //
 // One line in is one line out, so an error keeps its line. What is not an
 // order goes to the engine as it is. The engine always gets the notes in place,
 // so a song seen with its notes or without them is the same to it.
+
+// ---- the key. A number is a degree of it: 1 is the root, 8 its octave.
+const MODES = {
+  minor: [0, 2, 3, 5, 7, 8, 10], major: [0, 2, 4, 5, 7, 9, 11], dorian: [0, 2, 3, 5, 7, 9, 10], phrygian: [0, 1, 3, 5, 7, 8, 10], lydian: [0, 2, 4, 6, 7, 9, 11],
+  mixolydian: [0, 2, 4, 5, 7, 9, 10], locrian: [0, 1, 3, 5, 6, 8, 10], harmonic_minor: [0, 2, 3, 5, 7, 8, 11], phrygian_dominant: [0, 1, 4, 5, 7, 8, 10],
+  hungarian_minor: [0, 2, 3, 6, 7, 8, 11], double_harmonic: [0, 1, 4, 5, 7, 8, 11],
+};
+const LETTER = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
+const pitch = (n) => (LETTER[n[0]] + (n[1] === "#" ? 1 : n[1] === "b" ? 11 : 0)) % 12;
+// `C# minor` as { root, steps, name }, or null.
+function keyOf(text) {
+  const [, root, mode] = /^\s*([A-G][#b]?)\s+(\w+)\s*$/.exec(text ?? "") ?? [];
+  return root && Object.hasOwn(MODES, mode) ? { root: pitch(root), steps: MODES[mode], name: `${root} ${mode}` } : null;
+}
+// Each instrument counts from the first root over a note of its own, so a song
+// that changes key stays where it was heard. `low` has those notes.
+const LOW = { eco: 60, vuelta: 50, acida: 33, gancho: 50, robot: 46 };
+const at = (key, low, n) => from(low, key.root) + key.steps[(((n - 1) % 7) + 7) % 7] + 12 * Math.floor((n - 1) / 7);
+const noteAt = (key, low, n) => note(key.root, at(key, low, n));
+function degreeOf(key, low, name) {
+  const m = /^([A-G][#b]?)(\d)$/.exec(name), over = m && pitch(m[1]) + 12 * (+m[2] + 1) - from(low, key.root), k = m ? key.steps.indexOf(((over % 12) + 12) % 12) : -1;
+  return k < 0 || over < 0 ? null : k + 1 + 7 * Math.floor(over / 12);
+}
+// The numbers of some notes that are degrees, and not a velocity or a count.
+const NUMBER = /(?<![\w.:*?+(,=#-])(\d{1,2})(?![\w.])/g;
+const spelt = (body, key, low) => (laned(body) || low === undefined ? body : body.replace(NUMBER, (_, n) => noteAt(key, low, +n)));
+const counted = (body, key, low) => (laned(body) || low === undefined ? body : body.replace(/(?<![\w(=])[A-G][#b]?\d(?![\w#/])/g, (n) => degreeOf(key, low, n) ?? n));
+
+// A chord on a degree. What the scale gives has no more than a number: `i9`; a
+// chord it does not give says what it is: `im9`, or `bIImaj7` a semitone under ii.
+const ROMAN = ["i", "ii", "iii", "iv", "v", "vi", "vii"];
+const QUALITY = { m: [0, 3, 7], maj: [0, 4, 7], dim: [0, 3, 6], aug: [0, 4, 8], 6: [0, 4, 7, 9], m6: [0, 3, 7, 9], 7: [0, 4, 7, 10], m7: [0, 3, 7, 10], maj7: [0, 4, 7, 11], mmaj7: [0, 3, 7, 11],
+  m7b5: [0, 3, 6, 10], dim7: [0, 3, 6, 9], 9: [0, 4, 7, 10, 14], m9: [0, 3, 7, 10, 14], maj9: [0, 4, 7, 11, 14], sus2: [0, 2, 7], sus4: [0, 5, 7], "7sus4": [0, 5, 7, 10] };
+const CHORD = "b?(?:vii|iii|vi|iv|ii|v|i)(?:mmaj7|maj[79]?|m7b5|m[679]?|7sus4|sus[24]|dim7?|aug|[679])?";
+const DEGREE = /^(b?)(vii|iii|vi|iv|ii|v|i)(.*)$/i;
+const given = (key, d, size) => {
+  const over = (k) => key.steps[(d + k) % 7] + 12 * Math.floor((d + k) / 7) - key.steps[d], notes = [0, 2, 4, ...{ "": [], 6: [5], 7: [6], 9: [6, 8] }[size]].map(over).join();
+  return Object.keys(QUALITY).find((q) => QUALITY[q].join() === notes);
+};
+// A chord of a line as the engine takes it: `i9` is C#m9, `1` a note, and a name
+// is itself. A key with no such chord gives the plainer one under it.
+function chordAt(key, low, c) {
+  if (/^\d{1,2}$/.test(c)) return noteAt(key, low, +c);
+  const [, flat, roman, size] = /^[A-G]/.test(c) ? [] : DEGREE.exec(c) ?? [];
+  if (!roman) return c;
+  const d = ROMAN.indexOf(roman.toLowerCase()), up = key.steps[d] - (flat ? 1 : 0), p = (key.root + up + 12) % 12;
+  const q = Object.hasOwn({ "": 1, 6: 1, 7: 1, 9: 1 }, size) ? given(key, d, size) ?? (size === "9" && given(key, d, "7")) ?? given(key, d, "") : size;
+  const quality = q || given(key, d, "") || "maj";
+  return pc(key.root, up + 12) + quality + (p >= 9 ? "/2" : /^\d/.test(quality) ? "/3" : "");
+}
+// And back: a chord by its name on its degree, if the key has it.
+function degreeChord(key, low, c) {
+  if (/^[A-G][#b]?\d$/.test(c) && degreeOf(key, low, c)) return String(degreeOf(key, low, c));
+  const m = /^([A-G][#b]?)([a-z0-9]*?)(?:\/\d)?$/.exec(c), over = m && (pitch(m[1]) - key.root + 12) % 12;
+  if (!m || !Object.hasOwn(QUALITY, m[2])) return c;
+  const own = key.steps.indexOf(over), d = own < 0 ? key.steps.indexOf(over + 1) : own;
+  if (d < 0) return c;
+  const size = own < 0 ? undefined : ["", "7", "9", "6"].find((n) => given(key, d, n) === m[2]);
+  const short = (own < 0 ? "b" : "") + (QUALITY[m[2]][1] === 4 ? ROMAN[d].toUpperCase() : ROMAN[d]) + (size ?? m[2]);
+  return chordAt(key, low, short) === c ? short : c;
+}
+// A chord on a degree in the letters of its key: capitals for a major one.
+function cased(key, c) {
+  const [, flat, roman, q] = new RegExp(`^${CHORD}$`, "i").test(c) ? DEGREE.exec(c) : [];
+  if (!roman) return c;
+  const third = QUALITY[q]?.[1] && !/^[679]$/.test(q) ? QUALITY[q][1] : QUALITY[given(key, ROMAN.indexOf(roman.toLowerCase()), "") ?? "m"][1];
+  return flat + (third === 4 ? roman.toUpperCase() : roman.toLowerCase()) + q;
+}
 
 // The names of the banks of compose.js, in their order.
 const NAMES = {
@@ -30,8 +101,8 @@ const LINE = /^track (\w+) \{ play \{ (.*?) \}(?: on ((?:[A-G][\w#/]*\s?)+?))?(?
 // Every figure a song has within reach: { track: { name: notes } }, and what
 // some of them bring besides notes: { "lead voice": "out > ..." }.
 function figures(song) {
-  const { rig, tonic } = song, tom = from(rig === "metal" ? 40 : 50, tonic), extra = {};
-  const toms = (b) => b.replace(/T(\+\d+)?/g, (_, up) => note(tonic, tom + (up ? +up : 0)));
+  const { rig, tonic } = song, low = { lead: LOW[STYLE[rig].lead], bass: 28, perc: rig === "metal" ? 40 : 50, stab: 57, air: 57 }, extra = {};
+  const toms = (b) => b.replace(/T(\+\d+)?/g, (_, up) => note(tonic, from(low.perc, tonic) + (up ? +up : 0)));
   const all = {
     kick: { four: "", plain: "kick: {X - - -}*4" },
     hats: { ...zip(NAMES.hats, HATS, (b) => "hat: " + b), ...zip(NAMES.busy, HATS_BUSY, (b) => "hat: " + b) },
@@ -53,7 +124,21 @@ function figures(song) {
     else if (who === "lead" && rest) { all.lead.voice = body; extra["lead voice"] = rest; }
     else if (who === "lead" && !Object.values(all.lead).includes(body)) all.lead[tunes.shift()] = body;
   }
-  return { all, extra };
+  // The first mode that has all its notes, and as many of its chords as can be.
+  const tunesOf = Object.values(all.lead).join(" ").match(/[A-G][#b]?\d/g), named = song.chords.split(" ");
+  const fits = (mode) => { const key = keyOf(`${pc(tonic, 0)} ${mode}`); return tunesOf.filter((n) => degreeOf(key, low.lead, n)).length * 9 + named.filter((c) => degreeChord(key, 57, c) !== c).length; };
+  const scale = `${pc(tonic, 0)} ${fits("phrygian") > fits("minor") ? "phrygian" : "minor"}`, key = keyOf(scale);
+  for (const who in all) for (const name in all[who]) all[who][name] = counted(all[who][name], key, low[who]);
+  return { all, extra, low, scale, chords: named.map((c) => degreeChord(key, 57, c)).join(" ") };
+}
+
+// What the lines over an order say of it: { key, chords }, chords by name.
+const noHeads = (figs) => ({ key: keyOf(figs.scale), chords: [] });
+function heads(ctx, l) {
+  if (isOff(l)) return null;
+  const k = /^\s*(?:key|scale)\s+(.*)$/.exec(l), c = /^\s*chords\s+(.+)/.exec(l);
+  if (k) return { ...ctx, key: keyOf(k[1]) ?? ctx.key, kind: "key", wrong: !keyOf(k[1]) };
+  return c ? { ...ctx, said: c[1].trim().split(/\s+/), chords: c[1].trim().split(/\s+/).map((x) => chordAt(ctx.key, 57, x)), kind: "chords" } : null;
 }
 
 // The note a bass has under a chord: its root, from E1 up.
@@ -62,12 +147,33 @@ const follow = (who, chords) => (who === "bass" ? chords.map(under) : chords).jo
 
 const hertz = (s) => String(parseFloat(s) * (/khz$/i.test(s) ? 1000 : 1));
 const spoken = (s) => (+s >= 1000 && +s % 1000 === 0 ? s / 1000 + "khz" : /[a-z]$/.test(s) ? s : s + "hz");
+const LANE = { kick: "kick", hats: "hat", open: "hat", clap: "clap", perc: "snare" };
 const holed = (body) => /(^|[\s~[{<])_/.test(body), laned = (body) => /^\s*[a-z]\w*:\s/.test(body);
 
 // `on` and its notes at the front of `t`, or null: { notes, rest }.
+const ON = new RegExp(`^on((?:\\s+(?:[A-G][\\w#/]*|\\d\\.\\d|\\d{1,2}|${CHORD}|${CHORD.replace(/[iv]+/g, (w) => w.toUpperCase())})(?=[\\s,]|$))+)\\s*`);
 function takeOn(t) {
-  const m = /^on((?:\s+(?:[A-G][\w#/]*|\d\.\d))+)(?=[\s,]|$)\s*/.exec(t);
+  const m = ON.exec(t);
   return m && { notes: m[1].trim().split(/\s+/), rest: t.slice(m[0].length) };
+}
+// How far the notes at the front of `t` go, when they stand with no braces: a
+// step, a group with its count, and so on.
+function bareSteps(t) {
+  let i = 0, end = 0;
+  for (;;) {
+    while (/\s/.test(t[i] ?? "")) i++;
+    if (t[i] === "{") { const close = pastBrace(t, i), n = /^\*\d+/.exec(t.slice(close)); if (!n) return end; i = close + n[0].length; }
+    else {
+      if (!/^~?(?:\d|_|[A-G]|-|\.\.|\[|<|[xXo](?![a-z]))/.test(t.slice(i))) return end;
+      for (let deep = 0; i < t.length && (deep || /\S/.test(t[i])); i++) deep += "([<".includes(t[i]) ? 1 : ")]>".includes(t[i]) ? -1 : 0;
+    }
+    end = i;
+  }
+}
+// Notes as an order writes them: with no braces or lane where they need none.
+function bareBody(who, body) {
+  const b = LANE[who] && body.startsWith(LANE[who] + ": ") ? body.slice(LANE[who].length + 2).trim() : body;
+  return bareSteps(b) === b.length && !(b === body && LANE[who] && /(^|[\s{<])[xXo]/.test(b)) ? b : `{ ${body} }`;
 }
 
 // A line of the engine's in its parts, or null for one that no order says:
@@ -93,24 +199,28 @@ function opened(line) {
 }
 
 // The engine's text in orders. `add(who, body)` names a figure that has none;
-// without it the notes stay in the line.
-function toOrders(text, { chords }, figs, add) {
-  const all = text.split("\n"), out = all.map((l) => {
+// without it the notes stay in the line. `said` has the chords as they were
+// written and the key, for a text that does not say them.
+function toOrders(text, said, figs, add) {
+  const all = text.split("\n"), scaleLine = all.map((l) => heads(noHeads(figs), l)).find((h) => h?.kind === "key" && !h.wrong), key = scaleLine?.key ?? keyOf(said.scale) ?? keyOf(figs.scale);
+  const chords = said.chords.split(" ").map((c) => chordAt(key, 57, c)), out = all.flatMap((l) => {
+    if (!isOff(l) && /^\s*scale\s/.test(l)) return keyOf(l.replace(/^\s*scale/, "")) ? [] : l;
     const off = isOff(l) ? "# " : "", plain = bare(l), a = /^\s*auto\s+(\w+)\s+(lp|dj)\s+cutoff\s+(\S+)\s*>\s*(\S+)\s+over\s+(\d+)\s*$/.exec(plain);
     if (a && (a[1] === "master") === (a[2] === "dj")) return `${off}filter ${a[1] === "master" ? "all" : a[1]} ${spoken(a[3])} > ${spoken(a[4])} over ${a[5]}`;
     const o = opened(plain), set = figs.all[o?.who];
     if (!set) return l;
-    const named = (b) => Object.keys(set).find((k) => set[k] === b);
+    const low = figs.low[o.who], number = (b) => counted(b, key, low), named = (b) => Object.keys(set).find((k) => set[k] === number(b));
     const say = (x) => {
       if (x.name || named(x.body)) return x.name ?? named(x.body);
       const parts = x.body.split("   ").map(named);
-      return parts.length > 1 && parts.every(Boolean) ? parts.join(" + ") : add?.(o.who, x.body) ?? `{ ${x.body} }`;
+      return parts.length > 1 && parts.every(Boolean) ? parts.join(" + ") : add?.(o.who, number(x.body)) ?? bareBody(o.who, number(x.body));
     };
     const name = o.items.map(say).join(" + "), rest = o.rest === figs.extra[o.who + " " + name] ? "" : o.rest;
-    return [off + o.who, name, o.on && o.on !== follow(o.who, chords.split(" ")) && "on " + o.on, rest].filter(Boolean).join(" ");
+    const on = o.on && o.on !== follow(o.who, chords) && "on " + o.on.split(/\s+/).map((c) => degreeChord(key, low, c)).join(" ");
+    return [off + o.who, name, on, rest].filter(Boolean).join(" ");
   });
-  const at = all.findIndex((l) => /^\s*tempo\b/.test(l));
-  if (at >= 0) out.splice(at + 1, 0, "chords " + chords);
+  const tempo = out.findIndex((l) => /^\s*tempo\b/.test(l));
+  if (tempo >= 0) out.splice(tempo + 1, 0, "key " + key.name, "chords " + said.chords.split(" ").map((c) => cased(key, degreeChord(key, 57, c))).join(" "));
   return out.join("\n");
 }
 // The chords a text of the engine's is on, if its lines agree.
@@ -120,35 +230,39 @@ function chordsOf(text) {
 }
 
 // An order in its parts, or null for a line that is not one:
-// { who, items: [{ name, body }], on, rest }. `body` is undefined for a name
-// that is no figure of that track.
+// { who, items: [{ name, body, at }], on, rest }. `body` is undefined for a name
+// that is no figure of that track; `at` is where notes stand in the line.
 function parse(line, figs) {
-  const m = /^\s*(\w+)\s+(.*?)\s*$/.exec(line);
-  if (!m || !Object.hasOwn(figs.all, m[1])) return null;
-  const who = m[1], items = [];
-  let t = m[2];
+  const m = /^(\s*)(\w+)\s+(.*?)\s*$/.exec(line);
+  if (!m || !Object.hasOwn(figs.all, m[2])) return null;
+  const who = m[2], items = [];
+  let t = line.trimEnd().slice(line.length - line.trimStart().length + who.length).trimStart();
+  const here = () => line.trimEnd().length - t.length;
   for (;;) {
-    const w = t[0] === "{" ? t.slice(0, pastBrace(t, 0)) : /^[^\s+]*/.exec(t)[0];
-    items.push(w[0] === "{" ? { body: w.slice(1, -1).trim() } : { name: w, body: Object.hasOwn(figs.all[who], w) ? figs.all[who][w] : undefined });
-    t = t.slice(w.length).trimStart();
+    const bare = bareSteps(t), n = bare || (t[0] === "{" ? pastBrace(t, 0) : /^[^\s+]*/.exec(t)[0].length), w = t.slice(0, n);
+    if (bare) items.push({ body: (LANE[who] && /(^|[\s{<])[xXo]/.test(w) ? LANE[who] + ": " : "") + w, at: [here(), here() + n] });
+    else if (w[0] === "{") items.push({ body: w.slice(1, -1).trim(), at: [here() + 1, here() + n - 1] });
+    else items.push({ name: w, body: Object.hasOwn(figs.all[who], w) ? figs.all[who][w] : undefined });
+    t = t.slice(n).trimStart();
     if (t[0] !== "+") break;
     t = t.slice(1).trimStart();
   }
   const on = takeOn(t);
   return { who, items, on: on?.notes, rest: on ? on.rest : t };
 }
-// What an order plays, a loop after the other: [{ body, parts, on }]. Figures
-// joined with + are one long one, unless they are drums or move with the chords.
-function loops(o, chords) {
-  const on = o.on ?? follow(o.who, chords).split(" ").filter(Boolean), some = o.items.some((x) => holed(x.body));
+// What an order plays, a loop after the other: [{ body, parts, on }], with the
+// numbers of the key as notes. Figures joined with + are one long one, unless
+// they are drums or move with the chords.
+function loops(o, { key, chords }, figs) {
+  const low = figs.low[o.who], on = o.on?.map((c) => chordAt(key, low, c)) ?? follow(o.who, chords).split(" ").filter(Boolean), some = o.items.some((x) => holed(x.body));
   if (o.items.length > 1 && !o.items.some((x) => laned(x.body)) && (!some || on.length === 1))
-    return [{ body: o.items.map((x) => x.body).join("   "), parts: o.items, on: some ? on : [] }];
-  return o.items.map((x) => ({ body: x.body, parts: [x], on: holed(x.body) ? on : [] }));
+    return [{ body: o.items.map((x) => spelt(x.body, key, low)).join("   "), parts: o.items, on: some ? on : [] }];
+  return o.items.map((x) => ({ body: spelt(x.body, key, low), parts: [x], on: holed(x.body) ? on : [] }));
 }
 
 // One order as the engine reads it, or { error }. `named` leaves the names of
 // the figures in place of their notes, for a file that has them as patterns.
-function order(l, chords, figs, named) {
+function order(l, ctx, figs, named) {
   const f = /^\s*filter\s+(\w+)\s+(.+?)\s+over\s+(\d+)\s*$/.exec(l), o = parse(l, figs), one = l.trim();
   if (f) return f[1] === "all" ? `auto master dj cutoff ${f[2].split(">").map((x) => hertz(x.trim())).join(" > ")} over ${f[3]}` : `auto ${f[1]} lp cutoff ${f[2]} over ${f[3]}`;
   if (!o) {
@@ -158,7 +272,7 @@ function order(l, chords, figs, named) {
   }
   const missing = o.items.find((x) => x.body === undefined);
   if (missing) return { error: `${o.who} no tiene la figura ${missing.name || "vacía"}. Tiene ${Object.keys(figs.all[o.who]).join(", ")}.` };
-  const turns = loops(o, chords);
+  const turns = loops(o, ctx, figs);
   if (turns.some((x) => holed(x.body) && !x.on.length)) return { error: `${o.who} no sabe qué notas tocar: agregá una línea chords, o on y una nota.` };
   const play = turns.map((x) => (named && x.parts.length === 1 && x.parts[0].name ? `${o.who}_${x.parts[0].name}` : `{ ${x.body} }`) + (x.on.length ? " on " + x.on.join(" ") : "")).join(", ");
   // What a figure brings gives way to what the line says.
@@ -167,15 +281,18 @@ function order(l, chords, figs, named) {
   else if (/\blevel\b/.test(o.rest)) brings = brings.replace(/ level [\d.]+/, "");
   return `track ${o.who} { play ${[play, o.rest, brings].filter(Boolean).join(" ")} }`;
 }
-const chordLine = (l) => /^\s*chords\s+(.+)/.exec(l)?.[1].trim().split(/\s+/);
+// The key is the engine's `scale`, for the words that count in it (`up 2`).
+const headline = (h) => (h.kind === "key" ? "scale " + h.key.name : "#");
 
 // The orders as the engine reads them, a line for each: { text } or { error, line }.
 function toSynth(text, figs, named = false) {
-  let chords = [];
+  let ctx = noHeads(figs);
   const out = [];
   for (const [i, l] of text.split("\n").entries()) {
-    const c = chordLine(l), s = !l.trim() || isOff(l) ? l : c ? "#" : order(l, chords, figs, named);
-    if (c && !isOff(l)) chords = c;
+    const h = heads(ctx, l);
+    if (h?.wrong) return { error: `No conozco ese tono. Es una nota y un modo, como C# minor. Los modos son ${Object.keys(MODES).join(", ")}.`, line: i + 1 };
+    if (h) ctx = h;
+    const s = h ? headline(h) : !l.trim() || isOff(l) ? l : order(l, ctx, figs, named);
     if (s.error) return { error: s.error, line: i + 1 };
     out.push(s);
   }
@@ -184,19 +301,32 @@ function toSynth(text, figs, named = false) {
 // The orders with their notes in sight: what toOrders undoes. What is quiet is
 // opened too, and a line that is wrong stays as it is.
 function toNotes(text, figs) {
-  let chords = [];
+  let ctx = noHeads(figs);
   return text.split("\n").flatMap((l) => {
-    const c = !isOff(l) && chordLine(l);
-    if (c) { chords = c; return []; }
-    const s = l.trim() ? order(bare(l), chords, figs) : l;
+    const h = heads(ctx, l);
+    if (h) { ctx = h; return h.wrong ? l : h.kind === "key" ? headline(h) : []; }
+    const s = l.trim() ? order(bare(l), ctx, figs) : l;
     return s.error ? l : (isOff(l) ? "# " : "") + s;
   }).join("\n");
+}
+// The key and the chords a text in orders ends up with.
+const headsOf = (text, figs) => text.split("\n").reduce((ctx, l) => heads(ctx, l) ?? ctx, noHeads(figs));
+// The patterns with their numbers as notes, for the engine: a line for a line.
+function playable(text, figs, key) {
+  let out = "", at = 0;
+  for (const m of text.matchAll(/^[ \t]*pattern\s+([a-z]+)_\w+\s*\{/gm)) {
+    const open = m.index + m[0].length, end = pastBrace(text, open - 1);
+    if (open < at) continue;
+    out += text.slice(at, open) + text.slice(open, end).split("\n").map((l) => spelt(l, key, figs.low[m[1]])).join("\n");
+    at = end;
+  }
+  return out + text.slice(at);
 }
 
 // The figures as patterns, a line each, and back: { all, extra, broken }, with
 // the line of a brace that nothing closes. Any `pattern bass_name` is a figure.
 const library = (figs) => Object.entries(figs.all).flatMap(([who, set]) => Object.entries(set).map(([name, body]) => `pattern ${who}_${name} { ${body} }`)).join("\n");
-function readFigures(text, { all: tracks, extra }) {
+function readFigures(text, { all: tracks, ...same }) {
   const t = text.replace(/#(?![\d])(?<![A-G]#).*/g, (m) => " ".repeat(m.length)), all = Object.fromEntries(Object.keys(tracks).map((k) => [k, {}]));
   let broken = 0;
   for (const m of t.matchAll(/^[ \t]*pattern\s+(\w+)\s*\{/gm)) {
@@ -204,7 +334,7 @@ function readFigures(text, { all: tracks, extra }) {
     if (t[end - 1] !== "}" || /^[ \t]*pattern\s/m.test(body)) { broken ||= t.slice(0, open).split("\n").length; continue; }
     if (Object.hasOwn(all, who)) all[who][name] = body.trim().replace(/\s*\n\s*/g, "  ");
   }
-  return { all, extra, broken };
+  return { all, ...same, broken };
 }
 
 // The steps of some notes, to draw: { v: how loud, 0 a rest, -1 held; p: pitch }.

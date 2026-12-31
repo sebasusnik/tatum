@@ -36,7 +36,9 @@ python3 -m http.server -d dist                     # http://localhost:8000
 - `page/mini.html`: the same songs on a screen with little more than the text. A
   song is said in orders, `bass rolling` in place of
   `track bass { play { ... } on C#2 }`, and each line draws its rhythm, hollow
-  until it sounds. A switch shows the same song with its notes in place, each
+  until it sounds. The key is said once, `key C# minor`, and the rest counts in it:
+  `chords i9 iv9 bIImaj7`, `lead 1 - - 3:0.5`, with the chord or the note each one
+  is written small under it. A switch shows the same song with its notes in place, each
   step lit as it sounds; the patterns and the sounds have a tab each, and
   everything can be edited. `page/orders.js` turns the songs into orders and
   back. The engine gets the same text either way, so the switch is not heard, and
