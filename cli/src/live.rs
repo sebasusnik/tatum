@@ -63,6 +63,7 @@ pub fn cmd(args: &[String], watch: bool) {
     let mut input: Option<&str> = None;
     let mut tui = false;
     let mut glass = false;
+    let mut listing = false;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -92,9 +93,12 @@ pub fn cmd(args: &[String], watch: bool) {
                     std::process::exit(1);
                 }
             }
-            "--list-devices" => {
-                list_devices();
-                return;
+            "--list-devices" => listing = true,
+            "--asio" => {
+                if let Err(e) = crate::audio::use_asio() {
+                    eprintln!("error: {}", e);
+                    std::process::exit(1);
+                }
             }
             "--midi" => {
                 i += 1;
@@ -111,12 +115,12 @@ pub fn cmd(args: &[String], watch: bool) {
             "--tui" => tui = true,
             "--buffer" => {
                 i += 1;
-                match args.get(i).and_then(|v| v.parse::<u32>().ok()).filter(|n| (64..=8192).contains(n)) {
+                match args.get(i).and_then(|v| v.parse::<u32>().ok()).filter(|n| (16..=8192).contains(n)) {
                     Some(n) => {
                         let _ = BUFFER.set(n);
                     }
                     None => {
-                        eprintln!("error: --buffer needs a number of frames, 64 to 8192 (like 1024)");
+                        eprintln!("error: --buffer needs a number of frames, 16 to 8192 (like 1024)");
                         std::process::exit(1);
                     }
                 }
@@ -135,10 +139,13 @@ pub fn cmd(args: &[String], watch: bool) {
         }
         i += 1;
     }
+    if listing {
+        return list_devices();
+    }
     let Some(path) = path else {
         eprintln!("error: missing input file");
         eprintln!(
-            "usage: tatum {} <song.synth> [--device <name>] [--input <name>] [--midi <name>] [--tui | --glass]",
+            "usage: tatum {} <song.synth> [--device <name>] [--input <name>] [--asio] [--midi <name>] [--tui | --glass]",
             verb
         );
         std::process::exit(1);
@@ -157,16 +164,19 @@ fn list_devices() {
 }
 
 fn list_outputs() {
-    let host = cpal::default_host();
+    let host = match crate::audio::host() {
+        Ok(host) => host,
+        Err(e) => return eprintln!("error: {}", e),
+    };
     let default = host.default_output_device().and_then(|d| d.description().ok()).map(|d| d.to_string());
     match host.output_devices() {
         Ok(devices) => {
             for d in devices {
                 let name = d.description().map(|x| x.to_string()).unwrap_or_else(|_| "?".into());
                 let note = match pick_config(&d, None) {
-                    Ok((_, rate)) if rate == SAMPLE_RATE as u32 => String::new(),
-                    Ok((_, rate)) => format!("  [resampled to {} Hz]", rate),
-                    Err(_) => "  [no stereo f32 output]".to_string(),
+                    Ok((_, _, rate)) if rate == SAMPLE_RATE as u32 => String::new(),
+                    Ok((_, _, rate)) => format!("  [resampled to {} Hz]", rate),
+                    Err(_) => "  [no usable stereo output]".to_string(),
                 };
                 println!("{}{}{}", name, if Some(&name) == default.as_ref() { "  (default)" } else { "" }, note);
             }
@@ -178,32 +188,36 @@ fn list_outputs() {
 /// `--buffer`: the frames the audio device is asked for per callback.
 pub static BUFFER: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
 
-/// Errors the audio stream reported: dropouts, as a rule.
-pub(crate) static STREAM_ERRORS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-
 /// The engine renders 44.1 kHz stereo. Take that rate when the device offers
 /// it (no conversion, sample-exact), otherwise the device's own default rate
 /// if it comes in stereo f32, otherwise the highest stereo f32 rate it has;
 /// the output is resampled to it. Bluetooth headphones are the usual case:
-/// they offer 48 kHz and 24 kHz and nothing else.
-pub(crate) fn pick_config(device: &cpal::Device, forced: Option<u32>) -> Result<(cpal::StreamConfig, u32), String> {
+/// they offer 48 kHz and 24 kHz and nothing else. A device with no f32 at
+/// all, as ASIO's are, is taken in the integers it has.
+pub(crate) fn pick_config(
+    device: &cpal::Device,
+    forced: Option<u32>,
+) -> Result<(cpal::StreamConfig, cpal::SampleFormat, u32), String> {
     let engine = SAMPLE_RATE as u32;
-    let ranges: Vec<_> = device
+    let mut ranges: Vec<_> = device
         .supported_output_configs()
         .map_err(|e| e.to_string())?
-        .filter(|r| r.channels() == 2 && r.sample_format() == cpal::SampleFormat::F32)
+        .filter(|r| r.channels() == 2 && crate::audio::format_rank(r.sample_format()).is_some())
         .collect();
+    // Only the best format it has: f32 at another rate over integers at ours.
+    let best = ranges.iter().filter_map(|r| crate::audio::format_rank(r.sample_format())).min();
+    ranges.retain(|r| crate::audio::format_rank(r.sample_format()) == best);
     let at = |rate: u32| {
         ranges
             .iter()
             .find(|r| r.min_sample_rate() <= rate && r.max_sample_rate() >= rate)
             .and_then(|r| (*r).try_with_sample_rate(rate))
-            .map(|c| (c.config(), rate))
+            .map(|c| (c.config(), c.sample_format(), rate))
     };
     // `--rate` forces the device rate, to hear the converter on a device
     // that would not otherwise need it.
     if let Some(rate) = forced {
-        return at(rate).ok_or_else(|| format!("the device does not offer {} Hz stereo f32", rate));
+        return at(rate).ok_or_else(|| format!("the device does not offer {} Hz in stereo", rate));
     }
     if let Some(found) = at(engine) {
         return Ok(found);
@@ -216,12 +230,12 @@ pub(crate) fn pick_config(device: &cpal::Device, forced: Option<u32>) -> Result<
     let best = ranges.iter().map(|r| r.max_sample_rate()).filter(|&r| r <= 96_000).max();
     match best.and_then(at) {
         Some(found) => Ok(found),
-        None => Err("the device has no stereo f32 output configuration".to_string()),
+        None => Err("the device has no usable stereo output configuration".to_string()),
     }
 }
 
 pub(crate) fn open_device(wanted: Option<&str>) -> Result<cpal::Device, String> {
-    let host = cpal::default_host();
+    let host = crate::audio::host()?;
     match wanted {
         None => host.default_output_device().ok_or_else(|| "no default output device".to_string()),
         Some(name) => {
@@ -298,8 +312,8 @@ pub fn run(
         (e.tempo(), e.arrangement_bars(), e.track_count(), e.has_input())
     };
 
-    let device = open_device(device_name)?;
-    let (mut config, rate) = pick_config(&device, forced_rate)?;
+    let device = open_device(crate::audio::output_name(device_name, input_name))?;
+    let (mut config, format, rate) = pick_config(&device, forced_rate)?;
     // `--buffer 1024`: a bigger block per callback, for headroom when the
     // device's default leaves too little (a blend runs two engines at once).
     if let Some(&frames) = BUFFER.get() {
@@ -313,7 +327,7 @@ pub fn run(
     // a laptop's microphone next to its speakers on its own.
     let (live_input, mut capture) = match input_name {
         Some(name) => {
-            let (input, capture) = crate::capture::open(name, rate)?;
+            let (input, capture) = crate::capture::open(name, &device, rate)?;
             (Some(input), Some(capture))
         }
         None => (None, None),
@@ -342,101 +356,90 @@ pub fn run(
 
     player.start();
     let mut was_running = true;
-    let stream = device
-        .build_output_stream(
-            config,
-            move |data: &mut [f32], _: &cpal::OutputCallbackInfo| {
-                let t0 = Instant::now();
-                // Plans first, so an edit lands in this callback, not the next.
-                while let Ok(plan) = plan_rx.try_recv() {
-                    let applied = player.apply(plan);
-                    if applied == Applied::Loaded && !player.running() {
-                        // Nothing was playing (the arrangement had ended):
-                        // the new song starts from the top.
-                        player.start();
-                        was_running = true;
+    let stream = crate::audio::open_output(&device, config, format, move |data: &mut [f32]| {
+        let t0 = Instant::now();
+        // Plans first, so an edit lands in this callback, not the next.
+        while let Ok(plan) = plan_rx.try_recv() {
+            let applied = player.apply(plan);
+            if applied == Applied::Loaded && !player.running() {
+                // Nothing was playing (the arrangement had ended):
+                // the new song starts from the top.
+                player.start();
+                was_running = true;
+            }
+            // Knob values are shown when they are sent, not here.
+            if applied != Applied::Control {
+                let _ = event_tx.try_send(Event::Applied(applied));
+            }
+        }
+        if let (Some(_), Some(e)) = (&telemetry_cb, player.engine_mut()) {
+            // A new engine arrives with it off; setting it is a store.
+            e.set_band_metering(true);
+        }
+        let mut l = [0.0f32; BLOCK_SIZE];
+        let mut r = [0.0f32; BLOCK_SIZE];
+        for chunk in data.chunks_mut(BLOCK_SIZE * 2) {
+            let frames = chunk.len() / 2;
+            match resampler.as_mut() {
+                None => {
+                    if let Some(bar) = render(&mut player, &mut capture, &mut l[..frames], &mut r[..frames]) {
+                        let _ = event_tx.try_send(Event::Swapped { bar });
                     }
-                    // Knob values are shown when they are sent, not here.
-                    if applied != Applied::Control {
-                        let _ = event_tx.try_send(Event::Applied(applied));
+                    if let Some(t) = &telemetry_cb {
+                        t.push(&l[..frames], &r[..frames]);
                     }
                 }
-                if let (Some(_), Some(e)) = (&telemetry_cb, player.engine_mut()) {
-                    // A new engine arrives with it off; setting it is a store.
-                    e.set_band_metering(true);
-                }
-                let mut l = [0.0f32; BLOCK_SIZE];
-                let mut r = [0.0f32; BLOCK_SIZE];
-                for chunk in data.chunks_mut(BLOCK_SIZE * 2) {
-                    let frames = chunk.len() / 2;
-                    match resampler.as_mut() {
-                        None => {
-                            if let Some(bar) = render(&mut player, &mut capture, &mut l[..frames], &mut r[..frames]) {
-                                let _ = event_tx.try_send(Event::Swapped { bar });
-                            }
-                            if let Some(t) = &telemetry_cb {
-                                t.push(&l[..frames], &r[..frames]);
-                            }
+                Some(rs) => {
+                    // Render engine blocks until the converter has enough
+                    // input for this chunk of device frames, then pull.
+                    while rs.needed(frames) > 0 && rs.can_push() {
+                        let mut bl = [0.0f32; BLOCK_SIZE];
+                        let mut br = [0.0f32; BLOCK_SIZE];
+                        if let Some(bar) = render(&mut player, &mut capture, &mut bl, &mut br) {
+                            let _ = event_tx.try_send(Event::Swapped { bar });
                         }
-                        Some(rs) => {
-                            // Render engine blocks until the converter has enough
-                            // input for this chunk of device frames, then pull.
-                            while rs.needed(frames) > 0 && rs.can_push() {
-                                let mut bl = [0.0f32; BLOCK_SIZE];
-                                let mut br = [0.0f32; BLOCK_SIZE];
-                                if let Some(bar) = render(&mut player, &mut capture, &mut bl, &mut br) {
-                                    let _ = event_tx.try_send(Event::Swapped { bar });
-                                }
-                                if let Some(t) = &telemetry_cb {
-                                    t.push(&bl, &br);
-                                }
-                                rs.push(&bl, &br);
-                            }
-                            rs.pull(&mut l[..frames], &mut r[..frames]);
+                        if let Some(t) = &telemetry_cb {
+                            t.push(&bl, &br);
                         }
+                        rs.push(&bl, &br);
                     }
-                    for (i, frame) in chunk.chunks_mut(2).enumerate() {
-                        frame[0] = l[i];
-                        if frame.len() > 1 {
-                            frame[1] = r[i];
-                        }
-                    }
+                    rs.pull(&mut l[..frames], &mut r[..frames]);
                 }
-                if let (Some(t), Some(e)) = (&telemetry_cb, player.engine_mut()) {
-                    t.meter(e);
+            }
+            for (i, frame) in chunk.chunks_mut(2).enumerate() {
+                frame[0] = l[i];
+                if frame.len() > 1 {
+                    frame[1] = r[i];
                 }
-                while let Some(retired) = player.take_retired() {
-                    if let Err(TrySendError::Full(_)) = retired_tx.try_send(retired) {
-                        let _ = event_tx.try_send(Event::DroppedInPlace);
-                    }
-                }
-                if was_running && !player.running() {
-                    was_running = false;
-                    let _ = event_tx.try_send(Event::Finished);
-                }
-                stats_cb.generation.store(player.generation(), Ordering::Relaxed);
-                if let Some(e) = player.engine() {
-                    stats_cb.bar.store(e.current_bar() as u64, Ordering::Relaxed);
-                    stats_cb.step.store(e.global_step() as u64, Ordering::Relaxed);
-                    stats_cb.tempo.store(e.tempo().to_bits() as u64, Ordering::Relaxed);
-                }
-                stats_cb.callbacks.fetch_add(1, Ordering::Relaxed);
-                stats_cb.frames.fetch_add((data.len() / 2) as u64, Ordering::Relaxed);
-                let ns = t0.elapsed().as_nanos() as u64;
-                stats_cb.worst_ns.fetch_max(ns, Ordering::Relaxed);
-                let budget_ns = (data.len() / 2) as u64 * 1_000_000_000 / rate as u64;
-                if ns > budget_ns {
-                    stats_cb.late.fetch_add(1, Ordering::Relaxed);
-                }
-            },
-            // Counted, not printed: a line written over the screen would tear
-            // it. The summary at the end says how many, and how to get room.
-            |_err| {
-                STREAM_ERRORS.fetch_add(1, Ordering::Relaxed);
-            },
-            None,
-        )
-        .map_err(|e| format!("cannot open output stream: {}", e))?;
+            }
+        }
+        if let (Some(t), Some(e)) = (&telemetry_cb, player.engine_mut()) {
+            t.meter(e);
+        }
+        while let Some(retired) = player.take_retired() {
+            if let Err(TrySendError::Full(_)) = retired_tx.try_send(retired) {
+                let _ = event_tx.try_send(Event::DroppedInPlace);
+            }
+        }
+        if was_running && !player.running() {
+            was_running = false;
+            let _ = event_tx.try_send(Event::Finished);
+        }
+        stats_cb.generation.store(player.generation(), Ordering::Relaxed);
+        if let Some(e) = player.engine() {
+            stats_cb.bar.store(e.current_bar() as u64, Ordering::Relaxed);
+            stats_cb.step.store(e.global_step() as u64, Ordering::Relaxed);
+            stats_cb.tempo.store(e.tempo().to_bits() as u64, Ordering::Relaxed);
+        }
+        stats_cb.callbacks.fetch_add(1, Ordering::Relaxed);
+        stats_cb.frames.fetch_add((data.len() / 2) as u64, Ordering::Relaxed);
+        let ns = t0.elapsed().as_nanos() as u64;
+        stats_cb.worst_ns.fetch_max(ns, Ordering::Relaxed);
+        let budget_ns = (data.len() / 2) as u64 * 1_000_000_000 / rate as u64;
+        if ns > budget_ns {
+            stats_cb.late.fetch_add(1, Ordering::Relaxed);
+        }
+    })?;
     stream.play().map_err(|e| format!("cannot start output stream: {}", e))?;
 
     let resampled = if rate == SAMPLE_RATE as u32 {
@@ -758,6 +761,9 @@ pub fn run(
             continue;
         }
         next_poll = Instant::now() + poll_every;
+        if let Some(said) = crate::audio::reset_notice() {
+            ui.say(now_s(), said, crate::tui::Tone::Bad);
+        }
 
         let mut quit = false;
         let mut keys: Vec<crate::keys::Key> = key_rx.try_iter().collect();
@@ -1161,7 +1167,7 @@ pub fn run(
         if budget > 0.0 { worst / budget * 100.0 } else { 0.0 },
         stats.late.load(Ordering::Relaxed)
     );
-    let dropouts = STREAM_ERRORS.load(Ordering::Relaxed);
+    let dropouts = crate::audio::STREAM_ERRORS.load(Ordering::Relaxed);
     if dropouts > 0 {
         eprintln!(
             "{} audio dropout{} (the device ran out of sound to play); `--buffer 1024` gives each callback more room",

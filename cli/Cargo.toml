@@ -10,6 +10,11 @@ repository.workspace = true
 name = "tatum"
 path = "src/main.rs"
 
+[features]
+# ASIO on Windows, for a buffer short enough to play through. Building it needs
+# LLVM and the ASIO SDK: docs/CLI.md, "ASIO on Windows". Nothing elsewhere.
+asio = ["cpal/asio"]
+
 [dependencies]
 cpal = "0.18"
 fontdue = "0.9"

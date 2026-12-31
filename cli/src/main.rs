@@ -1,4 +1,5 @@
 mod analyze;
+mod audio;
 mod audit;
 mod capture;
 mod controls;
@@ -100,6 +101,8 @@ COMMANDS:
               --input <name> listens to a sound card's input, a guitar for
               one, and plays it through the song's `module input`; without
               it nothing is recorded. --list-devices shows the inputs too.
+              --asio uses the sound card's ASIO driver on Windows, for a
+              short delay (a build with --features asio).
               --tui runs full screen: the bar and the scene, the arrangement
               or the set's steps, the mix as a scrolling spectrogram, a lane
               per track, the knobs as they turn and the session's log; its

@@ -20,6 +20,7 @@ use std::sync::Arc;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use tatum_core::{BLOCK_SIZE, SAMPLE_RATE};
 
+use crate::audio::format_rank;
 use crate::resample::Resampler;
 use crate::ring::Ring;
 
@@ -160,7 +161,7 @@ fn describe(device: &cpal::Device) -> String {
 }
 
 fn open_device(wanted: &str) -> Result<cpal::Device, String> {
-    let host = cpal::default_host();
+    let host = crate::audio::host()?;
     if wanted == "default" {
         return host.default_input_device().ok_or_else(|| "no default input device".to_string());
     }
@@ -174,16 +175,6 @@ fn open_device(wanted: &str) -> Result<cpal::Device, String> {
         names.push(name);
     }
     Err(format!("no input device matching '{}'. Available: {}", wanted, names.join(", ")))
-}
-
-/// How good a sample format is to us; `None` is one we do not read.
-fn format_rank(f: cpal::SampleFormat) -> Option<u8> {
-    match f {
-        cpal::SampleFormat::F32 => Some(0),
-        cpal::SampleFormat::I32 => Some(1),
-        cpal::SampleFormat::I16 => Some(2),
-        _ => None,
-    }
 }
 
 /// The device's configuration nearest to `rate`, the output's: one device
@@ -234,18 +225,24 @@ where
                 ring.push(&l[..n], &r[..n]);
             }
         },
-        |_err| {
-            crate::live::STREAM_ERRORS.fetch_add(1, Ordering::Relaxed);
-        },
+        crate::audio::stream_error,
         None,
     )
 }
 
 /// Open the input called `wanted` (`default` for the system's) and start it.
-/// `rate` is what the output runs at.
-pub fn open(wanted: &str, rate: u32) -> Result<(Input, Capture), String> {
-    let device = open_device(wanted)?;
+/// `rate` is what the output runs at, and `output` what it is.
+pub fn open(wanted: &str, output: &cpal::Device, rate: u32) -> Result<(Input, Capture), String> {
+    let asio = crate::audio::is_asio();
+    let device = if asio && wanted == "default" { output.clone() } else { open_device(wanted)? };
     let name = describe(&device);
+    if asio && name != describe(output) {
+        return Err(format!(
+            "ASIO runs one driver at a time: the input is {} and the output {}; name the same one in both",
+            name,
+            describe(output)
+        ));
+    }
     let found = pick_config(&device, rate).map_err(|e| format!("cannot listen to {}: {}", name, e))?;
     let mut config = found.config();
     if let Some(&frames) = crate::live::BUFFER.get() {
@@ -256,6 +253,7 @@ pub fn open(wanted: &str, rate: u32) -> Result<(Input, Capture), String> {
     let ring = Arc::new(Ring::new(rate as usize));
     let stream = match found.sample_format() {
         cpal::SampleFormat::I32 => build::<i32>(&device, config, Arc::clone(&ring)),
+        cpal::SampleFormat::I24 => build::<cpal::I24>(&device, config, Arc::clone(&ring)),
         cpal::SampleFormat::I16 => build::<i16>(&device, config, Arc::clone(&ring)),
         _ => build::<f32>(&device, config, Arc::clone(&ring)),
     }
@@ -266,7 +264,10 @@ pub fn open(wanted: &str, rate: u32) -> Result<(Input, Capture), String> {
 
 /// Print the input devices, as `--list-devices` does the outputs.
 pub fn list() {
-    let host = cpal::default_host();
+    let host = match crate::audio::host() {
+        Ok(host) => host,
+        Err(e) => return eprintln!("error: {}", e),
+    };
     let default = host.default_input_device().map(|d| describe(&d));
     match host.input_devices() {
         Ok(devices) => {

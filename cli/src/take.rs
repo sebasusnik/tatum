@@ -616,7 +616,7 @@ pub fn run(
     // A performer counts bars from 1.
     stage.script_count = false;
     let device = crate::live::open_device(device_name)?;
-    let (mut config, rate) = crate::live::pick_config(&device, forced_rate)?;
+    let (mut config, format, rate) = crate::live::pick_config(&device, forced_rate)?;
     if let Some(&frames) = crate::live::BUFFER.get() {
         config.buffer_size = cpal::BufferSize::Fixed(frames);
     }
@@ -627,30 +627,21 @@ pub fn run(
     let counters = Arc::new(Counters::default());
     let counters_cb = Arc::clone(&counters);
     let mut output = Output::new(Arc::clone(&ring), resampler);
-    let stream = device
-        .build_output_stream(
-            config,
-            move |data: &mut [f32], _: &cpal::OutputCallbackInfo| {
-                let t0 = Instant::now();
-                let before = output.short;
-                output.fill(data);
-                let frames = (data.len() / 2) as u64;
-                counters_cb.callbacks.fetch_add(1, Ordering::Relaxed);
-                counters_cb.frames.fetch_add(frames, Ordering::Relaxed);
-                counters_cb.widest.fetch_max(frames, Ordering::Relaxed);
-                counters_cb.short.fetch_add(output.short - before, Ordering::Relaxed);
-                let ns = t0.elapsed().as_nanos() as u64;
-                counters_cb.worst_ns.fetch_max(ns, Ordering::Relaxed);
-                if ns > frames * 1_000_000_000 / rate as u64 {
-                    counters_cb.late.fetch_add(1, Ordering::Relaxed);
-                }
-            },
-            |_err| {
-                crate::live::STREAM_ERRORS.fetch_add(1, Ordering::Relaxed);
-            },
-            None,
-        )
-        .map_err(|e| format!("cannot open output stream: {}", e))?;
+    let stream = crate::audio::open_output(&device, config, format, move |data: &mut [f32]| {
+        let t0 = Instant::now();
+        let before = output.short;
+        output.fill(data);
+        let frames = (data.len() / 2) as u64;
+        counters_cb.callbacks.fetch_add(1, Ordering::Relaxed);
+        counters_cb.frames.fetch_add(frames, Ordering::Relaxed);
+        counters_cb.widest.fetch_max(frames, Ordering::Relaxed);
+        counters_cb.short.fetch_add(output.short - before, Ordering::Relaxed);
+        let ns = t0.elapsed().as_nanos() as u64;
+        counters_cb.worst_ns.fetch_max(ns, Ordering::Relaxed);
+        if ns > frames * 1_000_000_000 / rate as u64 {
+            counters_cb.late.fetch_add(1, Ordering::Relaxed);
+        }
+    })?;
     let (midi_tx, midi_rx) = channel::<Midi>();
     let inputs = crate::midi::open(midi_name, &midi_tx)?;
     // The files last. What can still fail before the take starts (the first
@@ -767,6 +758,9 @@ pub fn run(
             continue;
         }
         next_poll = Instant::now() + poll_every;
+        if let Some(said) = crate::audio::reset_notice() {
+            ui.say(now_s, said, crate::tui::Tone::Bad);
+        }
 
         let mut quit = false;
         let mut keys: Vec<crate::keys::Key> = key_rx.try_iter().collect();

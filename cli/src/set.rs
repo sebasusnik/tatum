@@ -942,13 +942,14 @@ fn cmd_play(args: &[String]) -> Result<(), String> {
                 midi = Some(value(i).ok_or("--midi needs part of an input's name")?);
                 i += 1;
             }
+            "--asio" => crate::audio::use_asio()?,
             "--tui" => tui = true,
             "--auto" => auto = true,
             "--buffer" => {
                 let n = value(i)
                     .and_then(|v| v.parse::<u32>().ok())
-                    .filter(|n| (64..=8192).contains(n))
-                    .ok_or("--buffer needs a number of frames, 64 to 8192 (like 1024)")?;
+                    .filter(|n| (16..=8192).contains(n))
+                    .ok_or("--buffer needs a number of frames, 16 to 8192 (like 1024)")?;
                 let _ = crate::live::BUFFER.set(n);
                 i += 1;
             }

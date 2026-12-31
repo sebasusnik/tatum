@@ -51,8 +51,8 @@ report is in [MIX.md](MIX.md#reading-a-mix).
 ## play and watch
 
 ```
-tatum play  song.synth [--tui] [--device <name>] [--input <name>] [--rate <hz>] [--midi <name>] [--buffer <frames>]
-tatum watch song.synth [--tui] [--device <name>] [--input <name>] [--rate <hz>] [--midi <name>] [--buffer <frames>]
+tatum play  song.synth [--tui] [--device <name>] [--input <name>] [--asio] [--rate <hz>] [--midi <name>] [--buffer <frames>]
+tatum watch song.synth [--tui] [--device <name>] [--input <name>] [--asio] [--rate <hz>] [--midi <name>] [--buffer <frames>]
 tatum midi monitor [<song.synth> | <set dir> [--step N]] [--midi <name>]
 tatum midi list
 ```
@@ -75,6 +75,7 @@ See "Livecoding semantics" in [DSL.md](DSL.md#livecoding-semantics).
   `--midi` names one; `--list-midi` lists them. See [DSL.md](DSL.md#midi-knobs-keys-and-pads).
 - `--tui` runs full screen; `--glass` is the same for a terminal with translucent cells.
   See [TUI.md](TUI.md).
+- `--asio` uses the sound card's ASIO driver on Windows ("ASIO on Windows" below).
 - `--buffer 1024` asks the device for that many frames a callback, for headroom when
   its default leaves too little.
 - `tatum midi monitor` prints every message a controller sends (notes, pads, knobs, the
@@ -107,6 +108,8 @@ the song plays must not come back in.
   buffers are what `--buffer` sets: 128 frames are 2.9 ms each way at 44.1 kHz. Start
   there; go to 64 if it holds, and to 256 if the summary on exit counts gaps or
   dropouts.
+- **On Windows**, `--buffer` cannot shorten what the shared audio system takes, about
+  10 ms each way: use ASIO, below.
 - **No delay at all on the dry sound.** Turn on the interface's direct monitoring, which
   sends the guitar to its outputs without going through the computer, and have the
   track play only what the effects add: `out > hall(0.6) > master`, since a `hall` in a
@@ -118,6 +121,48 @@ the song plays must not come back in.
   end of the recording.
 - A take (`set play --record`) is a script that renders the same again, and a live
   input is not in it yet, so the two flags together are an error.
+
+### ASIO on Windows
+
+Windows shares one audio system between programs (WASAPI), in periods of about 10 ms.
+ASIO is the sound card maker's own driver, straight to the card, with buffers of a
+millisecond or two. tatum speaks it in a build that asks for it:
+
+```
+winget install LLVM.LLVM
+Invoke-WebRequest https://www.steinberg.net/asiosdk -OutFile "$env:TEMP\asiosdk.zip"
+Expand-Archive "$env:TEMP\asiosdk.zip" C:\
+
+$env:LIBCLANG_PATH = "C:\Program Files\LLVM\bin"
+$env:CPAL_ASIO_DIR = "C:\ASIOSDK"
+$env:CL = "/IC:/ASIOSDK"
+$env:BINDGEN_EXTRA_CLANG_ARGS = "-IC:/ASIOSDK"
+cargo build --release -p tatum-cli --features asio
+```
+
+That is PowerShell; the variables last as long as its window. It needs the C++ tools of
+Visual Studio, which Rust on Windows already asks for. `CL` and
+`BINDGEN_EXTRA_CLANG_ARGS` are there because the SDK, since 2.3.5, includes its files
+from its own root, where `asio-sys` 0.4.0 does not look: without them the build stops at
+`host/pc/asiolist.h`. The SDK is Steinberg's, under its own licence or the GPLv3: read
+them before handing the program you built to anyone else.
+
+```
+tatum play --asio --list-devices
+tatum watch examples/live_guitar.synth --asio --input focusrite --buffer 64
+```
+
+- The names are the drivers', not the cards': a Scarlett is `Focusrite USB ASIO`. Avoid
+  the generic ones (ASIO4ALL and the like) when the card has its own.
+- One driver is both the input and the output, so `--input` alone names both, and the
+  sound comes out of that card.
+- `--buffer` has to be a size the driver offers; without it, the one set in the
+  driver's own panel is used. Set the size before starting: changing it there, or the
+  rate, stops the sound of a session that is running.
+- The card is put at 44.1 kHz, or at `--rate`. Another program holding it at another
+  rate can refuse that: close it first.
+- `--asio` works in `play`, `watch` and `set play`. Without it that build uses the
+  shared system as always.
 
 ## debug
 
@@ -371,7 +416,7 @@ walked in filename order. A step's header says how long it holds and what it is:
 tatum set check  <dir> [--bars N] [--json]
 tatum set render <dir> [-o set.wav] [--bars N] [--phrase 1] [--ramp 4] [--blend 0] [--perform script.txt]
 tatum set next   <dir> <candidate.synth> [--json] [--max-voices N]
-tatum set play   <dir> [--tui] [--auto] [--phrase 8] [--ramp 4] [--blend 0] [--device <name>] [--midi <name>] [--input <name>] [--buffer <frames>] [--record <name>]
+tatum set play   <dir> [--tui] [--auto] [--phrase 8] [--ramp 4] [--blend 0] [--device <name>] [--midi <name>] [--input <name>] [--asio] [--buffer <frames>] [--record <name>]
 tatum set controls <dir> [--step N] [--bars 2]
 ```
 
