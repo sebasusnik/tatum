@@ -740,7 +740,9 @@ pub fn lint_song(song: &Song) -> Vec<Lint> {
             .iter()
             .filter(|t| song.module_defs.iter().any(|m| m.name == t.using_instrument && m.module_type != "beats"))
             .collect();
-        let panned = tonal.iter().filter(|t| t.pan.is_some_and(|p| crate::math::abs(p) > 0.15)).count();
+        // A scene's track that says no pan is where the top level puts it.
+        let pan = |t: &TrackDef| t.pan.or_else(|| song.tracks.iter().find(|g| g.name == t.name)?.pan).unwrap_or(0.0);
+        let panned = tonal.iter().filter(|t| crate::math::abs(pan(t)) > 0.15).count();
         if tonal.len() >= 4 && panned * 3 < tonal.len() {
             out.push(lint(
                 "mono_mix",

@@ -1,0 +1,49 @@
+# Short form -- a whole song in the least that says it.
+#
+# What each line leaves out comes from somewhere the file says: a track with no
+# `using` plays the module of its own name, `on` moves one figure along the
+# chords, `{ ... }*N` repeats steps, and a scene starts from another and says
+# only what changes. docs/DSL.md has each: "Notes inside the track", "One
+# figure, many roots", "A scene that starts from another".
+
+tempo 122
+scale A minor
+sidechain 0.35
+delay sync=dotted_eighth feedback=0.4 filter=0.5
+reverb size=0.6 damp=0.5 predelay=15
+
+module beats drums { kick_decay 30% hihat_decay 20% }
+module bass bass   { cutoff 420hz cutoff_env 900hz resonance 25% decay 160ms sustain 0.4 }
+module keys pad    { attack 40ms release 600ms cutoff 1.4khz detune 0.15 lfo_target cutoff lfo_rate 0.2hz lfo_depth 0.2 }
+module fm bell     { op1_ratio 3.5x mod_index 0.5 }
+
+# One figure and one rhythm, played by whoever asks, on whatever notes.
+pattern drive { _:0.9 - _:0.6 _  - _:0.7 _+12:0.6 -  _:0.9 - _:0.6 _  _+7:0.7 - _+12:0.6 - }
+pattern hold  { _:0.6 ..*14 - }
+
+track drums { play {
+    kick: {X - - -}*4
+    clap: {- - - -  X - - -}*2
+    hat:  {- - x:0.6 -}*3  - x:0.4 x:0.6 x:0.4
+} level 0.9 sidechain 0 }
+track bass { play drive on A1 F1 C2 G1 level 0.6 }
+track pad  { play hold on Am9 Fmaj7 Cmaj7 G6 level 0.35 pan -0.25 reverb_send 0.35 }
+track bell { play { {- - 1.5:0.5 -  5.4:0.4 - - 3.5:0.45}*2 } every 4 rev level 0.3 pan 0.3 delay_send 0.35 }
+
+scene intro { track pad { } track bell { level 0.2 } }
+scene verse extends intro {
+    track drums { play { kick: {X - - -}*4 } }
+    track bass  { }
+}
+scene drop extends verse {
+    auto bass cutoff 300hz > 1.8khz
+    track drums { play {
+        kick:    {X - - -}*4
+        clap:    {- - - -  X - - -}*2
+        openhat: {- - x:0.6 -}*4
+    } }
+    track bell { level 0.3 }
+}
+scene outro extends intro { track bell { level 0 } }
+
+arrange { intro x4 verse x8 drop x8 outro x4 }
