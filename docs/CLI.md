@@ -122,6 +122,15 @@ the song plays must not come back in.
 - A take (`set play --record`) is a script that renders the same again, and a live
   input is not in it yet, so the two flags together are an error.
 
+**Building on Windows with Rust's GNU toolchain** (`x86_64-pc-windows-gnu`) stops at
+`error calling dlltool` when no `dlltool.exe` is in the `PATH`. MSYS2's has what it
+needs beside it; for the PowerShell window you build in:
+
+```
+$env:Path = "C:\msys64\ucrt64\bin;$env:Path"
+cargo build --release -p tatum-cli
+```
+
 ### ASIO on Windows
 
 Windows shares one audio system between programs (WASAPI), in periods of about 10 ms.

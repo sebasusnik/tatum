@@ -1,0 +1,67 @@
+# live_guitar_robot.synth: a guitar with no pick in it, squeezed flat and
+# talking, over the groove of live_guitar.synth. 92 BPM, E minor.
+#
+#   tatum watch examples/live_guitar_robot.synth --input scarlett --buffer 128
+#
+# Without --input the guitar is silent and the groove plays alone.
+# To hear it with a recording instead of a guitar in your hands:
+#
+#   tatum render examples/live_guitar_robot.synth --input guitar.wav -o out.wav
+
+tempo 92
+scale E minor
+swing 0.56
+sidechain 0.25 attack=2ms release=160ms
+
+delay sync=dotted_eighth feedback=0.45 filter=0.3
+reverb size=0.75 damp=0.45 predelay=25
+
+# ── The guitar ────────────────────────────────────────────
+# `left` is the interface's input 1. Set the preamp so a hard chord does
+# not clip it.
+module input gtr {
+    source left
+    gain 6db
+    gate -55db
+}
+
+# The robot: held flat, the pick taken off, a metal tube tuned near E and a
+# mouth that moves from o to i. Nothing here saturates.
+track gtr {
+    using gtr
+    level 0.8  delay_send 0.1  reverb_send 0.2  sidechain 0
+    out > highpass(90hz, 0.05)
+        > compressor(-36, ratio=12, attack=1ms, release=250ms, makeup=9db) as comp
+        > transient(-24db, 6db) as pick
+        > delay(1/215, 0.6, wet=0.45) as tube
+        > vowel(o, i, bars=1, mix=0.7) as mouth
+        > phaser(0.4, bars=2, stages=8, feedback=0.6) as phase
+        > compressor(-30, ratio=8, attack=1ms, release=150ms, makeup=12db) as top
+        > svf(5khz, 0.15) as filt
+        > gain(1.5) as out_level
+        > master
+}
+
+# Any controller moves it: a knob box, or a touch pad in the guitar's body
+# that sends its X on cc 20 and its Y on cc 21.
+midi {
+    cc 20 > gtr filt cutoff 200hz..6khz
+    cc 21 > gtr filt resonance 5%..75%
+    cc 22 > gtr mouth mix 0%..100%
+    cc 23 > gtr delay_send
+    cc 24 > gtr reverb_send
+}
+
+# ── The groove ────────────────────────────────────────────
+module beats kit { kick_decay 0.3 snare_level 0.8 hihat_level 0.5 }
+module bass low { cutoff 420hz resonance 15% attack 4ms release 90ms }
+
+pattern groove {
+    kick:  X - - -  - - x -  - - X -  - - - -
+    snare: - - - -  X - - -  - - - -  X - - o
+    hat:   x - x -  x - x -  x - x -  x - x x
+}
+pattern line { 1.1 - - -  - - 1.1 -  - - 5.1 -  7.1 - - - }
+
+track drums { play groove using kit level 0.7 reverb_send 0.06 out > master }
+track bass { play line using low level 0.6 out > saturate(0.6) > master }
