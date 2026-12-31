@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&display=swap">
 <style>
-:root{color-scheme:light dark;--bg:light-dark(#fff,#161618);--ink:light-dark(#131315,#ededf0);--soft:light-dark(#66666c,#a0a0a8);--line:light-dark(#d9d9de,#36363c);--hot:light-dark(#d9330f,#ff7350);--on:light-dark(#fff,#161618);--row:46px;--mono:"IBM Plex Mono",Menlo,Consolas,monospace}
+:root{color-scheme:light dark;--bg:light-dark(#fff,#161618);--ink:light-dark(#131315,#ededf0);--soft:light-dark(#66666c,#a0a0a8);--line:light-dark(#d9d9de,#36363c);--hot:light-dark(#d9330f,#ff7350);--on:light-dark(#fff,#161618);--note:light-dark(#1a4fc0,#8db6ff);--chord:light-dark(#7a35a8,#d0a4ff);--num:light-dark(#8a5600,#e2b45c);--verb:light-dark(#0a6b5c,#6dcdb9);--row:46px;--mono:"IBM Plex Mono",Menlo,Consolas,monospace}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0;border-radius:0}[hidden]{display:none!important}
 html,body{height:100%}
@@ -23,8 +23,8 @@ header button{border:0;padding:0;min-height:32px;color:var(--soft);text-decorati
 #text{height:100%;min-height:calc(var(--row)*3);resize:none;background:none;color:transparent;caret-color:var(--hot);outline:0!important;overflow:hidden;z-index:1}
 #text::selection{background:color-mix(in srgb,var(--hot) 28%,transparent)}
 #view{pointer-events:none}#view div{position:relative;min-height:var(--row)}
-#view b{font-weight:600}#view i{font-style:normal;color:var(--soft)}#view .off{color:var(--soft);opacity:.75}
-#view .wait{color:var(--hot)}#view .wait i{color:inherit}
+#view b{font-weight:600}#view i{font-style:normal}#view .off{color:var(--soft);opacity:.75}
+#view .wait>.who,#view .wait>.name,#view.code .wait>.top{color:var(--hot)}
 #view mark{background:color-mix(in srgb,var(--hot) 28%,transparent);color:inherit}
 #view u{border-left:.55em solid var(--hot);margin-right:-.55em;text-decoration:none}
 #view .here::before{content:"";position:absolute;left:-14px;top:12px;bottom:12px;width:3px;background:var(--ink)}
@@ -34,8 +34,10 @@ nav button{border:0;padding:0;border-bottom:3px solid transparent;color:var(--so
 #notes{appearance:none;margin:0;width:42px;height:22px;border:1px solid var(--ink);position:relative;cursor:pointer;flex:none}#notes::after{content:"";position:absolute;left:3px;top:3px;width:16px;height:14px;background:var(--ink)}#notes:checked{background:var(--ink)}#notes:checked::after{left:21px;background:var(--on)}
 /* Text with its notes in sight: every step is there, and the one that sounds is lit. */
 #sheet.code{--row:29px}.code>*{width:100%!important;font-size:16px!important}
-#view.code b{font-weight:400}#view.code .rest,#view.code .rem{color:var(--soft)}#view.code .top{font-weight:600}#view.code i:not(.rem){color:inherit}
-#view.code .on{background:var(--hot);color:var(--on)}#view.code .live .top{color:var(--hot)}#view.code .idle{opacity:.55}#view.code .wait i,#view.code .wait b{color:inherit}
+#view.code b{font-weight:400}#view .top{font-weight:600}
+#view .hit{color:var(--note)}#view .chord{color:var(--chord)}#view .num,#view .vel{color:var(--num)}#view .verb{color:var(--verb)}#view .rest,#view .rem,#view .off,#view .mark{color:var(--soft)}
+#view.code .on,#view.code .on i{background:var(--hot);color:var(--on)}#view.code .live .top{color:var(--hot)}#view.code .idle{opacity:.6}
+#view.code .wait::before{content:"";position:absolute;left:-14px;top:5px;bottom:5px;width:3px;background:var(--hot)}#view.code .here::before{top:5px;bottom:5px}
 /* The rhythm of a line: hollow while it is only written, solid when it sounds. */
 .steps{position:absolute;left:calc(100% + 24px);width:calc(100%*46/54 - 24px);bottom:8px;height:calc(var(--row) - 16px);display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:2px}
 .steps s{position:relative;border-bottom:1px solid var(--line)}.steps s:nth-child(4n+1):not(:first-child){margin-left:4px}
@@ -45,13 +47,13 @@ nav button{border:0;padding:0;border-bottom:3px solid transparent;color:var(--so
 footer{border-top:1px solid var(--line);padding-block:8px max(14px,env(safe-area-inset-bottom))}
 #words{display:flex;flex-wrap:wrap;gap:0 36px;margin-bottom:6px}#words div{display:flex;flex-wrap:wrap;gap:0 20px}
 #words button{border:0;padding:0;min-height:36px;color:var(--soft)}#words button:hover{color:var(--ink)}#words [aria-pressed=true]{color:var(--ink);font-weight:600;text-decoration:underline;text-decoration-thickness:2px;text-underline-offset:7px}
-#bar{display:flex;align-items:center;gap:20px;min-height:56px}
-#play{flex:none;width:48px;height:48px;padding:0;border:0;background:var(--ink);display:grid;place-items:center}#play:disabled{opacity:.35}
-#play::before{content:"";width:16px;height:18px;background:var(--on);clip-path:polygon(12% 0,100% 50%,12% 100%)}#play.stop::before{width:14px;clip-path:polygon(0 0,36% 0,36% 100%,64% 100%,64% 0,100% 0,100% 100%,0 100%)}
-#say{flex:1;margin:0;font-size:15px;line-height:1.4;max-width:66ch}#say.bad{color:var(--hot)}#say b{font-weight:600}
-#resume{border:0;padding:0;margin-left:auto;color:var(--soft);font-size:15px;text-decoration:underline;text-underline-offset:4px;text-decoration-color:var(--line)}#resume:hover{color:var(--ink)}
-#eval{flex:none;margin-left:auto;min-width:164px;min-height:48px;color:var(--soft)}#resume:not([hidden])+#eval{margin-left:0}
-#eval.due{background:var(--hot);border-color:var(--hot);color:var(--on);font-weight:600}#eval.hit,#eval.due:active{background:var(--ink);border-color:var(--ink);color:var(--on)}
+#bar{display:flex;align-items:center;gap:12px;min-height:56px}
+#bar button{flex:none;height:44px;min-height:0;font-size:15px;color:var(--soft)}#bar button:hover{color:var(--ink)}
+#play{width:44px;padding:0;display:grid;place-items:center;background:var(--ink);border-color:var(--ink)}#play:disabled{opacity:.35}#play.stop{background:none;border-color:var(--line)}
+#play::before{content:"";width:14px;height:16px;background:var(--on);clip-path:polygon(12% 0,100% 50%,12% 100%)}#play.stop::before{width:12px;height:14px;background:var(--ink);clip-path:polygon(0 0,34% 0,34% 100%,66% 100%,66% 0,100% 0,100% 100%,0 100%)}
+#say{flex:1;margin:0 8px;font-size:15px;line-height:1.4;max-width:66ch}#say.bad{color:var(--hot)}#say b{font-weight:600}
+#resume{margin-left:auto}#eval{margin-left:auto;min-width:150px}#resume:not([hidden])+#eval{margin-left:0}
+#bar #eval.due{background:var(--hot);border-color:var(--hot);color:var(--on);font-weight:600}#bar #eval.hit,#bar #eval.due:active{background:var(--ink);border-color:var(--ink);color:var(--on)}
 @media(pointer:coarse){#words button{min-height:42px}}
 /* Every line is as tall as any other, so a tap falls on the line it is on. */
 @media(max-width:760px){:root{--row:54px}
@@ -59,7 +61,7 @@ footer{border-top:1px solid var(--line);padding-block:8px max(14px,env(safe-area
 .steps{left:0;width:100%;height:14px;bottom:2px}
 /* On a phone the words of a line are two rows that slide, and what is said has a row of its own. */
 #words{display:grid;gap:0}#words div{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin-right:-20px;padding-right:20px}#words button{flex:none}
-#bar{flex-wrap:wrap;gap:8px 16px}#say{flex:1 0 100%;order:-1}#words[hidden]~#bar #say{min-height:2.8em}#eval{flex:1;min-width:0;padding:0}
+#bar{flex-wrap:wrap;gap:8px}#say{flex:1 0 100%;order:-1;margin:0}#words[hidden]~#bar #say{min-height:2.8em}#bar #eval{flex:1;min-width:0;padding:0}#resume{margin:0}
 header{padding-block:12px 4px;gap:4px 14px;font-size:15px}header h1,header button{font-size:15px}.wide{display:none}}
 @media(prefers-reduced-motion:no-preference){.steps s::after{transition:background-color .3s}.steps .on::after{transition:none}}
 </style></head><body>
@@ -165,25 +167,50 @@ function draw(caret = -1, pick = []) {
   $("sheet").className = $("view").className = code ? "code" : "";
   strips = []; map = null; places.clear();
   if ($("text").value !== t) $("text").value = t;
-  if (code) { map = read(t); $("view").innerHTML = paint(t, map, caret, pick); for (const e of $("view").querySelectorAll("[data-at]")) places.set(+e.dataset.at, e); } else orders(t, caret, pick);
+  if (code) { map = read(t); $("view").innerHTML = paint(t, map, caret, pick); colours(); } else orders(t, caret, pick);
   marks();
   const u = $("view").querySelector("u"), page = $("page");
   if (u) { const c = u.getBoundingClientRect(), p = page.getBoundingClientRect(); if (c.bottom > p.bottom - 30) page.scrollTop += c.bottom - p.bottom + 80; else if (c.top < p.top) page.scrollTop -= p.top - c.top + 40; }
   light();
+}
+// The steps of a text of the engine's: how hard a note goes, apart from the note,
+// and the chords of a line, apart from both.
+function colours() {
+  const chordsAt = new Set(Object.values(map.roots).flat().map((r) => r[1]));
+  for (const e of $("view").querySelectorAll("[data-at]")) {
+    places.set(+e.dataset.at, e);
+    if (chordsAt.has(+e.dataset.at)) { e.className = "chord"; continue; }
+    if (e.className === "hit") e.innerHTML = e.innerHTML.replace(/[:?]\d[\d.]*/g, "<i class=vel>$&</i>");
+  }
+}
+// The words of an order and their kinds: [from, to, kind]. Between braces a
+// letter is a hit or a note; out of them, a chord or the name of a figure.
+const TOKEN = /([:?]\d[\d.]*)|(~?_(?:[+-]\d+)?|~?[A-G][#b]?(?:\d|m|maj|sus|dim|aug|add)?[\w]*(?:\/\d)?(?![\w]))|(\b(?:on|every|rev|fast|slow|shift|up|down|octave|transpose|degrade|ply|iter|sometimes|palindrome|over|level|pan|gate|delay_send|reverb_send|out)\b)|(\*?\b\d[\d.]*(?:khz|hz|db|ms|st|s|%)?)|([a-z]\w*:(?=\s))|(-(?:\*\d+)?|\.\.(?:\*\d+)?)(?=[\s}]|$)|([{}>+*<\[\]()])|([A-Za-z]\w*)/g;
+function tokens(l) {
+  if (isOff(l)) return [];
+  const first = /^\s*\w+/.exec(l)?.[0].length ?? 0, out = first ? [[0, first, "who"]] : [];
+  let deep = 0, named = false;
+  TOKEN.lastIndex = first;
+  for (let m; (m = TOKEN.exec(l));) {
+    const [w, vel, tone, verb, num, lane, rest, sign] = m;
+    if (w === "{") deep++; else if (w === "}") deep--;
+    const kind = vel ? "vel" : tone ? (deep ? "hit" : "chord") : verb ? "verb" : num ? "num" : lane || sign ? "mark" : rest ? "rest" : deep && /^[xXo]+$/.test(w) ? "hit" : named ? "" : "name";
+    if (verb) named = true;
+    out.push([m.index, m.index + w.length, kind]);
+  }
+  return out;
 }
 function orders(t, caret, pick) {
   let from = 0;
   $("view").innerHTML = t.split("\n").map((l) => {
     const signs = [[pick[0], "<mark>"], [pick[1], "</mark>"], [caret, "<u></u>"]].map(([p, tag]) => [p - from, tag]).filter(([p]) => p >= 0 && p <= l.length);
     from += l.length + 1;
-    const first = /^\s*\w+/.exec(l)?.[0].length ?? 0, dim = isOff(l) ? l.length : first, cuts = [0, first, dim, l.length, ...signs.map((x) => x[0])].sort((a, b) => a - b);
-    // The instrument, then the figure, then what is only detail.
-    const detail = /^\s*\w+\s+\S+(?:\s+\+\s+\S+)*/.exec(l)?.[0].length ?? l.length, all = [...new Set([...cuts, detail])].sort((a, b) => a - b);
+    const words = tokens(l), cuts = [...new Set([0, l.length, ...words.flatMap(([a, b]) => [a, b]), ...signs.map((x) => x[0])])].sort((a, b) => a - b);
     let out = "";
-    all.forEach((a, i) => {
+    cuts.forEach((a, i) => {
       for (const [p, tag] of signs) if (p === a) out += tag;
-      const piece = esc(l.slice(a, all[i + 1] ?? a));
-      if (piece) out += isOff(l) ? piece : a < first ? `<b>${piece}</b>` : a >= detail ? `<i>${piece}</i>` : piece;
+      const piece = esc(l.slice(a, cuts[i + 1] ?? a)), kind = words.find(([x, y]) => a >= x && a < y)?.[2];
+      if (piece) out += kind === "who" ? `<b class=who>${piece}</b>` : kind ? `<i class=${kind}>${piece}</i>` : piece;
     });
     return `<div${isOff(l) ? " class=off" : ""}>${out || "<br>"}</div>`;
   }).join("");
