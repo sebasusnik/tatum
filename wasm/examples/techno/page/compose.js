@@ -233,6 +233,10 @@ function newSeed() {
   }
 }
 
+// In bars: how long a change is heard with nobody writing, and how long what is
+// written waits, whole, to be evaluated.
+const LISTEN = 2, REST = 0.75;
+
 function compose(seed) {
   seed = String(seed).toUpperCase().replace(/[^0-9A-F]/g, "0").padStart(4, "0").slice(-4);
   const r = dice(seed), rig = RIG_NAMES[r.int(RIG_NAMES.length)], style = STYLE[rig];
@@ -253,7 +257,9 @@ function compose(seed) {
   const walks = pedal && r.odds(style.walk + 0.25);
   const bass2 = walks ? figure + "   " + r.pick(WALK) : r.pick(BASS[rig].filter((f) => f !== figure));
   const stab = r.pick(STAB[rig]);
-  const lead = melody(r, style.lead, tonic, phrygian), lead2 = melody(r, style.lead, tonic, phrygian);
+  const lead = melody(r, style.lead, tonic, phrygian);
+  let lead2 = lead;
+  while (lead2 === lead) lead2 = melody(r, style.lead, tonic, phrygian);
   const hats = r.pick(HATS), busy = r.pick(HATS_BUSY), clap = r.pick(CLAPS);
   const tomAt = from(rig === "metal" ? 40 : 50, tonic);
   const perc = rig === "metal" || rig === "detroit"
@@ -277,17 +283,26 @@ function compose(seed) {
     alone: `track stab { play { ${stab} } on ${chordsOn} level ${loud("stab", 2.4)} }`,
     throw: `track stab { play { ${stab} } on ${chordsOn} delay_send 0.9 }`,
     lead: `track lead { play { ${lead} } }`,
-    vowels: `track lead { play { ${note(tonic, from(46, tonic))}:0.9 ..*31   ${note(tonic, from(46, tonic) + 1)}:0.9 ..*15  ${note(tonic, from(46, tonic))}:0.9 ..*15 } out > vowel(${vowels[1] === "a" ? "a, i" : "a, o"}, bars=2) > lowpass(7khz) as lp > master level ${loud("lead", 1.8)} }`,
+    voice: `track lead { play { ${note(tonic, from(46, tonic))}:0.9 ..*31   ${note(tonic, from(46, tonic) + 1)}:0.9 ..*15  ${note(tonic, from(46, tonic))}:0.9 ..*15 } out > vowel(${vowels[1] === "a" ? "a, i" : "a, o"}, bars=2) > lowpass(7khz) as lp > master level ${loud("lead", 1.8)} }`,
     lead2: `track lead { play { ${lead2} } }`,
     air: `track air { play { _:0.6 ..*15 } on ${chordsOn} }`,
   };
-  const ORDER = ["tempo", "auto", "kick", "hats", "open", "clap", "perc", "bass", "stab", "lead", "air"];
+  // `rise` is a second line for the clap and `voice` one for the lead: the
+  // later of two lines that are not commented is the one that plays.
+  const ORDER = ["tempo", "auto", "kick", "hats", "open", "clap", "rise", "perc", "bass", "stab", "lead", "voice", "air"];
   const S = { tempo: "tempo " + bpm }, steps = [];
-  const text = () => ORDER.filter((k) => S[k]).map((k) => S[k]).join("\n").replace(/^((?:tempo|auto).*(?:\nauto.*)?)\n(?=track)/, "$1\n\n");
-  const step = (name, len, say, ...changes) => {
-    const texts = [];
-    for (const c of changes) { for (const [k, v] of Object.entries(c)) { if (v) S[k] = v; else delete S[k]; } texts.push(text()); }
-    steps.push({ name, say, bars: len, texts });
+  const text = () => {
+    const has = ORDER.filter((k) => S[k]), top = has.filter((k) => k === "tempo" || k === "auto");
+    return top.map((k) => S[k]).join("\n") + "\n\n" + has.slice(top.length).map((k) => S[k]).join("\n");
+  };
+  const off = (...keys) => Object.fromEntries(keys.filter((k) => S[k]).map((k) => [k, "# " + bare(S[k])]));
+  const back = (...keys) => Object.fromEntries(keys.filter((k) => S[k]).map((k) => [k, bare(S[k])]));
+  // A part: its name, what it says, and one [bars, changes] for each time the
+  // text is evaluated. The bars are the least it is left to sound.
+  const step = (name, say, ...evals) => {
+    const texts = [], bars = [];
+    for (const [least, change] of evals) { Object.assign(S, typeof change === "function" ? change() : change); texts.push(text()); bars.push(least); }
+    steps.push({ name, say, texts, lengths: bars });
   };
   const sweep = (who, a, b, n) => `auto ${who} lp cutoff ${a} > ${b} over ${n}`;
 
@@ -301,42 +316,53 @@ function compose(seed) {
 
   // ---- the shape of the track
   const opening = r.int(has.air ? 3 : 2);
+  const chordsName = psy ? "Chirrido" : "Acordes", moved = r.pick(["stab", "bass"]);
   if (opening === 2) {
-    step(psy ? "Chirrido" : "Acordes", 4, psy ? "Arranca con un sonido elástico y su eco." : still ? "Arranca en el aire: un acorde y su eco." : "Arranca con los acordes, todavía sin ritmo.", { stab: T.alone }, { air: T.air });
-    step("Bombo", 4, psy ? "Entra el bombo, y el chirrido baja a su lugar." : "Entra el bombo, y los acordes bajan a su lugar.", { kick: T.kick4, stab: T.stab });
-    step("Hats", 4, "Hi-hat. Las llaves con *4 repiten el grupo.", { hats: T.hats });
+    step(chordsName, psy ? "Arranca con un sonido elástico y su eco." : still ? "Arranca en el aire: un acorde y su eco." : "Arranca con los acordes, todavía sin ritmo.", [4, { stab: T.alone }], [4, { air: T.air }]);
+    step("Bombo", psy ? "Entra el bombo, y el chirrido baja a su lugar." : "Entra el bombo, y los acordes bajan a su lugar.", [4, { kick: T.kick4, stab: T.stab }]);
+    step("Hats", "Hi-hat. Las llaves con *4 repiten el grupo.", [4, { hats: T.hats }]);
   } else if (opening === 1) {
-    step("Bombo", 4, "Bombo y bajo desde el primer compás.", { kick: T.kick4 }, { bass: T.bass });
-    step("Hats", 4, "Hi-hat. Las llaves con *4 repiten el grupo.", { hats: T.hats });
+    step("Bombo", "Bombo y bajo desde el primer compás.", [8, { kick: T.kick4, bass: T.bass }]);
+    step("Hats", "Hi-hat. Las llaves con *4 repiten el grupo.", [4, { hats: T.hats }]);
   } else {
-    step("Bombo", 4, "Un bombo y un hi-hat. Con tres líneas ya hay pulso.", { kick: T.kick4 }, { hats: T.hats });
+    step("Bombo", "Un bombo y un hi-hat. Con tres líneas ya hay pulso.", [4, { kick: T.kick4 }], [4, { hats: T.hats }]);
   }
-  if (!S.bass) step("Bajo", 8, talk.bass, { bass: T.bass });
-  if (drums) { step("Clap", 4, talk.clap, { clap: T.clap }); step("Perc", 4, talk.perc, { perc: T.perc }); }
-  else step("Perc", 8, talk.clap + " " + talk.perc, { clap: T.clap }, { perc: T.perc });
-  if (!S.stab) step(psy ? "Chirrido" : "Acordes", 8, talk.stab, ...(has.air && r.odds(0.5) ? [{ stab: T.stab }, { air: T.air }] : [{ stab: T.stab }]));
-  const moved = r.pick(["stab", "bass"]);
-  step("Filtro", 8, moved === "stab" ? "El filtro " + (psy ? "del chirrido" : "de los acordes") + " se abre de a poco, en ocho compases." : "El filtro del bajo se abre de a poco, en ocho compases.",
-    { auto: moved === "stab" ? sweep("stab", "500hz", "5khz", 8) : sweep("bass", "300hz", "2.4khz", 8) });
-  step(psy ? "Robot" : "Melodía", 8, talk.lead, { lead: T.lead });
+  if (!S.bass) step("Bajo", talk.bass, [8, { bass: T.bass }]);
+  if (drums) { step("Clap", talk.clap, [4, { clap: T.clap }]); step("Perc", talk.perc, [4, { perc: T.perc }]); }
+  else step("Perc", talk.clap + " " + talk.perc, [4, { clap: T.clap }], [4, { perc: T.perc }]);
+  if (!S.stab) {
+    step(chordsName, talk.stab + " Entra con el filtro cerrado y se abre en ocho compases.", [8, { stab: T.stab, auto: sweep("stab", "300hz", "5khz", 8) }],
+      ...(has.air && r.odds(0.5) ? [[4, { air: T.air }]] : []));
+  } else step("Filtro", moved === "stab" ? "El filtro " + (psy ? "del chirrido" : "de los acordes") + " se abre de a poco, en ocho compases." : "El filtro del bajo se abre de a poco, en ocho compases.",
+    [8, { auto: moved === "stab" ? sweep("stab", "400hz", "5khz", 8) : sweep("bass", "300hz", "2.4khz", 8) }]);
+  step(psy ? "Robot" : "Melodía", talk.lead, [8, { lead: T.lead }]);
   if (psy) {
-    step("Corte", 4, "Corte: queda la voz sola. vowel es la boca: probá otras vocales, a e i o u.",
-      { kick: "", bass: "", clap: "", perc: "", stab: "", auto: "", lead: T.vowels }, has.air ? { air: T.air } : {});
-    step("Subida", 4, "Cuatro compases de tensión: el clap se acelera y el robot vuelve a hablar cortado.",
-      { clap: T.rise }, { perc: T.perc, stab: T.throw, lead: T.lead, auto: sweep("lead", "700hz", "7khz", 4) });
+    step("Corte", "Con # adelante una línea se calla. Queda la voz sola: vowel es la boca, probá otras vocales.",
+      [8, () => ({ voice: T.voice, air: T.air, ...off("auto", "kick", "bass", "clap", "perc", "stab", "lead") })]);
+    step("Subida", "Cuatro compases de tensión: el clap se acelera y el robot vuelve a hablar cortado.",
+      ["rise", () => ({ rise: T.rise, auto: sweep("lead", "700hz", "7khz", 4), ...back("perc", "stab", "lead"), ...off("voice") })]);
   } else {
-    step("Corte", 4, "Corte: se van el bombo, el bajo y el clap. Los acordes se pierden en el eco.",
-      { kick: "", bass: "", clap: "", auto: "" }, { stab: T.throw, ...(has.air ? { air: T.air } : {}) });
-    step("Subida", 4, "Cuatro compases de tensión: el clap se acelera, la melodía se abre y el último golpe queda mudo.",
-      { clap: T.rise }, { auto: sweep("lead", "700hz", "6khz", 4) });
+    step("Corte", "Con # adelante una línea se calla: se van el bombo, el bajo y el clap. Después, los acordes al eco.",
+      [4, () => off("auto", "kick", "bass", "clap")], [4, { stab: T.throw, ...(has.air ? { air: T.air } : {}) }]);
+    step("Subida", "Cuatro compases de tensión: el clap se acelera, la melodía se abre y el último golpe queda mudo.",
+      ["rise", { rise: T.rise, auto: sweep("lead", "700hz", "6khz", 4), stab: T.stab }]);
   }
-  step("Vuelve", 8, "Vuelve todo, con un hi-hat abierto arriba.",
-    { auto: "", stab: T.stab, clap: T.clap }, { kick: T.kick4, bass: T.bass, open: T.open });
+  step("Vuelve", "Se van los # y vuelve todo de una. Después, un hi-hat abierto arriba.",
+    [8, () => ({ ...back("kick", "bass", "clap"), ...off("rise", "auto") })], [4, { open: T.open }]);
   const full = text();
-  step("Variación", 8, "Lo mismo, pero el bajo y los hats cambian de figura.", { hats: T.busy }, { bass: T.bass2 });
-  step("Respuesta", 8, psy ? "El robot contesta con otra frase." : "La melodía contesta con otra frase.", { lead: T.lead2 });
-  step("Salida", 8, "Se va cerrando para dejarle lugar al próximo.",
-    { auto: "auto master dj cutoff 16000 > 260 over 8", lead: "", open: "" }, { stab: "", hats: T.hats });
+  step("Variación", "Lo mismo, pero los hats y el bajo cambian de figura.", [8, { hats: T.busy }], [8, { bass: T.bass2 }]);
+  step("Respuesta", psy ? "El robot contesta con otra frase." : "La melodía contesta con otra frase.", [8, { lead: T.lead2 }]);
+  step("Salida", "Se va cerrando para dejarle lugar al próximo.",
+    [4, () => off("lead", "open")], [8, () => ({ auto: "auto master dj cutoff 16000 > 260 over 8", ...off("stab") })]);
+
+  // Every change is heard for two bars before the next one starts being
+  // written, and the next is written in time for its own phrase of four.
+  const all = steps.flatMap((s) => s.texts.map((t, i) => ({ s, i, t }))), bar = 240000 / bpm;
+  all.forEach(({ s, i, t }, n) => {
+    const next = all[n + 1], hand = next ? writing(t, next.t) / bar + REST : 0;
+    s.lengths[i] = s.lengths[i] === "rise" ? 4 : Math.max(s.lengths[i], 4 * Math.ceil((LISTEN + hand) / 4));
+  });
+  for (const s of steps) s.bars = s.lengths.reduce((a, b) => a + b, 0);
 
   return { seed, rig, tonic, vowels, title: `${rig} ${seed}`, key: DO[tonic] + " menor", bpm, bars: steps.reduce((n, s) => n + s.bars, 0), full, steps };
 }

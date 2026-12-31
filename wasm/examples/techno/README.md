@@ -1,8 +1,15 @@
 # Techno in a few lines
 
 A page that plays tatum live: each visit composes seven techno tracks, one a
-style, and types them line by line in an editor while they sound. Everything
-can be edited as it plays. The page is in Spanish.
+style, and plays them as a live coder would: a change is written in silence,
+evaluated, and heard from the next bar line. Everything can be edited as it
+plays. The page is in Spanish.
+
+| Key | |
+|---|---|
+| `Ctrl+Enter` | evaluate: what is written sounds from the next bar |
+| `Ctrl+/` | mute the line, or bring it back (`#` in front) |
+| `Ctrl+.` | pause and go on |
 
 ```bash
 rustup target add wasm32-unknown-unknown
@@ -20,6 +27,10 @@ python3 -m http.server -d dist                     # http://localhost:8000
 - `page/compose.js`: a track out of a four-digit number, always the same one for
   the same number. The figures are written by hand, a bank a style; chance picks
   among them and writes the melodies by rule.
+- `page/moves.js`: how the demo's hands go from one text to the next: a line is
+  written, a figure is picked and written over, and what goes quiet gets a `#`.
+  `compose.js` gives each change the bars it needs to be written after the one
+  before has been heard.
 - `page/index.html`: the screen. `code.js` finds in the text the step that
   sounds, `themes.js` has the colours.
 - `page/engine.head.js`, `page/engine.tail.js`: the engine in an AudioWorklet, or

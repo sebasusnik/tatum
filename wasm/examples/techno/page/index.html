@@ -60,6 +60,12 @@ textarea::selection{background:color-mix(in srgb,var(--num) 38%,transparent)}
 .view i{font-style:normal}.view .rem{color:var(--dim)}.view .top{color:var(--top)}.view .verb{color:var(--verb)}.view .num{color:var(--num)}
 .view b{font-weight:400;--k:var(--c,var(--hot));transition:background-color .42s steps(5,end),color .42s steps(5,end),box-shadow .42s steps(5,end)}.view .rest{color:var(--dim)}
 .view b.on{transition:none}.view .rest.on{box-shadow:0 2px var(--k)}.view .hit.on{background:var(--k);color:var(--paper)}
+#eval{color:var(--soft)}#eval.due{color:var(--ink);box-shadow:inset 0 -3px var(--hot)}#eval.hit{background:var(--hot);color:var(--paper);border-color:var(--lo) var(--hi) var(--hi) var(--lo)}
+kbd{font:400 12px/1 var(--mono);margin-left:1.2ch}
+.view .wait::before{color:var(--hot);font-weight:600}
+.view .wait{box-shadow:-13px 0 var(--paper),-16px 0 var(--hot)}
+.view .flash{animation:flash .7s steps(6,end)}@keyframes flash{from{background:color-mix(in srgb,var(--hot),transparent 35%)}}
+.view mark{background:color-mix(in srgb,var(--num) 38%,transparent);color:inherit}
 .view u{border-left:.55em solid var(--hot);margin-right:-.55em;text-decoration:none}
 aside{display:flex;flex-direction:column;border-left:1px solid var(--hi);padding:8px 10px 10px;gap:8px}
 h2{font:500 14px/1 var(--mono);margin:0;padding:8px 0 3px;display:flex;justify-content:space-between;color:var(--soft)}
@@ -70,14 +76,14 @@ h2{font:500 14px/1 var(--mono);margin:0;padding:8px 0 3px;display:flex;justify-c
 #list [aria-current]{background:color-mix(in srgb,var(--lcd),var(--led) 22%)!important;box-shadow:inset 3px 0 var(--led)}#list [aria-current] span{font-weight:600}
 form{display:flex;gap:4px;align-items:center}form label{flex:1;margin-right:4px}form input{width:7ch;background:var(--lcd);color:var(--led);border-color:var(--lo) var(--hi) var(--hi) var(--lo);text-transform:uppercase;padding:0 8px;flex:1;font-size:16px}
 footer{grid-column:1/-1;display:flex;align-items:center;gap:4px;padding:5px 10px;border-top:1px solid var(--hi);box-shadow:0 -1px var(--lo)}
-#state{flex:1;margin:0;color:var(--soft);padding-right:12px;overflow-wrap:anywhere;max-height:5.8em;overflow:auto}#state.bad{color:var(--bad)}
+#state{flex:1;margin:0;padding-left:8px;color:var(--soft);padding-right:12px;overflow-wrap:anywhere;max-height:5.8em;overflow:auto}#state.bad{color:var(--bad)}
 @media(max-width:900px){body{grid-template-columns:minmax(0,1fr) 250px}#lcd{gap:2px 16px;grid-template-columns:auto minmax(0,1fr) 30%}#at{font-size:60px}#name{font-size:26px}#deck{grid-template-columns:minmax(0,1fr)}#tabs{flex-wrap:wrap}form{flex-wrap:wrap}form label{flex:1 0 100%;margin:0}#open{flex:1}}
 @media(max-width:640px){
 :root{--gut:50px}
 html,body{height:auto}body{display:block;overflow:visible}body{overflow-x:clip}
 form label{flex:1}#open{flex:none}h1{white-space:normal;font-size:13px;line-height:1.2;flex:1}header{padding:4px 12px;margin-bottom:8px}header i,label span.w{display:none}
 button,select,form input{min-height:44px}select{font-size:16px}
-#deck{display:contents}#lcd{margin:0 12px;padding:10px 12px;grid-template-columns:auto minmax(0,1fr)}#at{font-size:64px}#scope{grid-column:1/-1;height:44px!important;min-height:0;margin-top:8px}#say{min-height:calc(2.8em + 8px)}
+#deck{display:contents}#lcd{margin:0 12px;padding:10px 12px;grid-template-columns:auto minmax(0,1fr)}#at{font-size:64px}#scope{grid-column:1/-1;height:44px!important;min-height:0;margin-top:8px}#say{min-height:calc(4.2em + 8px)}
 #keys{position:sticky;top:0;z-index:3;background:var(--metal);padding:8px 12px;border-bottom:1px solid var(--lo)}#keys button{flex:1;padding:0 6px}
 #steps{margin:8px 12px 10px}#steps button{min-height:44px;font-size:0}
 main{border:solid var(--lo);border-width:1px 0}#tabs{padding:6px 12px 0;align-items:stretch}#tabs button{min-height:44px;flex:1 0 40%;padding:0 6px}#tabs button span{display:none}#tabs label{order:3;margin:6px 0;padding:0;flex:1 0 45%}#tabs select{flex:1}#restore{order:4;flex:1 0 100%!important;min-height:44px!important;margin:0 0 8px}
@@ -85,9 +91,10 @@ main{border:solid var(--lo);border-width:1px 0}#tabs{padding:6px 12px 0;align-it
 .pane{overflow:visible;background-attachment:scroll}.code>*{font-size:13.5px;padding:0 12px 0 calc(var(--gut) + 9px)}
 .view div::before{right:calc(100% + 9px + 21px);line-height:calc(13.5px*1.7)}.view [data-track]::after{width:12px;right:calc(100% + 9px + 5px);top:7px}
 aside{border:0;padding:4px 12px 14px}#list{overflow:visible}
-footer{position:sticky;bottom:0;background:var(--metal);z-index:3;flex-wrap:wrap}#state{padding:2px 0;flex:1 0 100%}#state:empty{display:none}footer button{flex:1}
+footer{position:sticky;bottom:0;background:var(--metal);z-index:3;flex-wrap:wrap}#state{padding:2px 0;flex:1 0 100%;order:-1}#state:empty{display:none}footer button{flex:1}
 }
-@media(prefers-reduced-motion:reduce){.view b{transition:none}}
+@media(prefers-reduced-motion:reduce){.view b{transition:none}.view .flash{animation-timing-function:steps(1,end)}}
+@media(pointer:coarse){kbd{display:none}}
 </style></head><body>
 <header><i></i><h1>tatum: techno en pocas líneas</h1><i></i><label for="theme"><span class="w">Colores</span><select id="theme" aria-label="Colores"></select></label></header>
 <section id="deck" aria-label="Reproductor">
@@ -102,8 +109,8 @@ footer{position:sticky;bottom:0;background:var(--metal);z-index:3;flex-wrap:wrap
 </main>
 <aside aria-label="Lista de temas"><h2><span>Temas de esta visita</span><span id="total"></span></h2><ol id="list"></ol>
 <form id="go"><label for="seed">Ir al número<input id="seed" maxlength="4" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="4F2A"></label><button id="open">Abrir</button></form></aside>
-<footer><p id="state" role="status">Cargando el motor…</p><button id="resume" hidden>Seguir la demo</button><button id="copy">Copiar código</button></footer>
-<script src="compose.js"></script><script src="rigs.js"></script><script src="themes.js"></script><script src="code.js"></script>
+<footer><button id="eval" aria-keyshortcuts="Control+Enter Meta+Enter">Evaluar<kbd>Ctrl Enter</kbd></button><p id="state" role="status">Cargando el motor…</p><button id="resume" hidden>Seguir la demo</button><button id="copy">Copiar código</button></footer>
+<script src="moves.js"></script><script src="compose.js"></script><script src="rigs.js"></script><script src="themes.js"></script><script src="code.js"></script>
 <script>
 {
 const $ = (id) => document.getElementById(id);
@@ -113,18 +120,18 @@ const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
 let list = [], now; // the songs of this visit and the one on screen
 let text = "", map = read(""), spots = new Map(), rows = [], lights = [], where = null;
 let rig = "", good = ""; // the sounds playing; the last notes the engine took
-let edits = {}, drafts = {}; // what the viewer wrote: sounds by song and rig, notes by song
+let heard = read(""), coming = null; // what sounds, read; what was evaluated and waits for its bar line
+let edits = {}, sure = {}, drafts = {}; // what the viewer wrote: sounds by song and rig, the same as last evaluated, notes by song
 let mode = "idle"; // idle | demo | mine
-let k = 0, run = 0, on = false, shift = 0, ready = ""; // ready: the song whose loudness the engine has
+let k = 0, run = 0, on = false, shift = 0, ready = "", rolling = false; // ready: the song whose loudness the engine has
 const time = (s) => { const t = Math.round(s.bars * 240 / s.bpm); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`; };
 const before = (i) => now.steps.slice(0, i).reduce((a, s) => a + s.bars, 0);
-const settled = (i) => (i ? now.steps[i - 1].texts.at(-1) : "");
 
 // ---- the engine, in a worklet, or in the page where a worklet is refused
-let ctx, send, ear, ids = 0;
+let ctx, send, ear, ids = 0, plays = 0; // plays: a place said before a stop or a start is an old one
 const waiting = new Map();
 const hear = (m) => {
-  if (m.where) return setTimeout(() => show(m.where), 1000 * (ctx.outputLatency || 0));
+  if (m.where) { const p = plays; return setTimeout(() => p === plays && show(m.where), 1000 * (ctx.outputLatency || 0)); }
   waiting.get(m.id)?.(m.result);
   waiting.delete(m.id);
 };
@@ -161,9 +168,17 @@ async function wake() {
 const utf8 = new TextEncoder();
 const kitKey = () => now.seed + " " + rig;
 const kitText = () => edits[kitKey()] ?? rigText(rig, now);
-const load = async (t) => {
-  const got = await ask({ load: utf8.encode(kitText() + "\n" + t) });
-  if (got.ok) good = t;
+const kitHeard = () => sure[kitKey()] ?? rigText(rig, now);
+const pos = () => (where?.step ?? 0) / BAR;
+const play = async (yes) => { if (rolling !== yes) { rolling = false; await ask({ play: yes }); plays++; where = null; rolling = yes; } };
+// Evaluates: the engine changes over on the next bar line, or keeps what it has.
+const load = async (t, kit = kitHeard()) => {
+  const seed = now.seed, got = await ask({ load: utf8.encode(kit + "\n" + t) });
+  if (got.ok && seed === now.seed) {
+    good = t; sure[kitKey()] = kit;
+    coming = { map: read(t), step: rolling ? (Math.floor(pos()) + 1) * BAR : 0 };
+    marks();
+  }
   return got;
 };
 // A song's loudness is measured on its fullest moment, once, before it starts.
@@ -171,8 +186,8 @@ let pending = null;
 async function prepare(me) {
   if (ready === now.seed) return true;
   if (pending?.seed !== now.seed) {
-    const s = now, all = utf8.encode(kitText() + "\n" + s.full);
-    ready = ""; where = null; good = "";
+    const s = now, all = utf8.encode(kitHeard() + "\n" + s.full);
+    ready = ""; where = null; good = ""; heard = read(""); coming = null; rolling = false;
     pending = { seed: s.seed, done: Promise.all([ask({ play: false }), ask({ fresh: true }), ask({ load: all })]).then(([, , got]) => {
       if (pending?.seed === s.seed) { pending = null; if (got.ok) ready = s.seed; }
       return got;
@@ -185,10 +200,10 @@ async function prepare(me) {
 }
 
 // ---- the screen
-function draw(t, at = -1) {
+function draw(t, at = -1, pick) {
   text = t;
   map = read(t);
-  $("view").innerHTML = paint(t, map, at);
+  $("view").innerHTML = paint(t, map, at, pick);
   if ($("text").value !== t) $("text").value = t;
   spots = new Map([...$("view").querySelectorAll("[data-at]")].map((e) => [+e.dataset.at, e]));
   rows = dress("view");
@@ -201,7 +216,21 @@ function draw(t, at = -1) {
       if (c.bottom > p.bottom - 12) pane.scrollTop += c.bottom - p.bottom + 40; else if (c.top < p.top) pane.scrollTop -= p.top - c.top + 40;
     }
   }
+  marks();
   if (where) light();
+}
+// A line that is not what was last evaluated says so.
+function marks() {
+  const had = new Set(good.split("\n")), lines = text.split("\n");
+  [...$("view").children].forEach((e, i) => e.classList.toggle("wait", mode !== "idle" && !!lines[i]?.trim() && !had.has(lines[i])));
+  $("eval").classList.toggle("due", mode === "mine" && text !== good || kitText() !== kitHeard());
+}
+// The key goes down, and what changed flashes: this is when it is evaluated.
+function press() {
+  const all = [...$("view").children], fresh = all.filter((e) => e.classList.contains("wait"));
+  for (const e of fresh.length ? fresh : all) { e.classList.remove("flash"); void e.offsetWidth; e.classList.add("flash"); }
+  $("eval").classList.add("hit");
+  setTimeout(() => $("eval").classList.remove("hit"), 420);
 }
 const colour = (name) => `var(--t-${TRACKS.includes(name) ? name : "air"})`;
 function dress(id) {
@@ -210,7 +239,8 @@ function dress(id) {
 function light() {
   const next = [];
   if (on) for (const t of where.tracks) {
-    if (t.rms < 1e-4) continue;
+    // A line being written lights up once it is evaluated and its bar comes.
+    if (t.rms < 1e-4 || map.blocks[t.name] !== heard.blocks[t.name]) continue;
     for (const [at] of lit(map, t)) {
       const e = spots.get(at);
       if (!e) continue;
@@ -224,7 +254,12 @@ function light() {
 }
 const position = () => Math.max(0, (where?.step ?? 0) / BAR + shift);
 function show(w) {
+  if (!rolling) return;
   where = w;
+  if (coming && w.step >= coming.step) {
+    heard = coming.map; coming = null;
+    setTimeout(() => { if (/^Evaluado\. /.test($("state").textContent)) state("Sonando.", false, false); }, 900);
+  }
   light();
   const loud = Object.fromEntries(w.tracks.map((t) => [t.name, t.rms]));
   for (const e of rows) {
@@ -243,7 +278,11 @@ function seek() {
   const b = $("steps").children[k];
   if (b && mode === "demo") b.style.setProperty("--p", Math.max(0, Math.min(100, 100 * (p - before(k)) / now.steps[k].bars)).toFixed(1) + "%");
 }
-function state(msg, bad) { $("state").textContent = msg; $("state").className = bad ? "bad" : ""; }
+function state(msg, bad, live = true) {
+  if ($("state").textContent === msg) return;
+  $("state").ariaLive = live ? "polite" : "off"; // what the demo says at every bar is not read out
+  $("state").textContent = msg; $("state").className = bad ? "bad" : "";
+}
 function say(head, words) { $("say").replaceChildren(...(head ? [el("b", { textContent: head })] : []), words); }
 function buttons() {
   $("play").textContent = on ? "Pausa" : "Play";
@@ -271,11 +310,11 @@ function listing() {
 // Puts a song on the screen, silent.
 function face(s) {
   run++;
-  now = s; rig = s.rig; k = 0; shift = 0; where = null; good = "";
+  now = s; rig = s.rig; k = 0; shift = 0; where = null; good = ""; heard = read(""); coming = null;
   $("name").textContent = s.title;
   $("info").textContent = `${s.key}   ${s.bpm} bpm   ${time(s)}`;
   $("rig").value = rig;
-  $("steps").style.gridTemplateColumns = s.steps.map((p) => Math.sqrt(p.bars).toFixed(2) + "fr").join(" ");
+  $("steps").style.gridTemplateColumns = s.steps.map((p) => (p.name.length + Math.sqrt(p.bars)).toFixed(2) + "fr").join(" ");
   $("steps").replaceChildren(...s.steps.map((p, i) => el("button", { id: "step-" + i, textContent: p.name, title: p.name, ariaLabel: p.name, onclick: () => start(() => demo(i)) })));
   $("ghost").textContent = s.full + "\n";
   drawKit(); fit();
@@ -284,63 +323,58 @@ function face(s) {
 // ---- the demo
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const alive = async (me) => { while (me === run && !on) await sleep(60); return me === run; };
-// Types what changes from the text on the screen, a couple of seconds at most.
-async function type(to, me) {
-  let a = 0, b = 0;
-  const most = Math.min(text.length, to.length);
-  while (a < most && text[a] === to[a]) a++;
-  while (b < most - a && text.at(-1 - b) === to.at(-1 - b)) b++;
-  // A line put in or taken out reads as that line, not as the end of the one before.
-  while (a > 0 && text[a - 1] !== "\n" && (text.length === a + b || to.length === a + b) && (text.length > to.length ? text : to).at(-1 - b) === text[a - 1]) { a--; b++; }
-  const gone = text.slice(a, text.length - b), fresh = to.slice(a, to.length - b), head = to.slice(0, a), tail = to.slice(to.length - b);
-  const back = Math.max(1, Math.ceil(gone.length / 14)), each = Math.max(1, Math.ceil(fresh.length / 70));
-  for (let i = gone.length - back; i > 0; i -= back) {
-    if (!(await alive(me))) return false;
-    draw(head + gone.slice(0, i) + tail, a + i);
-    await sleep(28);
+const until = async (bar, me) => { while (pos() < bar) { if (!(await alive(me))) return false; await sleep(40); } return me === run; };
+// Writes the next text, silent, by the clock of the audio: it waits in a
+// pause, and a browser that falls behind skips frames instead of the bar.
+async function write(to, me) {
+  const frames = calm ? moves(text, to).slice(-1) : moves(text, to);
+  let due = ctx.currentTime;
+  for (const f of frames) {
+    due += f.ms / 1000;
+    if (due < ctx.currentTime && f !== frames.at(-1)) continue;
+    draw(f.text, f.caret, f.pick);
+    while (ctx.currentTime < due) { if (!(await alive(me))) return false; await sleep(20); }
   }
-  for (let i = 0; i <= fresh.length + each - 1; i += each) {
-    if (!(await alive(me))) return false;
-    const part = fresh.slice(0, i);
-    draw(head + part + tail, a + part.length);
-    await sleep(28);
-  }
-  draw(to);
-  return true;
+  return me === run;
 }
 async function demo(from) {
-  const me = ++run;
-  mode = "demo"; k = from; delete drafts[now.seed];
-  state(ready === now.seed ? "" : "Preparando el tema: mido su volumen…");
-  draw(settled(from)); buttons();
-  say(now.steps[k].name, now.steps[k].say);
-  if (from === 0 && ready === now.seed) { await ask({ play: false }); where = null; }
+  const me = ++run, s = now, bar = 240000 / s.bpm;
+  mode = "demo"; k = from; delete drafts[s.seed];
+  state(ready === s.seed ? "" : "Preparando el tema: mido su volumen…");
+  if (from === 0) await play(false);
+  if (me !== run) return;
+  draw(s.steps[from].texts[0]); buttons();
   if (!(await prepare(me))) return;
-  if (from > 0) { await load(text); await ask({ play: true }); }
-  if (me !== run) return;
-  state("");
-  const pos = () => (where?.step ?? 0) / BAR;
-  for (; me === run && k < now.steps.length; k++) {
-    const part = now.steps[k];
-    say(part.name, part.say);
-    buttons();
-    for (const t of part.texts) if (!(await type(t, me))) return;
-    const got = await load(text);
-    if (me !== run) return;
-    if (!got.ok) return complain(got);
-    // The new text enters on the next bar line; the part counts from there.
-    let start = Math.floor(pos()) + 1;
-    if (k === 0) { where = null; start = 0; await ask({ play: true }); }
-    shift = before(k) - start;
-    // The next line starts being typed a bar and a half early.
-    const until = start + part.bars - (k < now.steps.length - 1 ? 1.5 : 0.05);
-    while (pos() < until) { if (!(await alive(me))) return; await sleep(40); }
+  // One change at a time: written in silence, evaluated just before its
+  // phrase, and left to sound.
+  let at = 0, bars = 0;
+  for (let i = from; i < s.steps.length; i++) {
+    const part = s.steps[i];
+    let into = 0;
+    for (const [j, t] of part.texts.entries()) {
+      if (bars) {
+        const hand = writing(text, t) / bar;
+        if (!(await until(at + bars - REST - hand, me))) return;
+        say(part.name, part.say);
+        state("Escribiendo. Todavía no suena.", false, false);
+        if (!(await write(t, me)) || !(await until(at + bars - 0.4, me))) return;
+      } else say(part.name, part.say);
+      press();
+      const got = await load(t);
+      if (me !== run) return;
+      if (!got.ok) return complain(got);
+      at = rolling ? Math.floor(pos()) + 1 : 0;
+      await play(true);
+      if (me !== run) return;
+      k = i; shift = before(i) + into - at; bars = part.lengths[j]; into += bars;
+      buttons();
+      state(`Evaluado. Entra en el compás ${at + shift + 1}.`, false, false);
+    }
   }
-  if (me !== run) return;
-  k = now.steps.length - 1;
-  const at = list.indexOf(now) + 1;
-  if (at >= list.length) add(compose(newSeed()));
-  open(list[at]);
+  if (!(await until(at + bars - 0.05, me))) return;
+  const next = list.indexOf(s) + 1;
+  if (next >= list.length) add(compose(newSeed()));
+  open(list[next]);
 }
 
 // ---- the songs
@@ -351,7 +385,7 @@ function open(s) {
   const draft = drafts[s.seed];
   if (draft == null) return start(() => demo(0));
   mode = "mine"; draw(draft); mine0(); buttons();
-  start(async () => { if (await prepare(run)) { await mine(); await ask({ play: true }); } });
+  start(async () => { await play(false); await mine(); });
 }
 $("other").onclick = () => { add(compose(newSeed())); open(list.at(-1)); };
 $("go").onsubmit = (e) => {
@@ -377,20 +411,14 @@ function drawKit() {
 // The notes that were sounding, with these sounds.
 async function sounds(msg) {
   drawKit();
-  if (!ctx || !good) return;
-  const got = await load(good);
+  if (!ctx || !good) return marks();
+  const got = await load(good, kitText());
   if (got.ok) state(msg); else complain(got);
 }
 $("rig").replaceChildren(...Object.entries(RIGS).map(([id, r]) => el("option", { value: id, textContent: r.label })));
 $("rig").onchange = () => { rig = $("rig").value; sounds(`${RIGS[rig].label}: las mismas notas con otros sonidos, desde el compás siguiente.`); };
-$("restore").onclick = () => { delete edits[kitKey()]; sounds("Volvió el original."); };
-let soon;
-$("kittext").oninput = () => {
-  edits[kitKey()] = $("kittext").value;
-  drawKit();
-  clearTimeout(soon);
-  soon = setTimeout(() => sounds("Bien: cambió el sonido."), 250);
-};
+$("restore").onclick = () => { delete edits[kitKey()]; delete sure[kitKey()]; sounds("Volvió el original."); };
+$("kittext").oninput = () => { edits[kitKey()] = $("kittext").value; drawKit(); marks(); state(unheard()); };
 const tab = (kitOn) => {
   $("pane-kit").hidden = !kitOn; $("pane-song").hidden = kitOn;
   $("tab-kit").setAttribute("aria-selected", kitOn); $("tab-song").setAttribute("aria-selected", !kitOn);
@@ -412,23 +440,60 @@ function because(e, notes = text) {
   return (line <= above ? `Sonidos, línea ${line}: ` : `Línea ${line - above}: `) + e.msg;
 }
 const complain = (got, notes) => state(got.crash ?? because(got.errors[0], notes).replace(/[.?]?$/, (c) => (c === "?" ? "?" : ".")) + " Mientras, sigue sonando lo anterior.", true);
-const mine0 = () => say("Tocás vos", "Lo que escribas suena en el compás siguiente.");
-let later;
-$("text").oninput = () => {
+const touch = matchMedia("(pointer: coarse)").matches, keyName = /Mac|iP/.test(navigator.platform) ? "Cmd" : "Ctrl";
+document.querySelector("kbd").textContent = keyName + " Enter";
+const unheard = () => touch ? "Sin evaluar. Tocá Evaluar para que suene." : `Sin evaluar. ${keyName}+Enter para que suene.`;
+const mine0 = () => say("Tocás vos", "Escribí tranquilo: el sonido cambia cuando evaluás. Con # adelante, una línea se calla.");
+// The viewer takes over. A line the demo had half written goes back.
+function hands() {
   run++;
-  if (mode !== "mine") { mode = "mine"; mine0(); }
-  draw(drafts[now.seed] = $("text").value);
+  mode = "mine"; mine0();
+  if (rolling && good && text !== good) { const at = $("text").selectionStart; draw(good); $("text").setSelectionRange(at, at); }
+  marks(); buttons();
+}
+$("text").onclick = () => { if (mode === "demo" && rolling) { hands(); state("La demo te espera. Lo que suena sigue sonando."); } };
+$("text").oninput = () => {
+  const t = $("text").value;
+  if (mode !== "mine") { run++; mode = "mine"; mine0(); }
+  draw(drafts[now.seed] = t);
   buttons();
-  clearTimeout(later);
-  later = setTimeout(mine, 250);
+  state(unheard());
 };
+// Notes and sounds as they are on the screen, on the next bar line.
 async function mine() {
-  if (!ctx) return state("Tocá Play para escucharlo.");
   if (!(await prepare(run))) return;
-  const t = text, got = await load(t);
-  if (t !== text || mode !== "mine") return;
-  if (got.ok) { state(on ? "Bien: ya suena o entra en el compás siguiente." : "Tocá Play para escucharlo."); if (on) await ask({ play: true }); }
-  else complain(got);
+  press();
+  const t = text, got = await load(t, kitText());
+  if (mode !== "mine") return;
+  if (!got.ok) return complain(got);
+  const from = rolling ? Math.floor(pos() + shift) + 2 : 1;
+  await play(true);
+  state(t === text ? `Evaluado. Entra en el compás ${from}.` : unheard());
+}
+function evaluate() {
+  if (!on || mode === "idle") return $("play").disabled || (mode === "mine" ? start(mine) : $("play").onclick());
+  if (mode === "mine") return mine();
+  if (kitText() === kitHeard()) return state("Ahora evalúa la demo. Cambiá algo del código y evaluá vos.");
+  press(); sounds("Evaluado: cambió el sonido.");
+}
+$("eval").onclick = evaluate;
+document.onkeydown = (e) => {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+  if (e.key === "Enter") evaluate();
+  else if (e.key === ".") $("play").disabled || $("play").onclick();
+  else if (e.key === "/" && e.target.matches("textarea")) mute(e.target);
+  else return;
+  e.preventDefault();
+};
+// Puts a # in front of the lines picked, or takes it off.
+function mute(box) {
+  const t = box.value, a = t.lastIndexOf("\n", box.selectionStart - 1) + 1, z = t.indexOf("\n", box.selectionEnd), b = z < 0 ? t.length : z;
+  const lines = t.slice(a, b).split("\n"), off = lines.every((l) => isOff(l) || !l.trim());
+  const to = lines.map((l) => (!l.trim() ? l : off ? bare(l) : "# " + l)).join("\n");
+  box.setSelectionRange(a, b);
+  // Typed as the keyboard would, so it can be undone.
+  if (!document.execCommand("insertText", false, to)) { box.setRangeText(to, a, b, "end"); box.oninput(); }
+  if (lines.length > 1) box.setSelectionRange(a, a + to.length);
 }
 async function start(then) {
   $("play").disabled = true;
@@ -447,7 +512,7 @@ async function start(then) {
 }
 $("play").onclick = () => {
   if (on) { on = false; ctx.suspend(); if (where) show(where); return buttons(); }
-  start(mode === "idle" ? () => demo(0) : mode === "mine" && !where ? async () => { await mine(); await ask({ play: true }); } : null);
+  start(mode === "idle" ? () => demo(0) : mode === "mine" && !(rolling && good) ? mine : null);
 };
 $("again").onclick = () => start(() => demo(0));
 $("resume").onclick = () => start(() => demo(k));
@@ -530,20 +595,20 @@ files.then(() => {
   // Everything that takes a while happens before the first click, where the browser lets it.
   start.up = wake();
   start.up.then(() => { if (mode === "idle") prepare(run); }, () => { start.up = ctx = null; });
-  $("play").disabled = false; if (mode === "idle") state("Tocá Play. También podés cambiar el código mientras suena." + (/iP(hone|ad)/.test(navigator.userAgent) ? " Sacá el modo silencio del iPhone." : "")); }, (e) => state("No se pudo bajar el motor: " + e, true));
-globalThis.claude?.hot?.snapshot?.(() => ({ theme, seeds: list.map((s) => s.seed), seed: now.seed, rig, edits, drafts, mine: mode === "mine" }));
+  $("play").disabled = false; if (mode === "idle") state("Tocá Play. Cuando quieras, cambiá el código y evaluá." + (/iP(hone|ad)/.test(navigator.userAgent) ? " Sacá el modo silencio del iPhone." : "")); }, (e) => state("No se pudo bajar el motor: " + e, true));
+globalThis.claude?.hot?.snapshot?.(() => ({ theme, seeds: list.map((s) => s.seed), seed: now.seed, rig, edits, sure, drafts, mine: mode === "mine" }));
 const boot = (d) => {
   let saved = d?.theme;
   try { saved ??= localStorage.getItem("tatum-theme"); } catch {}
   wear(saved);
-  edits = d?.edits ?? {}; drafts = d?.drafts ?? {};
+  edits = d?.edits ?? {}; sure = d?.sure ?? {}; drafts = d?.drafts ?? {};
   for (const s of d?.seeds ?? []) try { list.push(compose(s)); } catch {}
   while (list.length < 7) list.push(compose(newSeed()));
   listing();
   face(list.find((s) => s.seed === d?.seed) ?? list[0]);
   if (d?.rig in RIGS) { rig = $("rig").value = d.rig; drawKit(); }
   if (d?.mine && drafts[now.seed] != null) { mode = "mine"; draw(drafts[now.seed]); mine0(); }
-  else { draw(now.steps[0].texts.at(-1)); say("", "Cada visita arma temas nuevos. Tocá Play y mirá cómo se escribe este."); }
+  else { draw(now.steps[0].texts[0]); say("", "Cada visita arma temas nuevos. Tocá Play y mirá cómo se escribe este."); }
   buttons();
 };
 document.fonts?.ready.then(() => { fit(); });

@@ -17,5 +17,5 @@ wasm-bindgen --target no-modules --out-dir dist/glue "$target/wasm32-unknown-unk
 mv dist/glue/tatum_wasm_bg.wasm dist/tatum.wasm
 cat page/engine.head.js dist/glue/tatum_wasm.js page/engine.tail.js > dist/engine.js
 rm -r dist/glue
-cp page/index.html page/compose.js page/themes.js page/code.js dist/
+cp page/index.html page/moves.js page/compose.js page/themes.js page/code.js dist/
 node rigs.mjs > dist/rigs.js

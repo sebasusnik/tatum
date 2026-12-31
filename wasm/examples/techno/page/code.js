@@ -47,10 +47,11 @@ function lanes(t, from, to) {
   return out;
 }
 
-// { patterns: {name: lanes}, roots: {track: [[text, from, to]]}, backwards }
+// { patterns: {name: lanes}, roots: {track: [[text, from, to]]}, blocks: {track:
+// its text}, backwards }. Of two tracks with a name, the later one plays.
 function read(text) {
   const t = text.replace(/#(?![\d])(?<![A-G]#).*/g, (m) => " ".repeat(m.length));
-  const patterns = {}, roots = {}, backwards = new Set();
+  const patterns = {}, roots = {}, blocks = {}, backwards = new Set();
   for (const m of t.matchAll(/^[ \t]*pattern\s+(\w+)\s*\{/gm)) {
     const open = m.index + m[0].length - 1;
     patterns[m[1]] = lanes(t, open + 1, pastBrace(t, open) - 1);
@@ -58,6 +59,8 @@ function read(text) {
   for (const m of t.matchAll(/^[ \t]*track\s+(\w+)\s*\{/gm)) {
     const open = m.index + m[0].length - 1, end = pastBrace(t, open) - 1;
     roots[m[1]] = [];
+    blocks[m[1]] = text.slice(m.index, end + 1);
+    for (const k in patterns) if (k === `{${m[1]}}` || k.startsWith(`{${m[1]} `)) delete patterns[k];
     if (/\brev\b/.test(t.slice(open, end))) backwards.add(m[1]);
     let i = open + 1, nth = 0;
     while (i < end) {
@@ -79,7 +82,7 @@ function read(text) {
       i++;
     }
   }
-  return { patterns, roots, backwards };
+  return { patterns, roots, blocks, backwards };
 }
 
 // The places of the text that sound for one of the engine's positions.
@@ -104,8 +107,8 @@ const safe = (s) => s.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">"
 // The text as HTML, a block per line, so a line that wraps keeps its number.
 // Each step and root is a span with its place as the key: lighting one is a
 // class on it and not a new page. A line that opens a track carries its name.
-// `caret` is where the demo is typing, if it is.
-function paint(text, song, caret = -1) {
+// `caret` is where the demo is typing and `pick` what it has selected, if so.
+function paint(text, song, caret = -1, pick = []) {
   const places = new Map();
   for (const p of Object.values(song.patterns)) for (const lane of p) for (const [a, b] of lane) places.set(a, b);
   for (const rs of Object.values(song.roots)) for (const [, a, b] of rs) places.set(a, b);
@@ -118,8 +121,12 @@ function paint(text, song, caret = -1) {
     }
     return out + safe(s.slice(at));
   };
-  const plain = (from, to) =>
-    caret >= from && caret <= to ? words(text.slice(from, caret)) + "<u></u>" + words(text.slice(caret, to)) : words(text.slice(from, to));
+  const signs = [[pick[0], "<mark>"], [pick[1], "</mark>"], [caret, "<u></u>"]];
+  const plain = (from, to) => {
+    let out = "";
+    for (const [p, tag] of signs) if (p >= from && p <= to) { out += words(text.slice(from, p)) + tag; from = p; }
+    return out + words(text.slice(from, to));
+  };
   let out = "", at = 0;
   for (const [a, b] of [...places].sort((x, y) => x[0] - y[0])) {
     const step = text.slice(a, b);
