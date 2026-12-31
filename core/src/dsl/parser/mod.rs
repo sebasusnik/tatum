@@ -12,7 +12,7 @@ use alloc::format;
 
 use crate::dsl::ast::*;
 use crate::dsl::error::ParseError;
-use crate::dsl::lexer::{Token, Span};
+use crate::dsl::lexer::{Dots, Token, Span};
 
 mod automation;
 mod blocks;
@@ -28,8 +28,8 @@ pub struct Parser {
     tokens: Vec<Span>,
     pos: usize,
     errors: Vec<ParseError>,
-    /// Where each lone `.` stood in the source: see `tokenize_with_dots`.
-    dots: Vec<(usize, usize)>,
+    /// What the dots of the source said: see `tokenize_with_dots`.
+    dots: Dots,
     /// Where the `reverb` lines last wrote `size=` and `damp=`, and what:
     /// the settings the song plays with, checked against the reverb's 0..1
     /// once every line is read (a later line may write the number again).
@@ -49,7 +49,7 @@ impl Parser {
             tokens,
             pos: 0,
             errors: Vec::new(),
-            dots: Vec::new(),
+            dots: Dots::default(),
             reverb_ranged: [None, None],
             reserved_names: Vec::new(),
             inline: Vec::new(),
@@ -58,7 +58,7 @@ impl Parser {
     }
 
     /// The same parser, told where the dots were.
-    pub fn with_dots(mut self, dots: Vec<(usize, usize)>) -> Self {
+    pub fn with_dots(mut self, dots: Dots) -> Self {
         self.dots = dots;
         self
     }
@@ -67,7 +67,14 @@ impl Parser {
     /// `b` of `a.b`.
     fn after_a_dot(&self) -> bool {
         let s = self.span();
-        s.col > 1 && self.dots.contains(&(s.line, s.col - 1))
+        s.col > 1 && self.dots.lone.contains(&(s.line, s.col - 1))
+    }
+
+    /// How many digits the number about to be read has after its point.
+    fn decimals(&self) -> usize {
+        let s = self.span();
+        let at = self.dots.decimals.binary_search_by_key(&(s.line, s.col), |d| (d.0, d.1));
+        at.map_or(1, |i| self.dots.decimals[i].2)
     }
 
     // ── Helpers ──
@@ -317,6 +324,10 @@ impl Parser {
                     col: c,
                     message: String::from("expected a count 1..256 after '*'"),
                 });
+                // `*0`: the 0 is the count, not a degree after it.
+                if matches!(self.peek(), Token::Number(_)) {
+                    self.advance();
+                }
                 1
             }
         }
@@ -565,6 +576,7 @@ fn describe_token(t: &Token) -> String {
         Token::Number(n) => format!("number {}", n),
         Token::Quantity(n, u) => format!("'{}{}'", n, u),
         Token::Note(n) => format!("note {}", n),
+        Token::Size(s) => format!("`'{}`", s),
         Token::DrumHit => String::from("'x'"),
         Token::DrumAccent => String::from("'X'"),
         Token::DrumGhost(_) => String::from("'o'"),

@@ -111,7 +111,7 @@ fn note_span_hz(song: &Song, pattern: &str) -> Option<(f32, f32, String)> {
     let mut hi: Option<(u8, String)> = None;
     let mut lo: Option<u8> = None;
     let mut consider = |n: &NoteRef| {
-        if matches!(n, NoteRef::Absolute(_) | NoteRef::Degree(..) | NoteRef::Midi(_)) {
+        if matches!(n, NoteRef::Absolute(_) | NoteRef::Degree(..) | NoteRef::Over { .. } | NoteRef::Midi(_)) {
             let midi = super::compiler::resolve_note(n, &intervals, root);
             let name = match n {
                 NoteRef::Absolute(s) => s.clone(),

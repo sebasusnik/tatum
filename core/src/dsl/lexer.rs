@@ -43,7 +43,9 @@ pub enum Token {
     /// parameter it belongs to, because the same number means different things
     /// on a cutoff and on a gain.
     Quantity(f32, String),
-    Note(String),    // A1, C#4, G0
+    Note(String), // A1, C#4, G0
+    /// `'9` after a degree: the chord on it. The word as written, `9`, `m9`.
+    Size(String),
     DrumHit,         // x  (normal velocity 0.8)
     DrumAccent,      // X  (accent velocity 1.0)
     DrumGhost(char), // o or g  (ghost note velocity 0.35)
@@ -92,12 +94,23 @@ pub fn tokenize(source: &str) -> Vec<Span> {
     tokenize_with_dots(source).0
 }
 
-/// The tokens, and where each lone `.` stood (line, column). A dot joins the
-/// parts of a name and makes no token, so `a.b` and `a b` read the same; an
-/// instrument's chain looks here to tell `f.gain`, a port that does not
-/// exist, from `f` followed by a `gain` node.
-pub fn tokenize_with_dots(source: &str) -> (Vec<Span>, Vec<(usize, usize)>) {
-    let mut dots = Vec::new();
+/// What the dots of the source said and the tokens do not.
+#[derive(Debug, Clone, Default)]
+pub struct Dots {
+    /// Where each lone `.` stood (line, column). A dot joins the parts of a
+    /// name and makes no token, so `a.b` and `a b` read the same; an
+    /// instrument's chain looks here to tell `f.gain`, a port that does not
+    /// exist, from `f` followed by a `gain` node.
+    pub lone: Vec<(usize, usize)>,
+    /// Each number with other than one digit after its point: line, column
+    /// and how many. As numbers `1.1` and `1.10` are one, and as degrees of
+    /// the scale they are not. In the order of the source.
+    pub decimals: Vec<(usize, usize, usize)>,
+}
+
+/// The tokens, and what the dots said.
+pub fn tokenize_with_dots(source: &str) -> (Vec<Span>, Dots) {
+    let mut dots = Dots::default();
     let mut tokens = Vec::new();
     let mut line = 1usize;
     let mut col = 1usize;
@@ -277,6 +290,10 @@ pub fn tokenize_with_dots(source: &str) -> (Vec<Span>, Vec<(usize, usize)>) {
             }
             let suffix: String = chars[suffix_start..i].iter().collect::<String>().to_ascii_lowercase();
             if let Ok(n) = s.parse::<f32>() {
+                let decimals = s.split_once('.').map_or(0, |(_, d)| d.len());
+                if decimals != 1 {
+                    dots.decimals.push((line, start_col, decimals));
+                }
                 let token = if suffix.is_empty() { Token::Number(n) } else { Token::Quantity(n, suffix) };
                 tokens.push(Span { token, line, col: start_col });
             }
@@ -366,9 +383,21 @@ pub fn tokenize_with_dots(source: &str) -> (Vec<Span>, Vec<(usize, usize)>) {
             continue;
         }
 
+        if ch == '\'' {
+            let start = i + 1;
+            i = start;
+            while i < len && chars[i].is_ascii_alphanumeric() {
+                i += 1;
+            }
+            let word = chars[start..i].iter().collect();
+            tokens.push(Span { token: Token::Size(word), line, col: start_col });
+            col += i + 1 - start;
+            continue;
+        }
+
         // Unknown character — skip
         if ch == '.' {
-            dots.push((line, col));
+            dots.lone.push((line, col));
         }
         i += 1;
         col += 1;
