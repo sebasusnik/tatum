@@ -319,7 +319,8 @@ pattern is compiled ahead, and the audio thread only reads steps. A `play`
 line without these words compiles exactly as it always has.
 
 In a scene, a track's `play` line carries its own words; a scene that says
-`play x` plays `x` as written. `--tui` shows each track's words under its
+`play x` plays `x` as written, and one that says no `play` plays the top-level
+line, words and all. `--tui` shows each track's words under its
 name, lit on the loops they change, and its keys write them into the file
 (`?` lists them; see [TUI.md](TUI.md)).
 
@@ -869,8 +870,34 @@ arrange { intro x4  drop x8  outro x2 }
 
 A scene reconfigures existing tracks by name, in any order; a track not declared at
 top level is a compile error, and so is an unknown override. Tracks the scene does not
-mention are silent for its duration. `auto` runs over the scene's whole length in the
+mention are silent for its duration. What a track leaves out, it takes from the top level:
+`track drums { }` is the track exactly as it stands there, and `track bass { level 0.4 }`
+is that with another level. A `play` of its own comes with its own transforms. `auto` runs over the scene's whole length in the
 arrangement and its targets are validated: the module and parameter must exist.
+
+### A scene that starts from another
+
+`extends` starts a scene from the tracks of one written above it. The scene then says only
+what changes, with the rule a redefinition follows:
+
+```
+scene verse {
+    track drums { }                      # as at the top level
+    track bass  { level 0.5 }
+    track pad   { }
+}
+scene drop {
+    extends verse                        # drums, bass and pad, as the verse has them
+    track drums { play busy }            # another pattern, everything else the same
+    track lead  { }                      # one more track
+    track pad   { level 0 }              # and one that sits this scene out
+}
+scene outro extends drop { track lead { level 0 } }    # the same, on the scene's own line
+```
+
+Only the tracks come along. The parent's `auto` lanes, `tempo` and overrides are its own: a
+lane runs over the length of the scene it was written in. The parent has to stand above the
+scene that extends it; a name that is not there is an error.
 
 ### A lane on an argument of a node
 

@@ -601,6 +601,19 @@ pub struct TrackDef {
     pub choke: Option<String>,
 }
 
+impl TrackDef {
+    /// Take what `from` plays, if this definition says nothing about it. What
+    /// a line plays and what is done to it go together: a `play` of its own
+    /// brings its own transforms, and none means none.
+    pub fn inherit_play(&mut self, from: &TrackDef) {
+        if self.play.is_empty() {
+            self.play = from.play.clone();
+            self.play_also = from.play_also.clone();
+            self.transforms = from.transforms.clone();
+        }
+    }
+}
+
 /// A change made to a pattern on the `play` line. Each works on the
 /// pattern's events -- a note and its ties, a chord, a hit -- so a tied note
 /// is never cut in two. See `docs/DSL.md`, "Transforming a pattern".
@@ -722,6 +735,9 @@ pub struct AutomationDef {
 #[derive(Debug, Clone, PartialEq)]
 pub struct SceneDef {
     pub name: String,
+    /// The scene this one starts from. Its tracks are already in `tracks`,
+    /// merged with this scene's own: the parser does it, so everything that
+    /// reads a scene reads it whole.
     pub extends: Option<String>,
     pub tempo: Option<f32>,
     pub overrides: Vec<Override>,

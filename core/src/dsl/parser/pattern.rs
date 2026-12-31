@@ -47,7 +47,7 @@ impl Parser {
         self.pos = saved_pos;
 
         if is_scene {
-            self.parse_scene_body(name, &mut song.scenes);
+            self.parse_scene_body(name, None, &mut song.scenes);
         } else {
             self.parse_pattern_body(name, &mut song.patterns);
         }

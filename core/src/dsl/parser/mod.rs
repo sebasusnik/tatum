@@ -20,6 +20,7 @@ mod globals;
 mod instrument;
 mod module;
 mod pattern;
+mod resolve;
 mod track;
 
 /// Recursive descent parser for .synth files.
@@ -540,11 +541,11 @@ impl Parser {
             }
         }
 
-        if self.errors.is_empty() {
-            Ok(song)
-        } else {
-            Err(self.errors)
+        if !self.errors.is_empty() {
+            return Err(self.errors);
         }
+        resolve::inherit_in_scenes(&mut song);
+        Ok(song)
     }
 }
 

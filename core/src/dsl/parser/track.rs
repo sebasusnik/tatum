@@ -20,14 +20,13 @@ impl Parser {
     /// wants to move one fader has to restate the track's whole chain -- and
     /// then it owns that chain, so a later fix to the rig never reaches it.
     /// `play`, `using` and the `out >` chain read as unset when absent.
-    fn merge_track(old: &TrackDef, new: TrackDef) -> TrackDef {
+    fn merge_track(old: &TrackDef, mut new: TrackDef) -> TrackDef {
+        new.inherit_play(old);
         TrackDef {
             name: new.name,
-            // What a line plays and what is done to it go together: a new
-            // `play` brings its own transforms, and none means none.
-            play_also: if new.play.is_empty() { old.play_also.clone() } else { new.play_also },
-            transforms: if new.play.is_empty() { old.transforms.clone() } else { new.transforms },
-            play: if new.play.is_empty() { old.play.clone() } else { new.play },
+            play: new.play,
+            play_also: new.play_also,
+            transforms: new.transforms,
             using_instrument: if new.using_instrument.is_empty() {
                 old.using_instrument.clone()
             } else {
@@ -325,6 +324,11 @@ impl Parser {
         }
 
         self.expect(&Token::RBrace);
+        Self::define_track(tracks, track);
+    }
+
+    /// Put a track in a list of them, on top of one of the same name.
+    pub(super) fn define_track(tracks: &mut Vec<TrackDef>, track: TrackDef) {
         // A later definition of the same name REPLACES the earlier one, in
         // place. In place matters: the order of these lists is the order the
         // engine builds and mixes them, and a live swap inherits state by

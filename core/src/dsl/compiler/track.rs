@@ -30,6 +30,14 @@ pub(super) fn compile_track(
     defaults: Option<&CompiledTrack>,
     samples_per_bar: f32,
 ) -> Result<CompiledTrack, CompileError> {
+    // Left out here and wherever it could have come from.
+    for (missing, word, like) in
+        [(track.using_instrument.is_empty(), "using", "using lead"), (track.play.is_empty(), "play", "play riff")]
+    {
+        if missing {
+            return Err(CompileError::new(format!("track '{}': has no `{}`, like `{}`", track.name, word, like)));
+        }
+    }
     let instrument_idx = inst_names.iter().position(|n| n == &track.using_instrument).ok_or_else(|| CompileError {
         line: 0,
         message: format!("track '{}': unknown instrument '{}'", track.name, track.using_instrument),

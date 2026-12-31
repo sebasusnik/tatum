@@ -1331,13 +1331,76 @@ impl Parser {
             Some(n) => n,
             None => return,
         };
+        // `scene drop extends verse {` says the same as `extends verse` inside.
+        let extends = if matches!(self.peek(), Token::Extends) { self.parse_extends(&name, None) } else { None };
         if !self.expect(&Token::LBrace) {
             return;
         }
-        self.parse_scene_body(name, scenes);
+        self.parse_scene_body(name, extends, scenes);
     }
 
-    pub(super) fn parse_scene_body(&mut self, name: String, scenes: &mut Vec<SceneDef>) {
+    /// `extends verse`: the scene's name after it, and where it was written.
+    fn parse_extends(&mut self, scene: &str, already: Option<&(String, ParseError)>) -> Option<(String, ParseError)> {
+        let (line, col) = (self.span().line, self.span().col);
+        self.advance();
+        let parent = self.expect_ident()?;
+        if let Some((first, _)) = already {
+            self.errors.push(ParseError {
+                line,
+                col,
+                message: format!(
+                    "scene '{}': already extends '{}'; a scene extends one other, and that one may extend another",
+                    scene, first
+                ),
+            });
+            return None;
+        }
+        let message = format!("scene '{}': extends '{}'", scene, parent);
+        Some((parent, ParseError { line, col, message }))
+    }
+
+    /// The scene's tracks on top of its parent's: the parent's in their order,
+    /// each with what this scene says about it, then the ones only this scene
+    /// has. The same rule as a track defined twice, one level up. Its lanes,
+    /// tempo and overrides stay the parent's own: a lane runs over the length
+    /// of the scene it was written for.
+    ///
+    /// The parent has to be written above. That rules out two scenes that
+    /// extend each other, and it is how a track and its redefinition read too.
+    fn extend_scene(&mut self, scene: &mut SceneDef, at: ParseError, scenes: &[SceneDef]) {
+        let Some(parent) = scene.extends.clone() else { return };
+        let Some(from) = scenes.iter().find(|s| s.name == parent) else {
+            let below = scene.name != parent
+                && self.tokens[self.pos.min(self.tokens.len())..].windows(2).any(|w| {
+                    matches!(w[0].token, Token::Scene) && matches!(&w[1].token, Token::Ident(n) if *n == parent)
+                });
+            let why = if below {
+                String::from("which is written further down; put that scene above this one")
+            } else if scene.name == parent {
+                String::from("which is itself")
+            } else {
+                let known: Vec<&str> = scenes.iter().map(|s| s.name.as_str()).collect();
+                match crate::dsl::compiler::reach::closest(&parent, &known) {
+                    Some(near) => format!("but there is no scene of that name above it. Did you mean '{}'?", near),
+                    None => String::from("but there is no scene of that name above it"),
+                }
+            };
+            self.errors.push(ParseError { message: format!("{}, {}", at.message, why), ..at });
+            return;
+        };
+        let own = core::mem::replace(&mut scene.tracks, from.tracks.clone());
+        for track in own {
+            Self::define_track(&mut scene.tracks, track);
+        }
+    }
+
+    /// `extends` is the parent the header named, if it named one.
+    pub(super) fn parse_scene_body(
+        &mut self,
+        name: String,
+        mut extends: Option<(String, ParseError)>,
+        scenes: &mut Vec<SceneDef>,
+    ) {
         let mut scene = SceneDef {
             name,
             extends: None,
@@ -1355,10 +1418,8 @@ impl Parser {
 
             match self.peek().clone() {
                 Token::Extends => {
-                    self.advance();
-                    if let Some(parent) = self.expect_ident() {
-                        scene.extends = Some(parent);
-                    }
+                    let parent = self.parse_extends(&scene.name, extends.as_ref());
+                    extends = extends.or(parent);
                 }
                 Token::Tempo => {
                     self.advance();
@@ -1403,6 +1464,10 @@ impl Parser {
         }
 
         self.expect(&Token::RBrace);
+        if let Some((parent, at)) = extends {
+            scene.extends = Some(parent);
+            self.extend_scene(&mut scene, at, scenes);
+        }
         scenes.push(scene);
     }
 }
