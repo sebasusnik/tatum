@@ -364,5 +364,5 @@ function compose(seed) {
   });
   for (const s of steps) s.bars = s.lengths.reduce((a, b) => a + b, 0);
 
-  return { seed, rig, tonic, vowels, title: `${rig} ${seed}`, key: DO[tonic] + " menor", bpm, bars: steps.reduce((n, s) => n + s.bars, 0), full, steps };
+  return { seed, rig, tonic, vowels, chords: chordsOn, title: `${rig} ${seed}`, key: DO[tonic] + " menor", bpm, bars: steps.reduce((n, s) => n + s.bars, 0), full, steps };
 }

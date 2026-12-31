@@ -6,8 +6,8 @@ import vm from "node:vm";
 
 const read = (name) => fs.readFileSync(new URL("dist/" + name, import.meta.url));
 const scope = vm.createContext({ console, WebAssembly, Uint8Array, Float32Array, JSON, Math });
-const { Engine, compose, rigText, RIGS, moves, writing, readText, lit } = vm.runInContext(
-  read("engine.js") + "\n" + read("rigs.js") + "\n" + read("code.js") + "\n" + read("moves.js") + "\n" + read("compose.js") + "\n;({ Engine, compose, rigText, RIGS, moves, writing, readText: read, lit })", scope);
+const { library, figures, toOrders, toSynth, drawn, Engine, compose, rigText, RIGS, moves, writing, readText, lit } = vm.runInContext(
+  read("engine.js") + "\n" + read("rigs.js") + "\n" + read("code.js") + "\n" + read("moves.js") + "\n" + read("compose.js") + "\n" + read("orders.js") + "\n;({ library, figures, toOrders, toSynth, drawn, Engine, compose, rigText, RIGS, moves, writing, readText: read, lit })", scope);
 const wasm = read("tatum.wasm"), encoder = new TextEncoder();
 const load = (engine, song, text, rig = song.rig) => engine.load(encoder.encode(rigText(rig, song) + "\n" + text), RIGS[rig].gain);
 const songs = Array.from({ length: 200 }, (_, i) => compose(((i * 40503 + 17) % 65536).toString(16)));
@@ -115,4 +115,43 @@ test("a chord written twice lights up in its turn", () => {
   }
   const at = [...text.slice(text.indexOf(" on ")).matchAll(/[GC]m9/g)].map((m) => text.indexOf(" on ") + m.index);
   assert.deepEqual(chords, [...at, at[0]]);
+});
+
+const inOrders = (s, text, figs) => { const got = toSynth(toOrders(text, s, figs), figs); assert.ok(!got.error, `${s.title}: ${got.error}`); return library(figs) + "\n" + got.text; };
+
+test("every text of 200 songs can be said in orders, and compiles", () => {
+  const engine = new Engine(wasm);
+  for (const s of songs) {
+    const figs = figures(s), all = s.steps.flatMap((x) => x.texts), said = toOrders(all.join("\n"), s, figs);
+    assert.ok(!/undefined|\{|\bauto\b|\btrack\b/.test(said), said);
+    for (const text of new Set(all)) {
+      const got = load(engine, s, inOrders(s, text, figs));
+      assert.ok(got.ok, `${s.title}: ${JSON.stringify(got)}\n${toOrders(text, s, figs)}`);
+    }
+  }
+});
+
+for (const s of perRig) test(`${s.rig} in orders plays the same samples`, () => {
+  const figs = figures(s), left = new Float32Array(128), right = new Float32Array(128);
+  const render = (say) => {
+    const engine = new Engine(wasm), out = [];
+    s.steps.flatMap((x) => x.texts).filter((_, i, all) => i % 3 === 0 || i === all.length - 1).forEach((t, i) => {
+      assert.ok(load(engine, s, say(t)).ok);
+      if (!i) engine.play(true);
+      for (let b = 0; b < 800; b++) { engine.fill(left, right); out.push(left[b % 128], right[b % 128], left[127]); }
+    });
+    return out;
+  };
+  assert.deepEqual(render((t) => inOrders(s, t, figs)), render((t) => t));
+});
+
+test("an order that cannot be is said with its line, and what is drawn has as many steps as what plays", () => {
+  const s = perRig[0], figs = figures(s);
+  assert.match(toSynth("tempo 120\nhats nope", figs).error, /no tiene la figura nope/);
+  assert.equal(toSynth("tempo 120\nhats nope", figs).line, 2);
+  assert.match(toSynth("tempo 120\nbass " + Object.keys(figs.all.bass)[0], figs).error, /qué notas/);
+  assert.equal(drawn("kick: X(4,16)").map((x) => (x.v ? "X" : "-")).join(""), "X---X---X---X---");
+  assert.equal(drawn("snare: x(2,16,4)").map((x) => (x.v ? "x" : "-")).join(""), "----x-------x---");
+  for (const x of songs) for (const [who, set] of Object.entries(figures(x).all)) for (const [name, body] of Object.entries(set))
+    assert.ok(drawn(body).length % (who === "lead" ? 1 : 16) === 0 && drawn(body).some((y) => y.v > 0), `${x.title} ${who} ${name}: ${body}`);
 });

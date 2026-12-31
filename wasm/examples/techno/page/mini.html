@@ -1,0 +1,424 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8">
+<title>Techno en órdenes</title>
+<meta name="claude:search" content="A minimal live coding page for tatum, a language for writing music as text. A techno track is written in short orders, one instrument a line, and each line draws its own rhythm beside it: hollow while it is only written, solid once it is evaluated and sounds. The page plays by itself, and anyone can take over by typing or by picking words. A plain relative of Strudel and TidalCycles.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#161618);--ink:light-dark(#131315,#ededf0);--soft:light-dark(#66666c,#a0a0a8);--line:light-dark(#d9d9de,#36363c);--hot:light-dark(#d9330f,#ff7350);--on:light-dark(#fff,#161618);--row:46px;--mono:"IBM Plex Mono",Menlo,Consolas,monospace}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0;border-radius:0}[hidden]{display:none!important}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 var(--mono);display:grid;grid-template-rows:auto minmax(0,1fr) auto;overflow-x:clip}
+header,footer,#sheet{width:100%;max-width:1040px;margin:0 auto;padding-inline:max(20px,env(safe-area-inset-left))}
+header{display:flex;align-items:baseline;gap:4px 20px;padding-block:18px 10px;flex-wrap:wrap}
+h1{font:600 16px/1.5 var(--mono);margin:0}#at{color:var(--soft);font-variant-numeric:tabular-nums;flex:1}
+button{font:400 16px/1 var(--mono);color:var(--ink);background:none;border:1px solid var(--line);min-height:44px;padding:0 14px;cursor:pointer;white-space:nowrap}
+button:hover{border-color:var(--ink)}button:disabled{color:var(--soft);cursor:default}
+header button{border:0;padding:0;min-height:32px;color:var(--soft);text-decoration:underline;text-underline-offset:4px;text-decoration-color:var(--line)}header button:hover{color:var(--ink)}
+:focus-visible{outline:2px solid var(--hot);outline-offset:2px}
+#page{overflow:auto;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
+#sheet{display:grid;min-height:100%;align-content:start;padding-block:8px 20px}
+#view,#text{grid-area:1/1;width:54%;margin:0;padding:0;border:0;font:21px/var(--row) var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;letter-spacing:0}
+#text{height:100%;min-height:calc(var(--row)*3);resize:none;background:none;color:transparent;caret-color:var(--hot);outline:0!important;overflow:hidden;z-index:1}
+#text::selection{background:color-mix(in srgb,var(--hot) 28%,transparent)}
+#view{pointer-events:none}#view div{position:relative;min-height:var(--row)}
+#view b{font-weight:600}#view i{font-style:normal;color:var(--soft)}#view .off{color:var(--soft);opacity:.75}
+#view .wait{color:var(--hot)}#view .wait i{color:inherit}
+#view mark{background:color-mix(in srgb,var(--hot) 28%,transparent);color:inherit}
+#view u{border-left:.55em solid var(--hot);margin-right:-.55em;text-decoration:none}
+#view .here::before{content:"";position:absolute;left:-14px;top:12px;bottom:12px;width:3px;background:var(--ink)}
+/* The rhythm of a line: hollow while it is only written, solid when it sounds. */
+.steps{position:absolute;left:calc(100% + 24px);width:calc(100%*46/54 - 24px);bottom:8px;height:calc(var(--row) - 16px);display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:2px}
+.steps s{position:relative;border-bottom:1px solid var(--line)}.steps s:nth-child(4n+1):not(:first-child){margin-left:4px}
+.steps s::after{content:"";position:absolute;inset:auto 0 0;height:var(--h,0);bottom:var(--y,0);background:var(--ink);border:0 solid var(--hot)}
+.wait .steps s::after{background:none;border-width:1.5px}.wait .steps s:not([style])::after{border:0}
+.steps .on{border-color:var(--hot)}.steps .on::after{background:var(--hot)!important}
+footer{padding-block:12px max(16px,env(safe-area-inset-bottom));border-top:1px solid var(--line)}
+#say{margin:0 0 10px;min-height:3em;max-width:72ch}#say.bad{color:var(--hot)}#say b{font-weight:600}
+#words{display:flex;gap:6px;overflow-x:auto;margin-bottom:12px;scrollbar-width:none;padding:3px;margin-inline:-3px}
+#words button{flex:none;padding:0 11px}#words [aria-pressed=true]{background:var(--ink);color:var(--on);border-color:var(--ink)}#words hr{flex:none;width:1px;border:0;background:var(--line);margin:8px 4px}
+#keys{display:flex;gap:8px;flex-wrap:wrap}#keys button{min-height:52px;font-weight:600}
+#play{min-width:112px}#eval{flex:1;display:flex;align-items:center;justify-content:center;gap:14px;border-color:var(--ink)}
+#eval.due{background:var(--hot);border-color:var(--hot);color:var(--on)}#eval.hit,#eval.due:active{background:var(--ink);border-color:var(--ink);color:var(--on)}
+#eval kbd{font:400 14px/1 var(--mono);opacity:.75}#beats{display:flex;gap:4px}#beats s{width:9px;height:9px;border:1px solid;opacity:.45}#beats .on{background:currentColor;opacity:1}
+#resume{order:3}
+@media(pointer:coarse){kbd{display:none}}
+/* Every line is as tall as any other, so a tap falls on the line it is on. */
+@media(max-width:760px){:root{--row:54px}
+#view,#text{width:100%;font-size:17px}.steps{left:0;width:100%;height:14px;bottom:2px}#say{font-size:15px}
+#keys button{padding:0 10px}#play{min-width:92px}#resume{flex:1 0 100%;order:-1;min-height:44px!important}
+header{padding-block:12px 4px;gap:4px 14px;font-size:15px}header h1,header button{font-size:15px}.wide{display:none}}
+@media(prefers-reduced-motion:no-preference){.steps s::after{transition:background-color .3s}.steps .on::after{transition:none}}
+</style></head><body>
+<header><h1 id="name"></h1><span id="at" aria-hidden="true"></span><button id="copy">Copiar<span class="wide"> .synth</span></button><button id="other">Otro tema</button></header>
+<main id="page"><div id="sheet"><div id="view" aria-hidden="true"></div><textarea id="text" aria-label="El tema, en órdenes" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off"></textarea></div></main>
+<footer><p id="say" role="status">Cargando el motor…</p><div id="words" role="group" aria-label="Palabras para esta línea" hidden></div>
+<div id="keys"><button id="play" disabled>Play</button><button id="eval" aria-keyshortcuts="Control+Enter Meta+Enter"><span id="when">Evaluar</span><span id="beats" aria-hidden="true"><s></s><s></s><s></s><s></s></span><kbd></kbd></button><button id="resume" hidden>Seguir la demo</button></div></footer>
+<script src="moves.js"></script><script src="rigs.js"></script><script src="code.js"></script><script src="compose.js"></script><script src="orders.js"></script>
+<script>
+{
+const $ = (id) => document.getElementById(id);
+const el = (tag, props, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+const BAR = 16, calm = matchMedia("(prefers-reduced-motion: reduce)").matches, touch = matchMedia("(pointer: coarse)").matches, small = matchMedia("(max-width: 760px)").matches; // there is no room there for an empty line
+const cmd = /Mac|iP/.test(navigator.platform) ? "Cmd" : "Ctrl";
+document.querySelector("kbd").textContent = cmd + " Enter";
+let now, figs, parts = []; // the song, its figures, and its texts in orders
+let text = "", good = "", mode = "idle", on = false, rolling = false, run = 0, k = 0, shift = 0;
+let where = null, coming = null; // coming: { good, step }, evaluated and waiting for its bar line
+let heard = ""; // the text that sounds
+
+// ---- the engine, in a worklet, or in the page where a worklet is refused
+let ctx, send, ids = 0, plays = 0, warm = Promise.resolve();
+const waiting = new Map(), utf8 = new TextEncoder(), sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const hear = (m) => {
+  if (m.fell) say(`El motor se cayó y volvió a arrancar solo. (${m.fell})`, true);
+  if (m.where) { const p = plays; return setTimeout(() => p === plays && show(m.where), 1000 * (ctx.outputLatency || 0)); }
+  waiting.get(m.id)?.(m.result);
+  waiting.delete(m.id);
+};
+const ask = (m) => new Promise((done) => { m.id = ++ids; waiting.set(m.id, done); send(m); });
+const files = Promise.all([fetch("engine.js").then((r) => r.text()), fetch("tatum.wasm").then((r) => r.arrayBuffer())]);
+async function wake() {
+  ctx = new AudioContext({ sampleRate: 44100, latencyHint: "playback" });
+  const [js, wasm] = await files;
+  let node;
+  try {
+    await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([js], { type: "text/javascript" }))).catch(() => ctx.audioWorklet.addModule("engine.js"));
+    node = new AudioWorkletNode(ctx, "tatum", { numberOfInputs: 0, outputChannelCount: [2] });
+    node.port.onmessage = (e) => hear(e.data);
+    send = (m) => node.port.postMessage(m);
+    const up = await ask({ wasm });
+    if (!up.ok) throw new Error(up.crash);
+  } catch (e) {
+    console.warn("sin AudioWorklet, el motor va en la página:", e);
+    if (typeof Engine === "undefined") await new Promise((ok, no) => { const s = el("script", { src: "engine.js", onload: ok, onerror: no }); document.head.append(s); });
+    const here = new Engine(wasm);
+    node = ctx.createScriptProcessor(2048, 0, 2);
+    node.onaudioprocess = ({ outputBuffer: b }) => { here.fill(b.getChannelData(0), b.getChannelData(1)); hear(here.news()); };
+    send = (m) => { const a = here.answer(m); queueMicrotask(() => hear(a)); };
+  }
+  node.connect(ctx.destination);
+  globalThis.keepNode = node; // a ScriptProcessor nobody holds may stop
+}
+const above = () => rigText(now.rig, now) + "\n" + library(figs) + "\n";
+const pos = () => (where?.step ?? 0) / BAR;
+const play = async (yes) => { await warm; if (rolling !== yes) { rolling = false; await ask({ play: yes }); plays++; where = null; rolling = yes; } };
+const post = (dsl) => ask({ load: utf8.encode(above() + dsl), gain: RIGS[now.rig].gain });
+// Evaluates: { ok } and it enters on the next bar line, or { why }.
+async function load(t) {
+  await warm;
+  const s = now, dsl = toSynth(t, figs);
+  if (dsl.error) return { why: `Línea ${dsl.line}: ${dsl.error}` };
+  const got = await post(dsl.text);
+  if (got.ok) { if (s === now) { good = t; coming = { good: t, step: rolling ? (Math.floor(pos()) + 1) * BAR : 0 }; marks(); } return got; }
+  if (got.crash) return { crash: true, why: `El motor se cayó con este cambio y volvió a arrancar. (${got.crash})` };
+  const e = got.errors[0], line = e.line - above().split("\n").length + 1;
+  return { why: (line > 0 ? `Línea ${line}: ` : "") + e.msg + "." };
+}
+// A browser's first seconds with the engine are its slowest: they go by unheard.
+async function warmUp() {
+  await post(toSynth(parts[0].texts[0], figs).text); await ask({ play: true });
+  for (let i = 0; i < 24 && mode === "idle"; i++) await ask({ skip: 30 });
+  await ask({ play: false });
+}
+
+// ---- the sheet
+const TRACKS = ["kick", "hats", "open", "clap", "perc", "bass", "stab", "lead", "air"];
+let strips = []; // one per line that plays: { who, items, turns, cells, bar }
+const esc = (s) => s.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]);
+function draw(t, caret = -1, pick = []) {
+  text = t;
+  if ($("text").value !== t) $("text").value = t;
+  let from = 0;
+  $("view").innerHTML = t.split("\n").map((l) => {
+    const signs = [[pick[0], "<mark>"], [pick[1], "</mark>"], [caret, "<u></u>"]].map(([p, tag]) => [p - from, tag]).filter(([p]) => p >= 0 && p <= l.length);
+    from += l.length + 1;
+    const first = /^\s*\w+/.exec(l)?.[0].length ?? 0, dim = isOff(l) ? l.length : first, cuts = [0, first, dim, l.length, ...signs.map((x) => x[0])].sort((a, b) => a - b);
+    // The instrument, then the figure, then what is only detail.
+    const detail = /^\s*\w+\s+\S+(?:\s+\+\s+\S+)*/.exec(l)?.[0].length ?? l.length, all = [...new Set([...cuts, detail])].sort((a, b) => a - b);
+    let out = "";
+    all.forEach((a, i) => {
+      for (const [p, tag] of signs) if (p === a) out += tag;
+      const piece = esc(l.slice(a, all[i + 1] ?? a));
+      if (piece) out += isOff(l) ? piece : a < first ? `<b>${piece}</b>` : a >= detail ? `<i>${piece}</i>` : piece;
+    });
+    return `<div${isOff(l) ? " class=off" : ""}>${out || "<br>"}</div>`;
+  }).join("");
+  strips = [];
+  let chords = [];
+  t.split("\n").forEach((l, i) => {
+    if (/^\s*chords\s/.test(l)) chords = l.trim().split(/\s+/).slice(1);
+    const o = !isOff(l) && parse(l, figs);
+    if (!o || o.items.some((x) => !x.body)) return;
+    // The later of two lines of one instrument is the one that plays.
+    strips.filter((s) => s.who === o.who).forEach((s) => { s.box.remove(); strips.splice(strips.indexOf(s), 1); });
+    const box = el("span", { className: "steps" });
+    $("view").children[i].append(box);
+    const s = { who: o.who, line: l, box, bar: -1, back: /\brev\b/.test(o.rest), some: /\b(every|sometimes|iter)\b/.test(o.rest),
+      // A figure with a `_` takes a loop for each of its notes.
+      items: o.items.map((x) => ({ steps: shaped(drawn(x.body), o.rest), turns: /(^|[\s~[{<])_/.test(x.body) ? (o.on ?? chords).length || 1 : 1 })) };
+    strips.push(s);
+    cells(s, s.items[0].steps, 0);
+  });
+  marks();
+  const u = $("view").querySelector("u"), page = $("page");
+  if (u) { const c = u.getBoundingClientRect(), p = page.getBoundingClientRect(); if (c.bottom > p.bottom - 30) page.scrollTop += c.bottom - p.bottom + 80; else if (c.top < p.top) page.scrollTop -= p.top - c.top + 40; }
+  light();
+}
+// What a word after the figure does to its drawing, where it does it always.
+function shaped(steps, rest) {
+  if (/\b(every|sometimes|iter)\b/.test(rest)) return steps;
+  const n = steps.length, by = +(/\bshift (-?\d+)/.exec(rest)?.[1] ?? 0), fast = +(/\bfast (\d)/.exec(rest)?.[1] ?? 1);
+  let out = steps.map((_, i) => steps[(((i - by) % n) + n) % n]);
+  if (/\brev\b/.test(rest)) out = [...out].reverse();
+  return out.map((_, i) => { const some = Array.from({ length: fast }, (_, j) => out[(i * fast + j) % n]); return some.find((x) => x.v > 0) ?? some[0]; });
+}
+function cells(s, steps, bar) {
+  if (s.steps === steps && s.bar === bar) return;
+  s.steps = steps; s.bar = bar;
+  const tones = steps.filter((x) => x.v > 0 && x.p !== null).map((x) => x.p), lo = Math.min(...tones), hi = Math.max(...tones);
+  let last = null;
+  const seen = steps.slice(0, bar * BAR); for (const x of seen) if (x.v >= 0) last = x.v ? x : null;
+  s.box.replaceChildren(...steps.slice(bar * BAR, bar * BAR + BAR).map((x) => {
+    const c = el("s", {}), tied = x.v < 0;
+    if (!tied) last = x.v ? x : null;
+    if (!last) return c;
+    // A tune is drawn by its notes, a rhythm by how hard it hits.
+    const tall = hi > lo;
+    c.style.setProperty("--h", tall ? "30%" : tied ? "12%" : Math.max(18, last.v * 100) + "%");
+    if (tall) c.style.setProperty("--y", ((last.p - lo) / (hi - lo)) * 70 + "%");
+    if (tall && tied) c.style.setProperty("--h", "12%");
+    return c;
+  }));
+}
+function light() {
+  for (const s of strips) {
+    const t = on && where?.tracks.find((x) => x.name === s.who), sounds = t && heard.split("\n").includes(s.line);
+    let cell = -1;
+    if (sounds) {
+      let at = t.at, i = 0;
+      while (i < s.items.length - 1 && at >= s.items[i].turns) at -= s.items[i++].turns;
+      const { steps } = s.items[i], odd = +(/ \[\w+ #(\d+)\]$/.exec(t.pattern)?.[1] ?? 0) % 2;
+      let step = t.step % steps.length;
+      if (s.some && s.back && odd) step = steps.length - 1 - step;
+      cells(s, steps, Math.floor(step / BAR));
+      if (t.rms > 1e-4) cell = step % BAR;
+    }
+    [...s.box.children].forEach((c, i) => c.classList.toggle("on", i === cell));
+  }
+}
+// A line that is not what sounds says so.
+function marks() {
+  const had = new Set(heard.split("\n")), lines = text.split("\n");
+  [...$("view").children].forEach((e, i) => e.classList.toggle("wait", mode !== "idle" && !!lines[i]?.trim() && !had.has(lines[i])));
+  $("eval").classList.toggle("due", mode === "mine" && text !== good);
+}
+function show(w) {
+  if (!rolling) return;
+  where = w;
+  if (coming && w.step >= coming.step) { heard = coming.good; coming = null; marks(); }
+  light();
+  const beat = Math.floor(w.step / 4) % 4;
+  [...$("beats").children].forEach((s, i) => s.classList.toggle("on", on && i === beat));
+  const left = coming ? Math.ceil((coming.step - w.step) / 4) : 0;
+  $("when").textContent = left > 0 ? "Entra en " + left : "Evaluar";
+  $("at").textContent = `${Math.floor(pos() + shift) + 1}.${beat + 1}`;
+}
+function press() { $("eval").classList.add("hit"); setTimeout(() => $("eval").classList.remove("hit"), 380); }
+function say(words, bad) {
+  const p = $("say"), m = /^([\w#]+): (.*)$/s.exec(words);
+  p.className = bad ? "bad" : "";
+  p.replaceChildren(...(m && !bad ? [el("b", { textContent: m[1] }), " " + m[2]] : [words]));
+}
+function buttons() {
+  $("play").textContent = on ? "Pausa" : "Play";
+  $("resume").hidden = mode !== "mine";
+  words();
+}
+
+// ---- the demo
+const SAYS = {
+  kick: "El bombo. four es un golpe en cada tiempo.", hats: "Los platillos, en la figura que dice la palabra.", open: "El platillo abierto, entre bombo y bombo.",
+  clap: "El aplauso, en el 2 y el 4.", perc: "Golpes sueltos que llenan los huecos.", bass: "El bajo. La figura es el ritmo; las notas salen de chords.",
+  stab: "Acordes cortos. Siguen a chords, uno por compás.", lead: "La melodía. Esto sí son notas: tocá la línea y después ver notas.", air: "Un fondo que sostiene los acordes.", filter: "Abre o cierra el brillo de a poco, en los compases que dice.",
+};
+// What a change does, out of the lines that change.
+function about(a, b) {
+  const had = a.split("\n"), fresh = b.split("\n").filter((l) => l.trim() && !/^(tempo|chords)/.test(l) && !had.includes(l)), off = fresh.filter(isOff), back = fresh.filter((l) => had.includes("# " + l));
+  const who = (ls) => ls.map((l) => bare(l).split(" ")[0]).filter((w) => w !== "filter").join(", ");
+  if (who(back).includes(",")) return "vuelven: " + who(back) + ". Se borra el # y entra todo junto.";
+  if (who(off).includes(",")) return "#: se callan " + who(off) + ". Las líneas quedan ahí, listas para volver.";
+  const l = fresh.find((l) => !isOff(l) && l.startsWith("filter")) ?? fresh.find((l) => !isOff(l)) ?? fresh[0] ?? "kick", w = bare(l).split(" ");
+  if (w[0] === "filter" && !isOff(l)) return "filter: " + SAYS.filter;
+  if (w[1] === "rise") return "clap: El aplauso se acelera: viene la vuelta.";
+  if (w[1] === "voice") return "lead: Una voz que dice vocales.";
+  if (had.some((h) => h.startsWith(w[0] + " ")) && !isOff(l)) return `${w[0]}: Mismo instrumento, otra figura: ${w[1]}.`;
+  return `${w[0]}: ${SAYS[w[0]] ?? ""}`;
+}
+const alive = async (me) => { while (me === run && !on) await sleep(60); return me === run; };
+const until = async (bar, me) => { while (pos() < bar) { if (!(await alive(me))) return false; await sleep(40); } return me === run; };
+async function write(to, pace, me) {
+  const frames = calm ? moves(text, to).slice(-1) : moves(text, to);
+  let due = ctx.currentTime;
+  for (const f of frames) {
+    due += f.ms * pace / 1000;
+    if (due < ctx.currentTime && f !== frames.at(-1)) continue;
+    draw(f.text, f.caret, f.pick);
+    while (ctx.currentTime < due) { if (!(await alive(me))) return false; await sleep(20); }
+  }
+  return me === run;
+}
+async function demo(from) {
+  const me = ++run, s = now, bar = 240000 / s.bpm;
+  mode = "demo"; k = from;
+  if (from === 0) { await play(false); good = heard = ""; }
+  if (me !== run) return;
+  draw(parts[from].texts[0]); buttons();
+  let at = 0, bars = 0;
+  for (let i = from; i < parts.length; i++) {
+    let into = 0;
+    for (const [j, t] of parts[i].texts.entries()) {
+      if (bars) {
+        // Few words, so they are written slowly, as far as the bars allow.
+        const took = writing(text, t), pace = Math.min(2.6, (bars - LISTEN - REST) * bar / Math.max(1, took));
+        if (!(await until(at + bars - REST - took * pace / bar, me))) return;
+        say(about(text, t));
+        if (!(await write(t, pace, me)) || !(await until(at + bars - 0.5, me))) return;
+      } else say(about("", t));
+      press();
+      let got = await load(t);
+      if (got.crash && me === run) got = await load(t);
+      if (me !== run) return;
+      if (!got.ok) { hands(); return say(got.why, true); }
+      at = rolling ? Math.floor(pos()) + 1 : 0;
+      await play(true);
+      if (me !== run) return;
+      k = i; shift = parts.slice(0, i).reduce((n, p) => n + p.bars, 0) + into - at; bars = parts[i].lengths[j]; into += bars;
+      if (!(await until(at, me))) return;
+    }
+  }
+  if (await until(at + bars - 0.05, me)) open(compose(newSeed()));
+}
+function face(s) {
+  run++;
+  now = s; figs = figures(s); k = shift = 0; where = coming = null; good = heard = "";
+  parts = s.steps.map((p) => ({ ...p, texts: p.texts.map((t) => (small ? toOrders(t, s, figs).replace("\n\n", "\n") : toOrders(t, s, figs))) }));
+  $("name").textContent = s.title; $("at").textContent = "";
+}
+function open(s) { face(s); start(() => demo(0)); }
+
+// ---- your hands
+const help = () => say(touch ? "Tocá una línea y elegí una palabra. Nada cambia hasta que tocás Evaluar." : `Escribí, o elegí una palabra. Nada cambia hasta que evaluás con ${cmd}+Enter. ${cmd}+/ calla la línea.`);
+// The viewer takes over. A line the demo had half written goes back.
+function hands() {
+  run++;
+  mode = "mine"; help();
+  if (rolling && good && text !== good) { const at = $("text").selectionStart; draw(good); $("text").setSelectionRange(at, at); }
+  marks(); buttons();
+}
+$("text").inputMode = touch ? "none" : "text"; // a tap picks the line; the keyboard comes when asked for
+$("text").onclick = () => { if (mode === "demo" && rolling) hands(); words(); };
+$("text").onkeyup = () => words();
+$("text").onblur = () => { if (touch) $("text").inputMode = "none"; };
+$("text").oninput = () => {
+  if (mode !== "mine") { run++; mode = "mine"; help(); buttons(); }
+  if ($("say").className) help();
+  draw($("text").value); words();
+};
+async function mine() {
+  press();
+  const got = await load(text);
+  if (mode !== "mine") return;
+  if (!got.ok) return say(got.why + (good ? " Mientras, sigue sonando lo anterior." : ""), true);
+  await play(true);
+  if ($("say").className) help();
+}
+function evaluate() {
+  if (!on || mode === "idle") return $("play").disabled || (mode === "mine" ? start(mine) : $("play").onclick());
+  mode === "mine" ? mine() : say(touch ? "Ahora toca la demo. Tocá una línea para seguir vos." : "Ahora toca la demo. Hacé clic en una línea para seguir vos.");
+}
+$("eval").onclick = evaluate;
+document.onkeydown = (e) => {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+  if (e.key === "Enter") evaluate();
+  else if (e.key === ".") $("play").disabled || $("play").onclick();
+  else if (e.key === "/" && mode === "mine") line((l) => (isOff(l) ? bare(l) : "# " + l));
+  else return;
+  e.preventDefault();
+};
+// The line under the caret, and a new one in its place, typed so it can be undone.
+function around() {
+  const t = $("text").value, at = $("text").selectionStart, a = t.lastIndexOf("\n", at - 1) + 1, z = t.indexOf("\n", at);
+  return [a, z < 0 ? t.length : z, t.slice(a, z < 0 ? undefined : z)];
+}
+function line(change) {
+  const box = $("text"), [a, b, l] = around(), to = change(l);
+  box.focus(); box.setSelectionRange(a, b);
+  if (!document.execCommand("insertText", false, to)) { box.setRangeText(to, a, b, "end"); box.oninput(); }
+  box.setSelectionRange(a + to.length, a + to.length); words();
+}
+// What can be said on this line: a tap writes it.
+function words() {
+  const box = $("words"), mineNow = mode === "mine";
+  box.hidden = !mineNow;
+  [...$("view").children].forEach((e) => e.classList.remove("here"));
+  if (!mineNow) return;
+  const [a, , l] = around(), plain = bare(l), who = plain.trim().split(/\s+/)[0], out = [];
+  $("view").children[text.slice(0, a).split("\n").length - 1]?.classList.add("here");
+  const add = (label, change, down = false, title = "") => { const e = el("button", { textContent: label, title, onpointerdown: (e) => e.preventDefault(), onclick: () => line(change) }); e.ariaPressed = down; out.push(e); };
+  const o = parse(plain, figs), set = figs.all[who];
+  if (set) {
+    add(isOff(l) ? "traer" : "callar", (x) => (isOff(x) ? bare(x) : "# " + x), false, "Pone o saca el # de adelante");
+    const rest = plain.trim().slice(who.length).trim().replace(/^(\{.*?\}|[^\s+]*)(\s*\+\s*[^\s+]+)*/, "").trim(), name = o?.items[0]?.name;
+    const said = (f, r = rest) => `${isOff(l) ? "# " : ""}${who} ${f}${r ? " " + r : ""}`;
+    out.push(el("hr"));
+    for (const f in set) add(f, () => said(f), o?.items.length === 1 && f === name);
+    if (o && name && set[name]) add("ver notas", () => said("{ " + set[name] + " }"), false, "Cambia la palabra por lo que tiene adentro");
+    out.push(el("hr"));
+    if (o?.items.length === 1) for (const w of ["every 4 rev", "fast 2", "degrade 30%"]) {
+      const has = rest.includes(w), figure = plain.trim().slice(who.length).trim().slice(0, plain.trim().slice(who.length).trim().length - rest.length).trim(), on = /^on(\s+[A-G][\w#/]*)+/.exec(rest)?.[0] ?? "";
+      add(w, () => said(figure, has ? rest.replace(w, "").replace(/\s+/g, " ").trim() : [on, w, rest.slice(on.length).trim()].filter(Boolean).join(" ")), has);
+    }
+  } else if (who === "tempo") for (const d of [-4, -1, 1, 4]) add((d > 0 ? "+" : "") + d, (x) => "tempo " + (parseFloat(x.split(/\s+/)[1]) + d));
+  else if (who === "filter") for (const w of ["300hz > 5khz", "5khz > 300hz"]) add(w, () => `filter ${plain.split(/\s+/)[1] ?? "stab"} ${w} over 8`, plain.includes(w));
+  else if (!plain.trim()) for (const t of TRACKS) { const f = Object.keys(figs.all[t])[0]; if (f && !text.split("\n").some((x) => x.startsWith(t + " "))) add("+ " + t, () => `${t} ${f}`); }
+  if (touch) { out.push(el("hr")); out.push(el("button", { textContent: "teclado", onclick: () => { const b = $("text"); b.blur(); b.inputMode = "text"; b.focus(); } })); }
+  box.replaceChildren(...out);
+}
+
+async function start(then) {
+  $("play").disabled = true;
+  try {
+    if (!start.up) { say("Prendiendo…"); start.up = wake(); }
+    if (!on) ctx.resume(); // inside the click, or a phone keeps it silent
+    await start.up;
+    if (!on) await ctx.resume();
+    on = true;
+    then?.();
+  } catch (e) { say("Este navegador no dejó arrancar el audio: " + e, true); start.up = ctx = null; }
+  $("play").disabled = false;
+  buttons();
+}
+$("play").onclick = () => {
+  if (on) { on = false; ctx.suspend(); light(); return buttons(); }
+  start(mode === "idle" ? () => demo(0) : mode === "mine" && !(rolling && good) ? mine : null);
+};
+$("resume").onclick = () => start(() => demo(k));
+$("other").onclick = () => open(compose(newSeed()));
+$("copy").onclick = async () => {
+  const dsl = toSynth(text, figs);
+  if (dsl.error) return say(`Línea ${dsl.line}: ${dsl.error}`, true);
+  try { await navigator.clipboard.writeText(above() + "\n" + dsl.text + "\n"); say("Copiado entero, con los sonidos. Guardalo como tema.synth y corré: tatum watch tema.synth"); }
+  catch { say("Este navegador no dejó copiar.", true); }
+};
+files.then(() => {
+  start.up ??= wake();
+  start.up.then(() => { if (mode === "idle") warm = warmUp(); }, () => { start.up = ctx = null; });
+  $("play").disabled = false;
+  if (mode === "idle") say("Cada línea es un instrumento y la figura que toca. Al lado se ve su ritmo. Dale Play: el tema se escribe solo y podés meter mano cuando quieras.");
+}, (e) => say("No se pudo bajar el motor: " + e, true));
+face(compose(newSeed()));
+draw(parts[0].texts[0]); buttons();
+}
+</script></body></html>

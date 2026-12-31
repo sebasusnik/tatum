@@ -18,5 +18,5 @@ mv dist/glue/tatum_wasm_bg.wasm dist/tatum.wasm
 # The glue in a function: each call is a new instance of the engine.
 { cat page/engine.head.js; echo "const glue = () => {"; cat dist/glue/tatum_wasm.js; echo "return wasm_bindgen; };"; cat page/engine.tail.js; } > dist/engine.js
 rm -r dist/glue
-cp page/index.html page/moves.js page/compose.js page/themes.js page/code.js dist/
+cp page/index.html page/mini.html page/orders.js page/moves.js page/compose.js page/themes.js page/code.js dist/
 node rigs.mjs
