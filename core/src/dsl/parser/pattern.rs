@@ -831,11 +831,17 @@ impl Parser {
     /// `on A2 C3 Fm9 4'7`, after a pattern on a `play` line: what fills its `_`,
     /// one loop each. Empty where there is no `on`.
     pub(super) fn parse_on(&mut self, track: &str) -> Vec<Root> {
-        let mut roots = Vec::new();
         if !matches!(self.peek(), Token::Ident(w) if w == "on") {
-            return roots;
+            return Vec::new();
         }
         self.advance();
+        self.parse_roots(&format!("track '{}': `on`", track), "`on A2 C3` or `on 1'9 4'9`")
+    }
+
+    /// The notes and chords after `on` or `chords`. `who` says it in an error,
+    /// and `like` how it is written.
+    pub(super) fn parse_roots(&mut self, who: &str, like: &str) -> Vec<Root> {
+        let mut roots = Vec::new();
         loop {
             let single = |note| Step::Note(NoteStep { note, velocity: None, plock: PLock::default(), slide: false });
             let root = match self.peek().clone() {
@@ -868,8 +874,8 @@ impl Parser {
                     line,
                     col,
                     message: format!(
-                        "track '{}': `on` takes notes and chords alone; velocity, locks and repeats go on the pattern's `_`, like `_:0.9`",
-                        track
+                        "{} takes notes and chords alone; velocity, locks and repeats go on the pattern's `_`, like `_:0.9`",
+                        who
                     ),
                 });
                 while !matches!(self.peek(), Token::Newline | Token::RBrace | Token::Eof) {
@@ -884,10 +890,7 @@ impl Parser {
             self.errors.push(ParseError {
                 line,
                 col,
-                message: format!(
-                    "track '{}': `on` needs a note, a degree or a chord after it, like `on A2 C3` or `on 1'9 4'9`",
-                    track
-                ),
+                message: format!("{} needs a note, a degree or a chord after it, like {}", who, like),
             });
         }
         roots

@@ -186,16 +186,9 @@ impl Parser {
         }
     }
 
-    pub(super) fn parse_track(&mut self, tracks: &mut Vec<TrackDef>) {
-        let name = match self.expect_ident() {
-            Some(n) => n,
-            None => return,
-        };
-        if !self.expect(&Token::LBrace) {
-            return;
-        }
-
-        let mut track = TrackDef {
+    /// A track that says nothing yet.
+    fn blank_track(name: String) -> TrackDef {
+        TrackDef {
             name,
             play: String::new(),
             play_also: Vec::new(),
@@ -214,7 +207,19 @@ impl Parser {
             sidechain: None,
             arp: None,
             choke: None,
+        }
+    }
+
+    pub(super) fn parse_track(&mut self, tracks: &mut Vec<TrackDef>) {
+        let name = match self.expect_ident() {
+            Some(n) => n,
+            None => return,
         };
+        if !self.expect(&Token::LBrace) {
+            return;
+        }
+
+        let mut track = Self::blank_track(name);
 
         loop {
             self.skip_newlines();
@@ -222,108 +227,218 @@ impl Parser {
                 break;
             }
 
-            match self.peek().clone() {
-                Token::Play => {
-                    self.parse_play(&mut track);
-                }
-                Token::Using => {
-                    self.advance();
-                    if let Some(inst) = self.expect_ident() {
-                        track.using_instrument = inst;
-                    }
-                }
-                Token::Velocity => {
-                    self.advance();
-                    if let Some(v) = self.expect_number() {
-                        track.velocity = Some(v);
-                    }
-                }
-                Token::Level => {
-                    self.advance();
-                    if let Some(v) = self.expect_number() {
-                        track.level = Some(v);
-                    }
-                }
-                Token::Pan => {
-                    self.advance();
-                    // Pan can be negative (e.g., pan -0.5)
-                    let negative = if matches!(self.peek(), Token::Rest) {
-                        self.advance();
-                        true
-                    } else {
-                        false
-                    };
-                    if let Some(v) = self.expect_number() {
-                        track.pan = Some(if negative { -v } else { v });
-                    }
-                }
-                Token::Out => {
-                    // Parse routing chain: out > drive(0.2) > master
-                    self.parse_routing_chain(&mut track.routing);
-                }
-                Token::Ident(ref word) if word == "gate" => {
-                    self.advance();
-                    if let Some(v) = self.expect_number() {
-                        track.gate = Some(v);
-                    }
-                }
-                Token::Ident(ref word) if word == "delay_send" => {
-                    self.advance();
-                    if let Some(v) = self.expect_number() {
-                        track.delay_send = Some(v);
-                    }
-                }
-                Token::Ident(ref word) if word == "reverb_send" => {
-                    self.advance();
-                    if let Some(v) = self.expect_number() {
-                        track.reverb_send = Some(v);
-                    }
-                }
-                // `sidechain` is a top-level keyword and also a track option.
-                Token::Sidechain | Token::Ident(_)
-                    if matches!(self.peek(), Token::Sidechain)
-                        || matches!(self.peek(), Token::Ident(ref w) if w == "sidechain") =>
-                {
-                    self.advance();
-                    if let Some(v) = self.expect_number() {
-                        track.sidechain = Some(v);
-                    }
-                    track.sidechain_source = self.parse_sidechain_source();
-                }
-                Token::Ident(ref word) if word == "arp" => {
-                    self.advance();
-                    track.arp = self.parse_arp_clause();
-                }
-                Token::Ident(ref word) if word == "choke" => {
-                    self.advance();
-                    track.choke = self.expect_ident();
-                }
-                other => {
-                    let sp = self.span();
-                    let (l, c) = (sp.line, sp.col);
-                    self.errors.push(ParseError {
-                        line: l, col: c,
-                        message: format!(
-                            "track '{}': unexpected {} (a track takes play, using, level, pan, gate, velocity, delay_send, reverb_send, sidechain, arp, choke or `out > ...`)",
-                            track.name, describe_token(&other)
-                        ),
-                    });
-                    self.advance();
-                    self.recover_to_line_end();
-                }
-            }
+            self.parse_track_option(&mut track);
         }
 
         self.expect(&Token::RBrace);
         Self::define_track(tracks, track);
     }
 
-    /// `play riff`, `play a, b, c`, one loop of each in turn, or the notes
-    /// themselves, `play { ... }`; what goes in their `_`, `on A2 C3`; then
-    /// what is done to them.
-    fn parse_play(&mut self, track: &mut TrackDef) {
-        track.play_line = Line(self.span().line);
+    /// Whether a line that starts with a name is a track in short: `bass
+    /// rolling`, `lead { 1 - 3 }`, `kick level 0.5`. A name and a `{` was a
+    /// bus's chain first, and is one still unless the brace opens on notes.
+    pub(super) fn short_track_next(&self) -> bool {
+        match self.peek_ahead(1) {
+            Token::Ident(_)
+            | Token::Using
+            | Token::Velocity
+            | Token::Level
+            | Token::Pan
+            | Token::Sidechain
+            | Token::Out => true,
+            Token::LBrace => {
+                let mut rest = self.tokens[self.pos + 2..].iter().map(|s| &s.token);
+                let first = rest.by_ref().find(|t| !matches!(t, Token::Newline));
+                match (first, rest.next()) {
+                    (Some(Token::Ident(word)), after) => {
+                        matches!(after, Some(Token::Colon)) || word == "_" || crate::dsl::chords::parse(word).is_some()
+                    }
+                    (Some(Token::In | Token::Arrow | Token::Out | Token::Master | Token::RBrace | Token::Eof), _) => {
+                        false
+                    }
+                    (first, _) => first.is_some(),
+                }
+            }
+            _ => false,
+        }
+    }
+
+    /// `bass rolling octave -1 level 0.6`: `track bass { play ... }` on a line
+    /// of its own. Only for an instrument or a track the song has: a name with
+    /// a typo would be a new track that nobody asked for.
+    pub(super) fn parse_short_track(&mut self, tracks: &mut Vec<TrackDef>) {
+        let Token::Ident(name) = self.peek().clone() else { return };
+        let (line, col) = (self.span().line, self.span().col);
+        let names = self.names_to_play();
+        if !names.contains(&name.as_str()) {
+            const WORDS: [&str; 9] =
+                ["tempo", "scale", "chords", "module", "instrument", "pattern", "track", "scene", "arrange"];
+            let near = names
+                .iter()
+                .chain(WORDS.iter())
+                .map(|w| (crate::params::levenshtein(&name, w), *w))
+                .filter(|(d, w)| *d <= 2 && *d < w.len().min(name.len()))
+                .min_by_key(|(d, _)| *d)
+                .map(|(_, w)| format!(". Did you mean '{}'?", w))
+                .unwrap_or_default();
+            self.errors.push(ParseError {
+                line,
+                col,
+                message: format!(
+                    "unexpected '{}' {}: no instrument or track of this song has that name, and it is not a word that starts a line{}",
+                    name,
+                    self.scene.as_ref().map_or_else(|| String::from("at top level"), |s| format!("in scene '{}'", s)),
+                    near
+                ),
+            });
+            // As far as the line goes, but not past the end of its scene.
+            let mut open = 0;
+            loop {
+                match self.peek() {
+                    Token::Newline | Token::Eof => break,
+                    Token::RBrace if open == 0 && self.scene.is_some() => break,
+                    Token::LBrace => open += 1,
+                    Token::RBrace => open -= 1,
+                    _ => {}
+                }
+                self.advance();
+            }
+            return;
+        }
         self.advance();
+        let mut track = Self::blank_track(name);
+        track.play_line = Line(line);
+        let option = matches!(self.peek(), Token::Ident(w)
+            if matches!(w.as_str(), "gate" | "delay_send" | "reverb_send" | "arp" | "choke"));
+        if !option && matches!(self.peek(), Token::Ident(_) | Token::LBrace) {
+            self.parse_played(&mut track);
+        }
+        while !matches!(self.peek(), Token::Newline | Token::RBrace | Token::Eof) {
+            self.parse_track_option(&mut track);
+        }
+        Self::define_track(tracks, track);
+    }
+
+    /// `bass` alone on a line of a scene: `track bass { }`.
+    pub(super) fn lone_track_next(&self, name: &str) -> bool {
+        matches!(self.peek_ahead(1), Token::Newline | Token::RBrace) && self.names_to_play().contains(&name)
+    }
+
+    /// The names of the file's modules, instruments and tracks, above and
+    /// below.
+    fn names_to_play(&self) -> Vec<&str> {
+        let name = |i: usize| match self.tokens.get(i).map(|s| &s.token) {
+            Some(Token::Ident(n)) => Some(n.as_str()),
+            _ => None,
+        };
+        let said = |(i, s): (usize, &crate::dsl::lexer::Span)| match s.token {
+            Token::Module => name(i + 2),
+            Token::Instrument | Token::Track => name(i + 1),
+            _ => None,
+        };
+        self.tokens.iter().enumerate().filter_map(said).collect()
+    }
+
+    /// One option of a track: `play ...`, `using ...`, `level 0.5`.
+    fn parse_track_option(&mut self, track: &mut TrackDef) {
+        match self.peek().clone() {
+            Token::Play => {
+                track.play_line = Line(self.span().line);
+                self.advance();
+                self.parse_played(track);
+            }
+            Token::Using => {
+                self.advance();
+                if let Some(inst) = self.expect_ident() {
+                    track.using_instrument = inst;
+                }
+            }
+            Token::Velocity => {
+                self.advance();
+                if let Some(v) = self.expect_number() {
+                    track.velocity = Some(v);
+                }
+            }
+            Token::Level => {
+                self.advance();
+                if let Some(v) = self.expect_number() {
+                    track.level = Some(v);
+                }
+            }
+            Token::Pan => {
+                self.advance();
+                // Pan can be negative (e.g., pan -0.5)
+                let negative = if matches!(self.peek(), Token::Rest) {
+                    self.advance();
+                    true
+                } else {
+                    false
+                };
+                if let Some(v) = self.expect_number() {
+                    track.pan = Some(if negative { -v } else { v });
+                }
+            }
+            Token::Out => {
+                // Parse routing chain: out > drive(0.2) > master
+                self.parse_routing_chain(&mut track.routing);
+            }
+            Token::Ident(ref word) if word == "gate" => {
+                self.advance();
+                if let Some(v) = self.expect_number() {
+                    track.gate = Some(v);
+                }
+            }
+            Token::Ident(ref word) if word == "delay_send" => {
+                self.advance();
+                if let Some(v) = self.expect_number() {
+                    track.delay_send = Some(v);
+                }
+            }
+            Token::Ident(ref word) if word == "reverb_send" => {
+                self.advance();
+                if let Some(v) = self.expect_number() {
+                    track.reverb_send = Some(v);
+                }
+            }
+            // `sidechain` is a top-level keyword and also a track option.
+            Token::Sidechain | Token::Ident(_)
+                if matches!(self.peek(), Token::Sidechain)
+                    || matches!(self.peek(), Token::Ident(ref w) if w == "sidechain") =>
+            {
+                self.advance();
+                if let Some(v) = self.expect_number() {
+                    track.sidechain = Some(v);
+                }
+                track.sidechain_source = self.parse_sidechain_source();
+            }
+            Token::Ident(ref word) if word == "arp" => {
+                self.advance();
+                track.arp = self.parse_arp_clause();
+            }
+            Token::Ident(ref word) if word == "choke" => {
+                self.advance();
+                track.choke = self.expect_ident();
+            }
+            other => {
+                let sp = self.span();
+                let (l, c) = (sp.line, sp.col);
+                self.errors.push(ParseError {
+                    line: l, col: c,
+                    message: format!(
+                        "track '{}': unexpected {} (a track takes play, using, level, pan, gate, velocity, delay_send, reverb_send, sidechain, arp, choke or `out > ...`)",
+                        track.name, describe_token(&other)
+                    ),
+                });
+                self.advance();
+                self.recover_to_line_end();
+            }
+        }
+    }
+
+    /// After `play`: `riff`, or `a, b, c`, one loop of each in turn, or the notes
+    /// themselves, `{ ... }`; what goes in their `_`, `on A2 C3`; then
+    /// what is done to them.
+    fn parse_played(&mut self, track: &mut TrackDef) {
         let mut written = Vec::new();
         let mut inline = 0;
         loop {

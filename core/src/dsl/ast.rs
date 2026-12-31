@@ -20,6 +20,9 @@ pub struct Song {
     /// `midi { cc 74 > acid cutoff }`: which controller moves what. Read by a
     /// live session and ignored by a render.
     pub midi: Vec<MidiMapDef>,
+    /// `chords 1'9 4'9`: a bar each, for every track whose pattern has a `_`
+    /// and that says no `on`.
+    pub chords: Vec<Root>,
     /// `auto <target> a > b over 8` outside any scene: lanes of a song with
     /// no scenes, each over its own number of bars from the first bar this
     /// text plays. A song with scenes keeps its lanes in them.

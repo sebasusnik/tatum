@@ -389,8 +389,43 @@ Euclidean rhythms like any note, and can sit in `[_ _+7]` and `<_ _+12>`.
 - A chord fills a `_` that stands alone. `_+12`, `~_` and a `_` inside brackets are one
   note, so with a chord they are an error.
 - It goes in a list, in a scene and with notes in place: `play { _ - _+12 - } on A2 C3`.
-- A pattern with a `_` and no `on`, or an `on` for a pattern with no `_`, is an error. A
+- A pattern with a `_` and no `on` is an error unless the song has
+  [`chords`](#chords-for-the-whole-song), and so is an `on` for a pattern with no `_`. A
   pad cannot give one: it plays patterns with their notes written.
+
+### Chords for the whole song
+
+`chords` writes the harmony once. Every track whose pattern has a `_` and whose line has no
+`on` follows it:
+
+```
+scale C# minor
+chords 1'9 1'9 4'9 b2'7        # a bar each, then from the start
+
+pattern hook { - _:0.9 _:0.6 -  - _:0.7 - - }
+pattern roll { - _:0.7 _:0.9 _:0.7 }
+
+stab hook                      # C#m9 C#m9 F#m9 Dmaj7
+bass roll                      # C#2  C#2  F#2  D2
+lead hook on 5'7               # its own, whatever the song's are
+```
+
+What each track takes depends on its sound:
+
+| instrument | takes |
+|---|---|
+| a `bass` module, or a track or instrument with `bass` in its name | the root of the chord, an octave under it |
+| `keys` in a voice mode other than `poly` | the root |
+| anything else, and any track with an `arp` | the whole chord |
+
+A pattern that moves its note (`_+12`, `~_`, `[_ _+7]`) is a line, not a chord, so it takes
+the root too. To place a part, `octave -1` goes on its line.
+
+**A chord lasts a bar, not a loop**, which is where this differs from `on`: a figure of four
+steps plays each chord four times and one of two bars has two chords in it, so parts of
+different lengths stay together. To stay longer on a chord, write it again. A note held over
+the bar line stays on the chord it started with, and in a figure longer than a bar `rev`,
+`fast` and `iter` move the chords along with its steps.
 
 ## Tracks
 
@@ -466,6 +501,26 @@ track lead  { play { Am9:0.6 .. .. ..  - - E4 - } }
 
 A track that plays a pattern by name gets no such default: there, no `using` is an error,
 because it is nearly always a forgotten word or a misspelt track.
+
+### A track in one line
+
+The name of an instrument or a track starts a line that is a whole track. What follows is
+what would go after `play`, then the options:
+
+```
+bass roll                                 # track bass { play roll }
+bass roll on 1 4 octave -1 level 0.6      # track bass { play roll on 1 4 octave -1 level 0.6 }
+lead { 1 - - 3 } every 4 rev              # track lead { play { 1 - - 3 } every 4 rev }
+bass level 0.4                            # track bass { level 0.4 }
+```
+
+It is the same track, so a second line for it changes what it says and keeps the rest. In a
+scene the name alone is enough: `scene intro { drums` on one line and `pad level 0.2 }` on
+the next.
+
+The instrument, or the track, has to be in the file. A name that is not is an error, so
+`bas roll` is a typo and not one more track. `name { in > ... }` is still
+[a bus's chain](#effects-and-routing).
 
 ### Choke
 
