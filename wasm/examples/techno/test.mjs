@@ -6,8 +6,8 @@ import vm from "node:vm";
 
 const read = (name) => fs.readFileSync(new URL("dist/" + name, import.meta.url));
 const scope = vm.createContext({ console, WebAssembly, Uint8Array, Float32Array, JSON, Math });
-const { keyOf, chordAt, headsOf, playable, library, figures, readFigures, chordsOf, toOrders, toNotes, toSynth, drawn, Engine, compose, rigText, RIGS, moves, writing, readText, lit } = vm.runInContext(
-  read("engine.js") + "\n" + read("rigs.js") + "\n" + read("code.js") + "\n" + read("moves.js") + "\n" + read("compose.js") + "\n" + read("orders.js") + "\n;({ keyOf, chordAt, headsOf, playable, library, figures, readFigures, chordsOf, toOrders, toNotes, toSynth, drawn, Engine, compose, rigText, RIGS, moves, writing, readText: read, lit })", scope);
+const { Engine, compose, rigText, RIGS, moves, writing, readText, lit } = vm.runInContext(
+  read("engine.js") + "\n" + read("rigs.js") + "\n" + read("code.js") + "\n" + read("moves.js") + "\n" + read("compose.js") + "\n;({ Engine, compose, rigText, RIGS, moves, writing, readText: read, lit })", scope);
 const wasm = read("tatum.wasm"), encoder = new TextEncoder();
 const load = (engine, song, text, rig = song.rig) => engine.load(encoder.encode(rigText(rig, song) + "\n" + text), RIGS[rig].gain);
 const songs = Array.from({ length: 200 }, (_, i) => compose(((i * 40503 + 17) % 65536).toString(16)));
@@ -117,93 +117,108 @@ test("a chord written twice lights up in its turn", () => {
   assert.deepEqual(chords, [...at, at[0]]);
 });
 
-const inOrders = (s, text, figs) => { const got = toSynth(toOrders(text, s, figs), figs); assert.ok(!got.error, `${s.title}: ${got.error}`); return playable(library(figs), figs, keyOf(figs.scale)) + "\n" + got.text; };
+// ---- mini.html: songs of `use techno`, as a file has them
+const mini = vm.runInContext(["code.js", "moves.js", "kit.js", "lines.js", "songs.js"].map(read).join("\n") +
+  "\n;({ TRACKS, KIT, compose, writing, blocks, changed, halves, whole, figuresIn, parse, opened, closed, eachLine, named, itemAt, chordIn, drawn, scaleOf, chordName, noteName, chordOf, lanes })", vm.createContext({ console, JSON, Math }));
+const kitSongs = Array.from({ length: 200 }, (_, i) => mini.compose(((i * 40503 + 17) % 65536).toString(16)));
+const figs = mini.figuresIn(mini.KIT.text), WHO = Object.keys(mini.TRACKS), textsOf = (s) => s.steps.flatMap((x) => x.texts);
+const open = (t) => mini.eachLine(t, mini.opened, figs, WHO), close = (t) => mini.eachLine(t, mini.closed, figs, WHO);
+const loadKit = (engine, text) => engine.load(encoder.encode(text), mini.KIT.gain), same = (a, b, why) => assert.deepEqual(JSON.parse(JSON.stringify(a)), b, why);
 
-test("every text of 200 songs can be said in orders, and compiles", () => {
+test("200 songs over the kit compile as they are written, by name and by note", () => {
   const engine = new Engine(wasm);
-  for (const s of songs) {
-    const figs = figures(s), all = s.steps.flatMap((x) => x.texts), said = toOrders(all.join("\n"), s, figs);
-    assert.ok(!/undefined|\{|\bauto\b|\btrack\b/.test(said), said);
-    for (const text of new Set(all)) {
-      const got = load(engine, s, inOrders(s, text, figs));
-      assert.ok(got.ok, `${s.title}: ${JSON.stringify(got)}\n${toOrders(text, s, figs)}`);
-    }
+  same(mini.compose("7A3C"), JSON.parse(JSON.stringify(mini.compose("7a3c"))));
+  for (const s of kitSongs) for (const text of new Set(textsOf(s))) for (const t of [text, open(text)]) {
+    const got = loadKit(engine, t);
+    assert.ok(got.ok, `${s.title}: ${JSON.stringify(got)}\n${t}`);
   }
 });
 
-for (const s of perRig) test(`${s.rig} in orders plays the same samples`, () => {
-  const figs = figures(s), left = new Float32Array(128), right = new Float32Array(128);
-  const render = (say) => {
+test("a figure goes to its notes and back without a change, and plays the same", () => {
+  for (const s of kitSongs) for (const t of textsOf(s)) {
+    assert.equal(close(open(t)), t);
+    assert.ok(!/\b(four|offbeat|rolling|chase|hold)\b/.test(open(t)), open(t));
+  }
+  const left = new Float32Array(128), right = new Float32Array(128);
+  const render = (how) => kitSongs.slice(0, 4).flatMap((s) => {
     const engine = new Engine(wasm), out = [];
-    s.steps.flatMap((x) => x.texts).filter((_, i, all) => i % 3 === 0 || i === all.length - 1).forEach((t, i) => {
-      assert.ok(load(engine, s, say(t)).ok);
-      if (!i) engine.play(true);
-      for (let b = 0; b < 800; b++) { engine.fill(left, right); out.push(left[b % 128], right[b % 128], left[127]); }
-    });
+    assert.ok(loadKit(engine, how(s.full)).ok);
+    engine.play(true);
+    for (let b = 0; b < 3000; b++) { engine.fill(left, right); out.push(left[b % 128], right[b % 128], left[127]); }
     return out;
-  };
-  assert.deepEqual(render((t) => inOrders(s, t, figs)), render((t) => t));
+  });
+  assert.deepEqual(render(open), render((t) => t));
 });
 
-test("an order that cannot be is said with its line, and what is drawn has as many steps as what plays", () => {
-  const s = perRig[0], figs = figures(s);
-  assert.match(toSynth("tempo 120\nhats nope", figs).error, /no tiene la figura nope/);
-  assert.equal(toSynth("tempo 120\nhats nope", figs).line, 2);
-  assert.match(toSynth("tempo 120\nbass " + Object.keys(figs.all.bass)[0], figs).error, /qué notas/);
-  assert.equal(drawn("kick: X(4,16)").map((x) => (x.v ? "X" : "-")).join(""), "X---X---X---X---");
-  assert.equal(drawn("snare: x(2,16,4)").map((x) => (x.v ? "x" : "-")).join(""), "----x-------x---");
-  for (const x of songs) for (const [who, set] of Object.entries(figures(x).all)) for (const [name, body] of Object.entries(set))
-    assert.ok(drawn(body).length % (who === "lead" ? 1 : 16) === 0 && drawn(body).some((y) => y.v > 0), `${x.title} ${who} ${name}: ${body}`);
+test("the kit's songs leave time to hear each change, and never evaluate the same twice", () => {
+  for (const s of kitSongs) {
+    const all = s.steps.flatMap((x) => x.texts.map((text, i) => ({ text, bars: x.lengths[i] })));
+    all.slice(1).forEach(({ text }, i) => {
+      assert.notEqual(all[i].text, text, s.title);
+      const heard = all[i].bars - mini.writing(all[i].text, text) / (240000 / s.bpm);
+      assert.ok(heard >= 2, `${s.title}: ${heard.toFixed(1)} bars heard`);
+    });
+  }
 });
 
-test("a song goes to orders and back to its notes, and to and fro, without a change", () => {
-  for (const s of songs) {
-    const figs = figures(s), again = readFigures("# mine\n" + library(figs), figs);
-    assert.deepEqual(JSON.parse(JSON.stringify(again.all)), JSON.parse(JSON.stringify(figs.all)), s.title);
-    for (const text of new Set(s.steps.flatMap((x) => x.texts))) {
-      assert.equal(toNotes(toOrders(text, s, figs), figs), text.replace("\n", `\nscale ${figs.scale}\n`), s.title);
-      assert.ok([null, s.chords].includes(chordsOf(text)), s.title);
+test("every figure of the kit is on the page, and any of a track's plays on it", () => {
+  const engine = new Engine(wasm), listed = Object.values(mini.TRACKS).flat();
+  same(Object.keys(figs).filter((n) => n !== "rest" && !listed.includes(n)), []);
+  for (const [who, set] of Object.entries(mini.TRACKS)) for (const f of set) {
+    assert.ok(loadKit(engine, `use techno\n${who} ${f}`).ok, `${who} ${f}`);
+    assert.ok(mini.drawn(figs[f]).length === 16 && mini.drawn(figs[f]).some((x) => x.v > 0), f);
+  }
+});
+
+test("what is changed in the kit goes in the song, and the song still has the last word", () => {
+  const engine = new Engine(wasm), { figs: patterns, sound } = mini.halves(mini.KIT.text), song = kitSongs[0].full;
+  same([patterns, sound].flatMap((t) => mini.changed(t, mini.KIT.text)), []);
+  const count = [patterns, sound].flatMap(mini.blocks).length;
+  assert.equal(count, mini.blocks(mini.KIT.text).filter((b) => !/^(tempo|scale|chords)$/.test(b.key)).length);
+  // Every block of it, one at a time, said again.
+  for (const b of [patterns, sound].flatMap(mini.blocks)) {
+    const { text } = mini.whole(song, [{ ...b, doc: "sound" }]), got = loadKit(engine, text);
+    assert.ok(got.ok, `${b.text}: ${JSON.stringify(got)}`);
+  }
+  const quiet = patterns.replace(/^pattern four .*/m, "pattern four { kick: X -*15 }"), extra = mini.changed(quiet, mini.KIT.text).map((b) => ({ ...b, doc: "figs" }));
+  assert.equal(extra.length, 1);
+  const { text, whose } = mini.whole("use techno\nkick four\nhat nope(", extra), got = loadKit(engine, text);
+  same(whose[text.split("\n").indexOf("kick four")], { doc: "song", line: 2 });
+  same(whose[got.errors[0].line - 1], { doc: "song", line: 3 }, JSON.stringify(got));
+  assert.equal(quiet.split("\n")[whose.find((w) => w.doc === "figs").line - 1], "pattern four { kick: X -*15 }");
+});
+
+test("what sounds is found in the line that says it", () => {
+  const engine = new Engine(wasm), left = new Float32Array(128), right = new Float32Array(128);
+  const all = ["bass { - _ - _*2 }, rolling, { _ -*15 } every 4 rev", "stab chase, push level 0.4 out > lowpass(2khz, 0.05), rest", "lead { 8 - 10 - }"];
+  assert.equal(mini.parse(all[1], figs, WHO).items.length, 3);
+  assert.ok(loadKit(engine, "use techno\nscale D minor\nchords 1'9 6'9/2\n" + all[0] + "\nstab chase, push\n" + all[2]).ok);
+  const lines = Object.fromEntries([all[0], "stab chase, push", all[2]].map((l) => [l.split(" ")[0], mini.parse(l, figs, WHO)])), seen = { bass: new Set(), stab: new Set(), lead: new Set() };
+  engine.play(true);
+  while (engine.step() < 16 * 8) {
+    engine.fill(left, right);
+    for (const t of engine.where().tracks) if (lines[t.name]) {
+      const item = mini.itemAt(lines[t.name], t.pattern);
+      assert.ok(item, `${t.name}: ${t.pattern}`);
+      seen[t.name].add(lines[t.name].items.indexOf(item));
+      if (t.name === "stab") assert.ok(["1'9", "6'9/2"].includes(mini.chordIn(t.pattern)), t.pattern);
     }
   }
+  assert.deepEqual([seen.bass.size, seen.stab.size, seen.lead.size], [3, 2, 1]);
 });
 
-test("what is changed by hand survives the way there and back", () => {
-  const s = perRig[0], figs = figures(s), name = Object.keys(figs.all.bass)[0], added = [];
-  const orders = `tempo 120\nkey A minor\nchords'7 1 F6/3\nbass ${name} every 4 rev level 0.5\nhats offbeat + sixteen\n# lead melody up 2\nfilter all 9khz > 300hz over 4\nstab _:0.5 -*15 on 4'7\n# a note of mine\nair 1 - 8 [3 5]:0.4 every 4 rev`;
-  const notes = toNotes(orders, figs);
-  assert.match(notes, /^scale A minor$/m);
-  assert.match(notes, /track bass .* on A1 F1 every 4 rev level 0.5/);
-  assert.match(notes, /track stab .* on Dm7 /);
-  assert.match(notes, /track air \{ play \{ A3 - A4 \[C4 E4\]:0.4 \} every 4 rev \}/);
-  assert.match(notes, /^# track lead .* up 2 \}$/m);
-  assert.equal(toNotes(toOrders(notes, { chords: "'7 1 F6/3" }, figs, (who, body) => { added.push(who, body); figs.all[who].mine = body; return "mine"; }), figs), notes);
-  assert.deepEqual(added, ["stab", "_:0.5 -*15", "air", "1 - 8 [3 5]:0.4"]);
-  assert.equal(readFigures("pattern a_b { - \npattern hats_x { x }", figs).broken, 1);
-  const engine = new Engine(wasm), got = load(engine, s, playable(library(figs), figs, keyOf("A minor")) + "\n" + toSynth(orders, figs).text);
-  assert.ok(got.ok, JSON.stringify(got));
-  assert.ok(load(engine, s, playable(library(figs), figs, keyOf("A minor")) + "\n" + toSynth(orders, figs, true).text).ok);
+test("a line that is not a track's is left alone", () => {
+  for (const l of ["use techno", "tempo 130", "auto stab lp cutoff 300hz > 5khz over 8", "kit { in > master }", "# kick four", "track kick { play four }", "bas rolling"]) assert.equal(mini.parse(l, figs, WHO), null, l);
+  assert.equal(mini.parse("bass level 0.4", figs, WHO).items.length, 0);
+  assert.equal(mini.parse("bass nope", figs, WHO).items[0].body, undefined);
+  assert.equal(mini.opened("# bass rolling, nope up 2", figs, WHO), `# bass { ${figs.rolling} }, nope up 2`);
 });
 
-test("the songs are in one key, and a key moves all of a song", () => {
-  let all = 0, chords = 0;
-  for (const s of songs) {
-    const figs = figures(s), text = toOrders(s.full, s, figs);
-    for (const who of ["lead", "perc"]) for (const b of Object.values(figs.all[who])) assert.ok(!/[A-G][#b]?\d/.test(b), `${s.title}: ${b}`);
-    for (const c of figs.chords.replace(/^'\w+ /, "").split(" ")) { all++; if (!/^[A-G]/.test(c)) chords++; }
-    const moved = toNotes(text.replace(/^key .*/m, "key D dorian"), figs), names = moved.split("\n").filter((l) => !l.startsWith("#") && l.startsWith("track")).join("\n").match(/(?<![\w])[A-G][#b]?(?=\d|m|maj)/g).filter((n) => n !== "Eb" || !/ b2/.test(text));
-    for (const n of names) assert.ok(["D", "E", "F", "G", "A", "B", "C"].includes(n), `${s.title}: ${n} in ${moved}`);
-  }
-  assert.equal(chords, all);
-});
-
-test("a chord on a degree is the one the scale gives", () => {
-  const say = (key, line) => line.split(" ").map((c) => chordAt(keyOf(key), 57, c)).join(" ");
-  assert.equal(say("C# minor", "1'9 4'9 6'7 7'6 3 5'7 2"), "C#m9 F#m9 A" + "maj7/2 B6/2 Emaj G#m7 D#dim");
-  assert.equal(say("G phrygian", "1'7 2'7 1'9 1'm9"), "Gm7 Abmaj7 Gm7 Gm9");
-  assert.equal(say("A major", "1'7 5'7 6 1'1 8'1 Bb7/2"), "Amaj7/2 E7/3 F#m A3 A4 Bb7/2");
-  assert.equal(say("D minor", "b2'7 5'7 5'dom7 i9 bII7"), "Ebmaj7 Am7/2 A7/2 Dm9 Ebmaj7");
-  assert.equal(say("D phrygian", "b2'7 2'7 b7'7"), "Ebmaj7 Ebmaj7 Cm7");
-  const s = perRig[0], figs = figures(s), said = (l) => toSynth("key C minor\n" + l + "\nstab _ -*15", figs);
-  assert.match(said("chords'9 1 4'7 b2 Fm7").text, / on Cm9 Fm7 Dbmaj9 Fm7 /);
-  assert.deepEqual([said("chords 1'foo").line, said("chords 8'9").line, said("chords'x 1").line, said("chords 1 nope").line], [2, 2, 2, 2]);
+test("a chord by degree is called by its name", () => {
+  const say = (scale, line) => line.split(" ").map((c) => mini.chordName(mini.scaleOf("scale " + scale), c)).join(" ");
+  assert.equal(say("F# minor", "1'9 6'7/2 b2'7 5'7sus4/2 5'dom7 2'5"), "F#m9 Dmaj7 Gmaj7 C#7sus4 C#7 G#dim");
+  assert.equal(say("D minor", "1'9 6'9 4'9 7'6 5'm9 5'9 2'7 3'add9 5'1"), "Dm9 Bbmaj9 Gm9 C6 Am9 Am7b9 Em7b5 Fadd9 A");
+  assert.equal(say("E phrygian", "1'7 2'7 7'7 1'9"), "Em7 Fmaj7 Dm7 Em7b9");
+  assert.equal(say("A major", "1'7 5'9 b7'7"), "Amaj7 E9 Gmaj7");
+  assert.equal(mini.noteName(mini.scaleOf("scale D minor"), 10), "F");
 });

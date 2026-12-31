@@ -33,19 +33,20 @@ python3 -m http.server -d dist                     # http://localhost:8000
   before has been heard.
 - `page/index.html`: the screen. `code.js` finds in the text the step that
   sounds, `themes.js` has the colours.
-- `page/mini.html`: the same songs on a screen with little more than the text. A
-  song is said in orders, `bass rolling` in place of
-  `track bass { play { ... } on C#2 }`, and each line draws its rhythm, hollow
-  until it sounds. The key is said once, `key C# minor`, and the rest counts in it:
-  `chords'9 1 1 4 1`, `4'7`, `b2'7`, `lead 1 - - 3:0.5`, with the chord or the note each one
-  is written small under it. A switch shows the same song with its notes in place, each
-  step lit as it sounds; the patterns and the sounds have a tab each, and
-  everything can be edited. `page/orders.js` turns the songs into orders and
-  back. The engine gets the same text either way, so the switch is not heard, and
-  `test.mjs` checks that no song changes on the way there and back. It is an
-  experiment beside `index.html`, which does not use it.
-- `rigs.mjs` writes `dist/rigs.js` and measures the gain that levels each rig, so
-  the page does not have to: finding it means rendering a song.
+- `page/mini.html`: the same idea with little more than the text, and the text is
+  a tatum file as it stands: `use techno`, `chords 1'9 6'9/2`, `bass rolling`.
+  Nothing is translated on the way to the engine, so what is on the screen can be
+  pasted in a `.synth`. Each line draws its rhythm, hollow until it sounds, and
+  each degree has its note written small under it. A switch puts the notes of
+  every figure in place of its name, which is tatum too and plays the same samples
+  (`test.mjs` checks it); a tab each has the kit's patterns and sounds, and what is
+  changed there goes in the song under its `use`, as "Copiar" gives it.
+  `page/songs.js` writes a song out of a number over the kit, and `page/lines.js`
+  reads a line enough to draw it. It is an experiment beside `index.html`, which
+  does not use it.
+- `rigs.mjs` writes `dist/rigs.js`, and `dist/kit.js` out of the kit in `core/`, and
+  measures the gain that levels each, so the page does not have to: finding it
+  means rendering a song.
 - `page/engine.head.js`, `page/engine.tail.js`: the engine in an AudioWorklet, or
   in the page where there is no worklet. `build.sh` puts wasm-bindgen's glue
   between the two. If the engine panics, `engine.tail.js` starts another
