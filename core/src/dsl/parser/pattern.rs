@@ -184,23 +184,9 @@ impl Parser {
                                 });
                             }
                             Token::Number(v) => {
-                                self.advance();
-                                let degree = math::floor(v) as u8;
-                                let octave = ((v - math::floor(v)) * 10.0 + 0.5) as u8;
-                                if (1..=7).contains(&degree) {
-                                    let vel = if matches!(self.peek(), Token::Colon) {
-                                        self.advance();
-                                        self.expect_number()
-                                    } else {
-                                        None
-                                    };
-                                    notes.push(NoteStep {
-                                        note: NoteRef::Degree(degree, octave),
-                                        velocity: vel,
-                                        plock: PLock::default(),
-                                        slide: false,
-                                    });
-                                }
+                                let note = self.degree(v);
+                                let velocity = self.step_velocity();
+                                notes.push(NoteStep { note, velocity, plock: PLock::default(), slide: false });
                             }
                             Token::Ident(ref word) if word == "_" => {
                                 let note = self.hole();
@@ -318,24 +304,10 @@ impl Parser {
                                 subs.push(NoteStep { note, velocity, plock: PLock::default(), slide });
                             }
                             Token::Number(v) => {
-                                let v = *v;
-                                self.advance();
-                                let degree = math::floor(v) as u8;
-                                let octave = ((v - math::floor(v)) * 10.0 + 0.5) as u8;
-                                if (1..=7).contains(&degree) {
-                                    let velocity = if matches!(self.peek(), Token::Colon) {
-                                        self.advance();
-                                        self.expect_number()
-                                    } else {
-                                        None
-                                    };
-                                    subs.push(NoteStep {
-                                        note: NoteRef::Degree(degree, octave),
-                                        velocity,
-                                        plock: PLock::default(),
-                                        slide: core::mem::take(&mut slide_next),
-                                    });
-                                }
+                                let note = self.degree(*v);
+                                let velocity = self.step_velocity();
+                                let slide = core::mem::take(&mut slide_next);
+                                subs.push(NoteStep { note, velocity, plock: PLock::default(), slide });
                             }
                             _ => {
                                 self.advance();
@@ -386,11 +358,9 @@ impl Parser {
                 }
                 // Scale degree: 1.3 = degree 1, octave 3
                 Token::Number(v) => {
-                    self.advance();
-                    if let Some(note) = degree(v) {
-                        let slide = core::mem::take(&mut pending_slide);
-                        self.note_steps(note, slide, &mut current_row);
-                    }
+                    let note = self.degree(v);
+                    let slide = core::mem::take(&mut pending_slide);
+                    self.note_steps(note, slide, &mut current_row);
                 }
                 // `_`: the note `play riff on A2 C3` puts here.
                 Token::Ident(ref word) if word == "_" => {
@@ -634,6 +604,37 @@ impl Parser {
         Some((ChordStep { notes, velocity: None, plock: PLock::default(), bare_symbol }, text))
     }
 
+    /// The number about to be read, as a degree of the scale: `1.3` is the
+    /// first, in octave 3. One that is no degree is an error, and stands for
+    /// the first so what follows it is read as written.
+    fn degree(&mut self, v: f32) -> NoteRef {
+        let (line, col) = (self.span().line, self.span().col);
+        let degree = math::floor(v) as u8;
+        let octave = ((v - math::floor(v)) * 10.0 + 0.5) as u8;
+        // `b2.4` reads as the note B2 and a number.
+        let after = self.tokens[..self.pos].last().and_then(|s| match &s.token {
+            Token::Note(n) if s.line == line && s.col + n.len() == col => Some(n),
+            _ => None,
+        });
+        let wrong = if let (0, Some(note)) = (degree, after) {
+            Some(format!("`{}` is a note with its octave, not a degree, and takes no `.{}` after it", note, octave))
+        } else if self.decimals() > 1 {
+            Some(format!("a degree has one digit for its octave, 0 to 9, like `{}.3`", degree))
+        } else if (8..=14).contains(&degree) {
+            Some(format!("{} is not a degree of the scale, 1 to 7: an octave up is `{}.{}`", v, degree - 7, octave + 1))
+        } else if !(1..=7).contains(&degree) {
+            Some(format!("{} is not a degree of the scale, 1 to 7 and its octave, like `1.3`", v))
+        } else {
+            None
+        };
+        self.advance();
+        if let Some(message) = wrong {
+            self.errors.push(ParseError { line, col, message });
+            return NoteRef::Degree(1, 3);
+        }
+        NoteRef::Degree(degree, octave)
+    }
+
     /// `:0.8` after a note.
     fn step_velocity(&mut self) -> Option<f32> {
         if !matches!(self.peek(), Token::Colon) {
@@ -708,13 +709,11 @@ impl Parser {
     /// one loop each. Empty where there is no `on`.
     pub(super) fn parse_on(&mut self, track: &str) -> Vec<Root> {
         let mut roots = Vec::new();
-        let mut failed = false;
         if !matches!(self.peek(), Token::Ident(w) if w == "on") {
             return roots;
         }
         self.advance();
         loop {
-            let (line, col) = (self.span().line, self.span().col);
             let single = |note| Step::Note(NoteStep { note, velocity: None, plock: PLock::default(), slide: false });
             let root = match self.peek().clone() {
                 Token::Note(n)
@@ -733,21 +732,7 @@ impl Parser {
                         text,
                     })
                 }
-                Token::Number(v) => {
-                    self.advance();
-                    match degree(v) {
-                        Some(note) => {
-                            let NoteRef::Degree(d, octave) = note else { unreachable!() };
-                            Some(Root { step: single(note), text: format!("{}.{}", d, octave) })
-                        }
-                        None => {
-                            let message = format!("track '{}': {} is not a degree of the scale, 1 to 7", track, v);
-                            self.errors.push(ParseError { line, col, message });
-                            failed = true;
-                            None
-                        }
-                    }
-                }
+                Token::Number(v) => Some(Root { step: single(self.degree(v)), text: format!("{:.1}", v) }),
                 _ => break,
             };
             if matches!(self.peek(), Token::Colon | Token::LParen | Token::Star | Token::Question) {
@@ -767,7 +752,7 @@ impl Parser {
             }
             roots.extend(root);
         }
-        if roots.is_empty() && !failed {
+        if roots.is_empty() {
             let (line, col) = (self.span().line, self.span().col);
             self.errors.push(ParseError {
                 line,
@@ -933,13 +918,6 @@ impl Parser {
         }
         matches!(self.tokens[i].token, Token::Ident(_)) && matches!(self.tokens[i + 1].token, Token::Colon)
     }
-}
-
-/// `1.3`: degree 1, octave 3. `None` for a number that is no degree.
-fn degree(v: f32) -> Option<NoteRef> {
-    let degree = math::floor(v) as u8;
-    let octave = ((v - math::floor(v)) * 10.0 + 0.5) as u8;
-    (1..=7).contains(&degree).then_some(NoteRef::Degree(degree, octave))
 }
 
 /// `C7`, `Db9`, `F#11`: a note token whose "octave" is 7 or more is read as a
