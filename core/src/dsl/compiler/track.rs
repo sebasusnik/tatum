@@ -30,6 +30,14 @@ pub(super) fn compile_track(
     defaults: Option<&CompiledTrack>,
     samples_per_bar: f32,
 ) -> Result<CompiledTrack, CompileError> {
+    // Left out here and wherever it could have come from.
+    for (missing, word, like) in
+        [(track.using_instrument.is_empty(), "using", "using lead"), (track.play.is_empty(), "play", "play riff")]
+    {
+        if missing {
+            return Err(CompileError::new(format!("track '{}': has no `{}`, like `{}`", track.name, word, like)));
+        }
+    }
     let instrument_idx = inst_names.iter().position(|n| n == &track.using_instrument).ok_or_else(|| CompileError {
         line: 0,
         message: format!("track '{}': unknown instrument '{}'", track.name, track.using_instrument),
@@ -44,13 +52,13 @@ pub(super) fn compile_track(
     let base = lookup(&track.play)?;
     // A plain `play x` stays exactly what it always was: no new pattern.
     let (pattern_idx, play, play_text) = if track.play_also.is_empty() && track.transforms.is_empty() {
-        (base, None, track.play.clone())
+        (base, None, track.play_words())
     } else {
         let mut bases = alloc::vec![base];
         for name in &track.play_also {
             bases.push(lookup(name)?);
         }
-        let text = transform::describe(&track.play, &track.play_also, &track.transforms);
+        let text = transform::with_words(track.play_words(), &track.transforms);
         let (idx, plan) = transform::plan(&track.name, &bases, &track.transforms, text.clone(), patterns, ctx)?;
         let play = plan.map(|p| {
             plays.push(p);
@@ -271,7 +279,10 @@ pub(super) fn compile_variants(
                     .collect();
                 // A track whose own pattern is missing is already an error.
                 let Some(bases) = bases else { continue };
-                let text = transform::describe(play, also, &transforms);
+                let text = match put {
+                    Some(_) => transform::describe(play, also, &transforms),
+                    None => transform::with_words(track.play_words(), &transforms),
+                };
                 let (pattern_idx, plan) = if bases.len() == 1 && transforms.is_empty() {
                     (bases[0], None)
                 } else {

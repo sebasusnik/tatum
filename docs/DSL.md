@@ -242,16 +242,21 @@ pattern riff { 1.2:0.9  -  ~5.2:0.8  ..  [1.3 3.3 5.3]:0.6  ..  ..  .. }
 | `Fm9` `Dbmaj7/2` `C7:0.6` | chord symbol: root, optional `#`/`b`, quality, optional `/octave` (default 3), then `:velocity` and `(locks)` as usual. Qualities: maj, m, 7, maj7, m7, 9, maj9, m9, add9, madd9, 6, m6, sus2, sus4, 7sus4, dim, dim7, m7b5, aug, 11, m11, 13, maj13, m13, 5, mmaj7. A note token with octave 7 or above (`C7`, `Ab9`) is read as a chord, from octave 3; for a power chord write `E5/3` (bare `E5` is the note). To be sure which you mean: the chord with an octave, `E7/3` (never a note), and the note of octave 7 in brackets, `[E7]` (a chord of one note, which is the note). `tatum check` warns `chord_or_note` when a pattern writes such a token bare and has no other chord symbol in it (`Fm9`, `C7/3`) but does have plain notes; a pattern of nothing but such chords (`C7 .. F7 .. G7 ..`) is plainly a progression and is not warned. |
 | `A2?0.5` `1.3:0.8?0.25` `[A3 C4]?0.5` | the chance a note, degree or chord sounds this time, drawn from the track's own seeded stream, so a render is the same every time. Drum hits take it the same way (`x?0.4`) |
 | `x(3,8)` `C3(3,8)` `x(5,8,2)` | a Euclidean rhythm: 3 hits spread as evenly as 8 steps allow (`x - - x - - x -`), optionally rotated. Expands to that many steps |
+| `{a b c}*4` | a **group**: those steps, that many times over (1 to 256), as if they were typed out. Everything a step can carry goes with it, a group can go inside another, and on a drum lane it repeats that stretch of the lane: `hat: {- - x -}*4`. Note that `<a b c>` is a run inside one step, not one of them per loop as in Strudel: for that, `play a, b, c` |
+| `_` `_+12` `_-5` | a **hole**: the note the track's `play` line gives with `on`, or so many semitones over or under it. See [One figure, many roots](#one-figure-many-roots) |
 | `<x o - X>` on a drum lane | hits inside ONE step, each at its own velocity, `-` a gap: a flam, a 32nd ghost, a roll that swells instead of a machine gun |
 | `1.2:0.8(cutoff=0.4, edepth=0.3, res=0.6, gate=0.5)` | per-step parameter lock: `gate` on every module; the filter on `bass` (it stays until the next lock) and on `keys` and instrument graphs (that note only; `keys` has no filter envelope for `edepth`). `res=` is 0..1 like every filter's resonance, and a value outside it is an error with its line; `cutoff=`, `edepth=` and `gate=` have no one range (it depends on the module), so they are not checked |
+
+A pattern played by one track can be written inside it, with no name to make up:
+`play { 1.2:0.9 - ~5.2:0.8 .. }`. See [Notes inside the track](#notes-inside-the-track).
 
 Drum patterns use labeled lanes:
 
 ```
 pattern beat {
     kick:  X - - -  x - - -  X - - -  x - x:0.6 -
-    snare: - - - -  X - - -  - - - -  X - - -
-    hat:   x x x x  x x x x  x x x x  x x x x
+    snare: {- - - -  X - - -}*2
+    hat:   {x x x:0.6 x}*4
 }
 ```
 
@@ -319,9 +324,38 @@ pattern is compiled ahead, and the audio thread only reads steps. A `play`
 line without these words compiles exactly as it always has.
 
 In a scene, a track's `play` line carries its own words; a scene that says
-`play x` plays `x` as written. `--tui` shows each track's words under its
+`play x` plays `x` as written, and one that says no `play` plays the top-level
+line, words and all. `--tui` shows each track's words under its
 name, lit on the loops they change, and its keys write them into the file
 (`?` lists them; see [TUI.md](TUI.md)).
+
+### One figure, many roots
+
+A bass line is often one figure on four notes, and a pad one rhythm on four chords. Write
+the figure once with `_` where the note goes, and the notes on the `play` line after `on`:
+
+```
+pattern drive { _:0.9 - _ _  - _ _+12:0.7 -  _:0.9 - _ _  _+7 - _+12 - }
+pattern swell { _:0.6 ..*14 - }
+
+track bass { play drive on F#2 D2 B1 C#2 using acid }
+track pad  { play swell on F#m9 Dmaj9 Bm9 C#7sus4 using cloud }
+```
+
+Each loop of the pattern takes the next one and then they start over, exactly as
+`play a, b, c, d` does: that is what it stands for, and it renders the same. What `on`
+takes is a note (`F#2`), a degree (`1.2`, which follows the song's scale) or a chord symbol
+(`Bm9`, `Bm9/2`). Everything else stays in the pattern: a `_` carries velocity, chance,
+slide, locks, ratchets and Euclidean rhythms like any note, and can sit in `[_ _+7]` and
+`<_ _+12>`.
+
+- `_+N` and `_-N` count semitones, with the sign against the `_`: `_ - 1.2` is a hole, a
+  rest and a note. To follow the scale, use the transform after it: `on 1.2 4.2 up 2`.
+- A chord fills a `_` that stands alone. `_+12`, `~_` and a `_` inside brackets are one
+  note, so with a chord they are an error.
+- It goes in a list, in a scene and with notes in place: `play { _ - _+12 - } on A2 C3`.
+- A pattern with a `_` and no `on`, or an `on` for a pattern with no `_`, is an error. A
+  pad cannot give one: it plays patterns with their notes written.
 
 ## Tracks
 
@@ -360,6 +394,43 @@ track pad { play chords using cloud level 0.3 reverb_send 0.5
                 > lowpass(3000, 0.05, lfo_bars=16, lfo_depth=1200)
                 > autopan(0.4, bars=8) > master }
 ```
+
+### Notes inside the track
+
+`play` takes the notes themselves in place of a pattern's name. Everything a pattern can
+hold can go in the braces, drum lanes too, and the transforms and the track's other options
+follow them:
+
+```
+track bass { play { 1.2:0.9 - - 1.2  - 3.2 - 5.1 } every 4 rev using acid level 0.6 }
+
+track drums {
+    play {
+        kick: X - - -  X - - -  X - - -  X - - -
+        hat:  - - x -  - - x -  - - x -  - - x x:0.5
+    }
+}
+```
+
+It goes wherever a pattern's name does: in a list, where the loops take turns
+(`play riff, { 5.2 - 4.2 - }`), and in a scene's track. The notes belong to that track. A
+pattern two tracks share, or one a pad calls, still needs a name.
+
+**A track with no `using` plays the instrument that has its name**, so `module bass acid`
+is what `track acid` plays unless it says otherwise. If there is none and the track writes
+its notes in place, it gets a plain module: `beats` for drum lanes, `keys` for notes, and
+`tatum check` says so (`default_instrument`). It is called as the track is, so
+`auto lead cutoff 400hz > 4khz` already reaches it, and the day the sound matters
+`module keys lead { cutoff 900hz attack 20ms }` is all there is to add. These two lines are
+a song:
+
+```
+track drums { play { kick: X - - -  X - - - } }
+track lead  { play { Am9:0.6 .. .. ..  - - E4 - } }
+```
+
+A track that plays a pattern by name gets no such default: there, no `using` is an error,
+because it is nearly always a forgotten word or a misspelt track.
 
 ### Choke
 
@@ -869,8 +940,34 @@ arrange { intro x4  drop x8  outro x2 }
 
 A scene reconfigures existing tracks by name, in any order; a track not declared at
 top level is a compile error, and so is an unknown override. Tracks the scene does not
-mention are silent for its duration. `auto` runs over the scene's whole length in the
+mention are silent for its duration. What a track leaves out, it takes from the top level:
+`track drums { }` is the track exactly as it stands there, and `track bass { level 0.4 }`
+is that with another level. A `play` of its own comes with its own transforms. `auto` runs over the scene's whole length in the
 arrangement and its targets are validated: the module and parameter must exist.
+
+### A scene that starts from another
+
+`extends` starts a scene from the tracks of one written above it. The scene then says only
+what changes, with the rule a redefinition follows:
+
+```
+scene verse {
+    track drums { }                      # as at the top level
+    track bass  { level 0.5 }
+    track pad   { }
+}
+scene drop {
+    extends verse                        # drums, bass and pad, as the verse has them
+    track drums { play busy }            # another pattern, everything else the same
+    track lead  { }                      # one more track
+    track pad   { level 0 }              # and one that sits this scene out
+}
+scene outro extends drop { track lead { level 0 } }    # the same, on the scene's own line
+```
+
+Only the tracks come along. The parent's `auto` lanes, `tempo` and overrides are its own: a
+lane runs over the length of the scene it was written in. The parent has to stand above the
+scene that extends it; a name that is not there is an error.
 
 ### A lane on an argument of a node
 
@@ -2629,6 +2726,7 @@ never moves" instead of only "this parses". Each one came from a real session.
 | --- | --- | --- |
 | `static_pad` | a `keys`/`fm` track holds notes for 8+ steps with no LFO, vibrato, arp or `auto` | sustained sounds that do not move stop being heard as sound and start being heard as a drone of level |
 | `level_used_as_fader` | a sustained track's `level` moves more than 3 dB between scenes | a continuous bed is not a fader; riding it is audible as the bed changing volume under everything else |
+| `default_instrument` | a track writes its notes in place, has no `using`, and nothing has its name | it plays a plain `keys` or `beats`, which is a start and not a sound: give it parameters with a `module` of the track's name, or another instrument with `using` |
 | `dry_mix` | nothing uses `reverb_send`, `delay_send` or a bus | everything sits at the same depth |
 | `mono_mix` | fewer than a third of the tonal tracks are panned off centre | instruments in the same place cannot be told apart |
 | `chord_into_mono_voice` | a chord plays through a `keys` module whose `voice_mode` is not `poly`, or through a `bass`, which has one voice | only the last note of the chord sounds: unison, octave and fifth stack their voices on one note, and `bass` has one to begin with. Exempt when the track has an `arp`, where the chord is the note set the arpeggiator walks rather than something meant to sound at once. `fm` is eight-voice and is never flagged |

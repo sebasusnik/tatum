@@ -215,3 +215,16 @@ fn a_dust_with_no_envelope_is_flagged() {
     let plain = bare.replace("dust(6hz, spread=12db, level=30db) as d", "osc saw(110) as d");
     assert!(!lints(&plain).contains(&"dust_without_envelope"));
 }
+
+/// A track panned at the top level is panned in the scenes that leave it out.
+#[test]
+fn mono_mix_reads_the_pan_a_scene_inherits() {
+    let song = |pan: &str| {
+        let tracks: String =
+            (0..4).map(|i| format!("track t{i} {{ play p using k reverb_send 0.2 {pan} }}\n")).collect();
+        let scene: String = (0..4).map(|i| format!("track t{i} {{ }} ")).collect();
+        format!("module keys k {{ }}\npattern p {{ A3 - }}\n{tracks}scene a {{ {scene} }}\nscene b {{ {scene} }}\n")
+    };
+    assert!(!lints(&song("pan 0.4")).contains(&"mono_mix"));
+    assert!(lints(&song("pan 0")).contains(&"mono_mix"));
+}

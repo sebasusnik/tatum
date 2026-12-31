@@ -13,6 +13,8 @@ pub fn resolve_note(note: &crate::dsl::ast::NoteRef, scale_intervals: &[u8], roo
     match note {
         crate::dsl::ast::NoteRef::Absolute(name) => note_name_to_midi(name),
         crate::dsl::ast::NoteRef::Midi(m) => *m,
+        // Only in a pattern nothing plays: any note will do.
+        crate::dsl::ast::NoteRef::Hole(up) => (60 + *up as i16).clamp(0, 127) as u8,
         crate::dsl::ast::NoteRef::Degree(degree, octave) => {
             // degree is 1-7, map to 0-indexed
             let deg_idx = (*degree as usize).saturating_sub(1) % scale_intervals.len();

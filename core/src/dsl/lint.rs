@@ -268,12 +268,12 @@ pub fn lint_song(song: &Song) -> Vec<Lint> {
         }
         let floor_hz = 20.0 / detune;
         // every pattern this track plays, top level and in scenes
-        let played = core::iter::once(track.play.clone()).chain(
-            song.scenes.iter().filter_map(|sc| sc.tracks.iter().find(|t| t.name == track.name).map(|t| t.play.clone())),
-        );
+        let played = core::iter::once(track)
+            .chain(song.scenes.iter().filter_map(|sc| sc.tracks.iter().find(|t| t.name == track.name)))
+            .flat_map(|t| core::iter::once(&t.play).chain(t.play_also.iter()));
         let mut worst: Option<(f32, f32, String)> = None;
         for pat in played {
-            if let Some((lo, hi, name)) = note_span_hz(song, &pat) {
+            if let Some((lo, hi, name)) = note_span_hz(song, pat) {
                 if worst.as_ref().is_none_or(|(_, h, _)| hi > *h) {
                     worst = Some((lo, hi, name));
                 }
@@ -740,7 +740,9 @@ pub fn lint_song(song: &Song) -> Vec<Lint> {
             .iter()
             .filter(|t| song.module_defs.iter().any(|m| m.name == t.using_instrument && m.module_type != "beats"))
             .collect();
-        let panned = tonal.iter().filter(|t| t.pan.is_some_and(|p| crate::math::abs(p) > 0.15)).count();
+        // A scene's track that says no pan is where the top level puts it.
+        let pan = |t: &TrackDef| t.pan.or_else(|| song.tracks.iter().find(|g| g.name == t.name)?.pan).unwrap_or(0.0);
+        let panned = tonal.iter().filter(|t| crate::math::abs(pan(t)) > 0.15).count();
         if tonal.len() >= 4 && panned * 3 < tonal.len() {
             out.push(lint(
                 "mono_mix",
@@ -993,6 +995,19 @@ pub fn lint_song(song: &Song) -> Vec<Lint> {
         ));
     }
 
+    // ── default_instrument: a track that never said what it sounds like ──
+    for name in &song.plain_tracks {
+        let Some(m) = song.module_defs.iter().find(|m| &m.name == name) else { continue };
+        out.push(lint(
+            "default_instrument",
+            format!("track '{}' has no `using`, so it plays a plain `{}` module, called '{}' too", name, m.module_type, name),
+            &format!(
+                "Give it a sound: `module {} {} {{ ... }}` sets this one's parameters, and `using <instrument>` on the track plays another.",
+                m.module_type, name
+            ),
+        ));
+    }
+
     // ── unused definitions ──
     for m in &song.module_defs {
         if !all_tracks.iter().any(|t| t.using_instrument == m.name) {
@@ -1012,7 +1027,7 @@ pub fn lint_song(song: &Song) -> Vec<Lint> {
     let unplayed: Vec<&str> = song
         .patterns
         .iter()
-        .filter(|p| !all_tracks.iter().any(|t| t.play == p.name))
+        .filter(|p| !all_tracks.iter().any(|t| t.play == p.name || t.play_also.contains(&p.name)))
         // A pattern a pad has a track play is played: `pad 36 > latch fig play cel5`.
         .filter(|p| {
             !song

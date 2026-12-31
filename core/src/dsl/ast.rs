@@ -28,6 +28,9 @@ pub struct Song {
     /// it plays, and the computer keys that call them. Read by a live
     /// session, like `midi`.
     pub perform: PerformSetup,
+    /// Tracks that name no instrument and got a plain module of their own
+    /// name: it is in `module_defs` like any other. Only `check` reads this.
+    pub plain_tracks: Vec<String>,
 }
 
 /// `zone`, `lock` and `key` lines of the `midi` blocks, the `perform`
@@ -558,6 +561,10 @@ pub enum NoteRef {
     Absolute(String), // "A1", "C#4", "G0"
     Degree(u8, u8),   // (degree 1-7, octave 0-9)
     Midi(u8),         // resolved, e.g. from a chord symbol
+    /// `_`, and `_+7`, that many semitones over it: the note that `play riff
+    /// on A2 C3` puts there, another each loop. The parser fills every one a
+    /// track plays, so only a pattern that nothing plays still has any.
+    Hole(i8),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -577,11 +584,52 @@ pub struct DrumStep {
     pub plock: PLock,
 }
 
+/// One of the patterns of a `play` line, as the line wrote it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlayItem {
+    /// The pattern's name: one the file gave it, or for `{ ... }` the one its
+    /// track gives it (`is_inline`).
+    pub pattern: String,
+    /// `on A2 C3`: what fills the pattern's `_`, one loop each in turn.
+    pub on: Vec<Root>,
+}
+
+/// One of the notes or chords after `on`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Root {
+    /// As the line writes it: `F#2`, `1.2`, `Bm9/1`.
+    pub text: String,
+    /// A `Step::Note` or a `Step::Chord`.
+    pub step: Step,
+}
+
+impl PatternDef {
+    /// The name of the notes written inside a track: `{lead}`, `{drop.lead}`
+    /// in a scene, `{lead 2}` for the second of a line. No name in a file can
+    /// have a brace, so none can take it; and it comes from the track and not
+    /// from a count, so a live edit above it leaves the track playing.
+    pub fn inline_name(scene: Option<&str>, track: &str, nth: usize) -> String {
+        let scene = scene.map(|s| alloc::format!("{}.", s)).unwrap_or_default();
+        let nth = if nth > 1 { alloc::format!(" {}", nth) } else { String::new() };
+        alloc::format!("{{{}{}{}}}", scene, track, nth)
+    }
+
+    /// Whether a pattern's name is one no file wrote.
+    pub fn is_inline(name: &str) -> bool {
+        name.starts_with('{')
+    }
+}
+
 /// Track definition.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TrackDef {
     pub name: String,
     pub play: String, // pattern name
+    /// What the line says it plays, for showing it back and writing it again:
+    /// `play` and `play_also` can hold names no file has.
+    pub written: Vec<PlayItem>,
+    /// Where the `play` is.
+    pub play_line: Line,
     /// `play a, b, c`: the patterns after the first, one loop each in turn.
     pub play_also: Vec<String>,
     /// `play a every 4 rev shift 2`: what is done to the pattern, in order.
@@ -599,6 +647,41 @@ pub struct TrackDef {
     pub arp: Option<ArpDef>,              // `arp up rate=16 gate=0.6 octaves=2`, `arp off`
     /// `choke open`: a note of this track cuts what track `open` is sounding.
     pub choke: Option<String>,
+}
+
+impl TrackDef {
+    /// Take what `from` plays, if this definition says nothing about it. What
+    /// a line plays and what is done to it go together: a `play` of its own
+    /// brings its own transforms, and none means none.
+    pub fn inherit_play(&mut self, from: &TrackDef) {
+        if self.play.is_empty() {
+            self.play = from.play.clone();
+            self.play_also = from.play_also.clone();
+            self.written = from.written.clone();
+            self.play_line = from.play_line;
+            self.transforms = from.transforms.clone();
+        }
+    }
+
+    /// The patterns of the `play` line in the words of the file, without the
+    /// transforms. Notes written in place read `{...}`, and `{_...}` where
+    /// `on` fills them: each still parses as what it stands for.
+    pub fn play_words(&self) -> String {
+        let mut words = String::new();
+        for (i, item) in self.written.iter().enumerate() {
+            words += if i > 0 { ", " } else { "" };
+            words += match (PatternDef::is_inline(&item.pattern), item.on.is_empty()) {
+                (true, true) => "{...}",
+                (true, false) => "{_...}",
+                _ => &item.pattern,
+            };
+            for (k, root) in item.on.iter().enumerate() {
+                words += if k > 0 { " " } else { " on " };
+                words += &root.text;
+            }
+        }
+        words
+    }
 }
 
 /// A change made to a pattern on the `play` line. Each works on the
@@ -722,6 +805,9 @@ pub struct AutomationDef {
 #[derive(Debug, Clone, PartialEq)]
 pub struct SceneDef {
     pub name: String,
+    /// The scene this one starts from. Its tracks are already in `tracks`,
+    /// merged with this scene's own: the parser does it, so everything that
+    /// reads a scene reads it whole.
     pub extends: Option<String>,
     pub tempo: Option<f32>,
     pub overrides: Vec<Override>,

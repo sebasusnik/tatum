@@ -483,6 +483,11 @@ pub fn describe(play: &str, also: &[String], transforms: &[Transform]) -> String
         s += ", ";
         s += a;
     }
+    with_words(s, transforms)
+}
+
+/// `s`, what a line plays, and the transforms after it.
+pub fn with_words(mut s: String, transforms: &[Transform]) -> String {
     for t in transforms {
         s += " ";
         s += &word(t);

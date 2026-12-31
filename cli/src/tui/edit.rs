@@ -9,7 +9,8 @@
 //! only says what it changes.
 
 use tatum_core::dsl::ast::Transform;
-use tatum_core::dsl::compiler::transform::describe;
+use tatum_core::dsl::compiler::transform::with_words;
+use tatum_core::dsl::transform_words::WORDS;
 
 /// What a key does to the selected track's `play` line.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -45,10 +46,14 @@ impl Toggle {
     }
 }
 
-/// The words a track's `play` clause says: the patterns and the transforms.
+/// What a track's `play` clause says: the patterns, in the file's words, and
+/// the transforms.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Clause {
-    pub patterns: Vec<String>,
+    /// `riff, turn`, or `{...}` where the track writes its notes in place:
+    /// they are in the file and not here, so only the file's own text can be
+    /// written back (`rewrite`).
+    pub play: String,
     pub transforms: Vec<Transform>,
 }
 
@@ -57,13 +62,11 @@ impl Clause {
     pub fn parse(text: &str) -> Option<Clause> {
         let song = tatum_core::dsl::parse(&format!("track t {{ play {} }}", text)).ok()?;
         let t = song.tracks.first()?;
-        let mut patterns = vec![t.play.clone()];
-        patterns.extend(t.play_also.iter().cloned());
-        Some(Clause { patterns, transforms: t.transforms.clone() })
+        Some(Clause { play: t.play_words(), transforms: t.transforms.clone() })
     }
 
     pub fn text(&self) -> String {
-        describe(&self.patterns[0], &self.patterns[1..], &self.transforms)
+        with_words(self.play.clone(), &self.transforms)
     }
 
     pub fn apply(&mut self, op: Op) {
@@ -140,23 +143,47 @@ const OPTIONS: [&str; 11] =
 
 /// `text` with `track`'s `play` clause set to `clause`. `current` is what the
 /// track plays now, for a file that does not define the track itself.
+///
+/// Notes written in the clause are never rewritten: where the file's line has
+/// some, its patterns stay as they are, to the character, and only the
+/// transforms after them change.
 pub fn rewrite(text: &str, track: &str, clause: &Clause) -> Result<String, String> {
-    // A scene restates what its tracks play, so the top-level line would
+    // Where a scene says what its track plays, the top-level line would
     // change nothing that is heard.
     if in_a_scene(text, track) {
         return Err(format!("'{}' plays from its scenes in this file: write the transform on the scene's line", track));
     }
-    if let Some((start, end)) = top_level_block(text, track) {
+    let elsewhere = || {
+        if clause.play.contains('{') {
+            return Err(format!(
+                "'{}' plays notes written inside it, on another line: write the transform there",
+                track
+            ));
+        }
+        Ok(())
+    };
+    if let Some((start, end)) = blocks(text, "track", Some(track)).pop() {
         let block = &text[start..end];
         let new_block = match play_span(block) {
-            Some((a, b)) => format!("{}{}{}", &block[..a], clause.text(), &block[b..]),
+            Some(span) => {
+                let written = &block[span.start..span.patterns];
+                let play = if written.contains('{') {
+                    with_words(written.to_string(), &clause.transforms)
+                } else {
+                    elsewhere()?;
+                    clause.text()
+                };
+                format!("{}{}{}", &block[..span.start], play, &block[span.end..])
+            }
             None => {
+                elsewhere()?;
                 let open = block.find('{').ok_or("the track block has no `{`")?;
                 format!("{} play {}{}", &block[..=open], clause.text(), &block[open + 1..])
             }
         };
         return Ok(format!("{}{}{}", &text[..start], new_block, &text[end..]));
     }
+    elsewhere()?;
     let mut out = text.to_string();
     if !out.ends_with('\n') {
         out.push('\n');
@@ -165,113 +192,148 @@ pub fn rewrite(text: &str, track: &str, clause: &Clause) -> Result<String, Strin
     Ok(out)
 }
 
-/// Byte range of `track NAME { ... }` outside any scene, braces matched.
-fn top_level_block(text: &str, track: &str) -> Option<(usize, usize)> {
-    let bytes = text.as_bytes();
-    let mut depth = 0i32;
-    let mut i = 0;
-    let mut found = None;
+/// The end of the comment that starts at `i`: its newline, or the end.
+fn past_comment(bytes: &[u8], i: usize) -> usize {
+    bytes[i..].iter().position(|b| *b == b'\n').map_or(bytes.len(), |n| i + n)
+}
+
+/// The end of the word at `i`, as the language reads one: a name can hold a
+/// `#` (`F#2`), which is no comment there, and a number cannot.
+fn past_word(bytes: &[u8], i: usize) -> usize {
+    let number = bytes[i].is_ascii_digit();
+    bytes[i..].iter().position(|b| !(is_word(*b) || *b == b'#' && !number)).map_or(bytes.len(), |n| i + n)
+}
+
+/// Just past the brace that closes the one at `open`.
+fn past_brace(bytes: &[u8], open: usize) -> Option<usize> {
+    let mut depth = 0;
+    let mut i = open;
     while i < bytes.len() {
         match bytes[i] {
             b'#' => {
-                while i < bytes.len() && bytes[i] != b'\n' {
-                    i += 1;
-                }
+                i = past_comment(bytes, i);
+                continue;
+            }
+            b if is_word(b) => {
+                i = past_word(bytes, i);
                 continue;
             }
             b'{' => depth += 1,
-            b'}' => depth -= 1,
-            _ => {}
-        }
-        if depth == 0 && text[i..].starts_with("track") && (i == 0 || !is_word(bytes[i - 1])) {
-            let rest = &text[i + 5..];
-            let name_start = rest.len() - rest.trim_start().len();
-            let name: String = rest.trim_start().chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
-            let after = rest.trim_start()[name.len()..].trim_start();
-            if name == track && after.starts_with('{') && name_start > 0 {
-                found = Some(i);
-            }
-        }
-        i += 1;
-    }
-    let start = found?;
-    let open = start + text[start..].find('{')?;
-    let mut depth = 0;
-    for (k, c) in text[open..].char_indices() {
-        match c {
-            '{' => depth += 1,
-            '}' => {
+            b'}' => {
                 depth -= 1;
                 if depth == 0 {
-                    return Some((start, open + k + 1));
+                    return Some(i + 1);
                 }
             }
             _ => {}
         }
+        i += 1;
     }
     None
 }
 
-/// Where the words after `play` run, inside a block: up to the next option,
-/// the end of the line, a comment or the block's `}`.
-fn play_span(block: &str) -> Option<(usize, usize)> {
-    let bytes = block.as_bytes();
-    let (at, _) = block.match_indices("play").find(|(i, _)| {
-        (*i == 0 || !is_word(bytes[i - 1])) && bytes.get(i + 4).is_some_and(|b| *b == b' ' || *b == b'\t')
-    })?;
-    let blank = |b: u8| b == b' ' || b == b'\t';
-    let mut i = at + 4;
-    while i < bytes.len() && blank(bytes[i]) {
-        i += 1;
+/// Byte ranges of the `KEYWORD NAME ... { ... }` blocks of `text`, outside any
+/// other block, in order. Every name, if it is `None`.
+fn blocks(text: &str, keyword: &str, name: Option<&str>) -> Vec<(usize, usize)> {
+    let bytes = text.as_bytes();
+    let mut found = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'#' => i = past_comment(bytes, i),
+            b'{' => i = past_brace(bytes, i).unwrap_or(bytes.len()),
+            b if is_word(b) => {
+                let start = i;
+                i = past_word(bytes, i);
+                if &bytes[start..i] != keyword.as_bytes() {
+                    continue;
+                }
+                let head_end = bytes[i..].iter().position(|b| matches!(b, b'{' | b'#')).map_or(bytes.len(), |n| i + n);
+                let said = text[i..head_end].split_whitespace().next();
+                if bytes.get(head_end) == Some(&b'{') && (name.is_none() || said == name) {
+                    let Some(end) = past_brace(bytes, head_end) else { break };
+                    found.push((start, end));
+                    i = end;
+                }
+            }
+            _ => i += 1,
+        }
     }
-    let first = i;
-    let mut end = first;
-    while i < bytes.len() && !matches!(bytes[i], b'\n' | b'}' | b'#') {
-        let word_start = i;
-        while i < bytes.len() && !bytes[i].is_ascii_whitespace() && bytes[i] != b'}' {
-            i += 1;
-        }
-        if OPTIONS.contains(&&block[word_start..i]) {
-            break;
-        }
-        end = i;
-        while i < bytes.len() && blank(bytes[i]) {
-            i += 1;
-        }
-    }
-    Some((first, end))
+    found
 }
 
-/// Whether a `scene` block in the text names the track.
-fn in_a_scene(text: &str, track: &str) -> bool {
-    let mut rest = text;
-    while let Some(at) = rest.find("scene ") {
-        let body = &rest[at..];
-        let Some(open) = body.find('{') else { break };
-        let mut depth = 0;
-        let mut end = body.len();
-        for (k, c) in body[open..].char_indices() {
-            match c {
-                '{' => depth += 1,
-                '}' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        end = open + k + 1;
-                        break;
-                    }
+/// The words after `play`: from `start`, the patterns up to `patterns`, and
+/// the transforms up to `end`.
+#[derive(Debug)]
+struct Span {
+    start: usize,
+    patterns: usize,
+    end: usize,
+}
+
+/// The `play` clause of a track's block: up to its next option, the end of
+/// the line, a comment or the block's `}`. The braces of notes written in the
+/// clause are inside it, whatever they hold.
+fn play_span(block: &str) -> Option<Span> {
+    let bytes = block.as_bytes();
+    let blank = |b: u8| b == b' ' || b == b'\t';
+    let skip = |mut i: usize, over: &dyn Fn(u8) -> bool| {
+        while i < bytes.len() && over(bytes[i]) {
+            i += 1;
+        }
+        i
+    };
+    let mut i = block.find('{')? + 1;
+    // To the `play`, past comments and the braces of whatever is before it.
+    loop {
+        match *bytes.get(i)? {
+            b'#' => i = past_comment(bytes, i),
+            b'{' => i = past_brace(bytes, i)?,
+            b if is_word(b) => {
+                let start = i;
+                i = past_word(bytes, i);
+                if &block[start..i] == "play" {
+                    break;
                 }
-                _ => {}
             }
+            _ => i += 1,
         }
-        let scene = &body[..end];
-        let words: Vec<&str> =
-            scene.split(|c: char| !(c.is_alphanumeric() || c == '_')).filter(|w| !w.is_empty()).collect();
-        if words.windows(2).any(|w| w[0] == "track" && w[1] == track) {
-            return true;
-        }
-        rest = &rest[at + end.max(6)..];
     }
-    false
+    // The pattern may be on the next line, here and after a comma.
+    i = skip(i, &|b| b.is_ascii_whitespace());
+    let start = i;
+    let (mut end, mut patterns) = (start, None);
+    // A pattern is due: whatever the word is, it is a name.
+    let mut due = true;
+    while i < bytes.len() && !matches!(bytes[i], b'\n' | b'}' | b'#') {
+        let at = i;
+        match bytes[i] {
+            b'{' => i = past_brace(bytes, i)?,
+            b',' => i += 1,
+            _ => i = skip(i, &|b| !b.is_ascii_whitespace() && !matches!(b, b'{' | b'}' | b',')),
+        }
+        let word = &block[at..i];
+        if !due && OPTIONS.contains(&word) {
+            break;
+        }
+        if !due && patterns.is_none() && (WORDS.contains(&word) || word == "palindrome") {
+            patterns = Some(end);
+        }
+        due = word == ",";
+        end = i;
+        i = if due { skip(i, &|b| b.is_ascii_whitespace()) } else { skip(i, &blank) };
+    }
+    Some(Span { start, patterns: patterns.unwrap_or(end), end })
+}
+
+/// Whether a `scene` block in the text says what the track plays. One that
+/// only names the track plays the top-level line.
+fn in_a_scene(text: &str, track: &str) -> bool {
+    blocks(text, "scene", None).into_iter().any(|(start, end)| {
+        let scene = &text[start..end];
+        let inside = scene.find('{').map_or("", |open| &scene[open + 1..scene.len() - 1]);
+        blocks(inside, "track", Some(track)).into_iter().any(|(a, b)| play_span(&inside[a..b]).is_some())
+    })
 }
 
 fn is_word(b: u8) -> bool {
@@ -347,6 +409,80 @@ mod tests {
             out.replace("level", "using b level")
         ))
         .is_ok());
+    }
+
+    const LEAD: &str =
+        "module bass low { }\npattern x { A2 }\npattern q { A2 }\npattern riff { A2 }\npattern turn { A2 }\n\
+                        track lead { using low }\ntrack u { using low play q }\n";
+
+    /// A key pressed on a track that writes its notes in place changes what is
+    /// done to them, and never the notes: every op, on lines written every way.
+    #[test]
+    fn a_key_never_touches_notes_written_in_the_line() {
+        let notes_on = "{ _:0.9 - _ [E3 C3] }";
+        let notes = "{\n        A2:0.9 - {C3 -}*2   # rev } level\n        E3*2 .. - -\n    }";
+        let ops = [
+            Op::Toggle(Toggle::Rev),
+            Op::Toggle(Toggle::Fast),
+            Op::Toggle(Toggle::EveryRev),
+            Op::Shift(2),
+            Op::Up(-1),
+            Op::Degrade,
+            Op::Clear,
+        ];
+        for line in [
+            format!("# track lead {{ play x }}\ntrack lead {{ using low play {notes} level 0.5 }}\n"),
+            format!(
+                "track lead {{\n    # play this\n    play {notes} shift 1\n    level 0.5\n}}\ntrack u {{ play q }}\n"
+            ),
+            format!("track lead {{ play {notes_on} on A2 F#2 Bm9/1 1.2 rev level 0.3 using low }}\n"),
+            format!("track lead {{ play riff, {notes},\n  turn slow 2 }}\n"),
+        ] {
+            // What the screen hands back is what the engine says it plays.
+            let song = tatum_core::dsl::parse(&format!("{LEAD}{line}")).unwrap();
+            let playing = tatum_core::dsl::compiler::compile(&song).unwrap().tracks.remove(0).play_text;
+            let mut clause = clause(&playing);
+            clause.apply(Op::Clear);
+            let mut text = line.clone();
+            for op in ops {
+                clause.apply(op);
+                text = rewrite(&text, "lead", &clause).unwrap();
+                assert!(text.contains(notes) || text.contains(&format!("{notes_on} on A2 F#2 Bm9/1 1.2")), "{text}");
+                let song = tatum_core::dsl::parse(&text).unwrap_or_else(|e| panic!("{e:?}\n{text}"));
+                assert_eq!(song.tracks[0].transforms, clause.transforms, "{text}");
+                assert_eq!(song.tracks[0].level, tatum_core::dsl::parse(&line).unwrap().tracks[0].level);
+            }
+            let plain = line.replace(" shift 1", "").replace(" slow 2", "").replace(" rev level 0.3", " level 0.3");
+            assert_eq!(text, plain, "cleared, the line is as it was");
+        }
+    }
+
+    /// The screen plays what was last loaded; the file may have moved on, or
+    /// the notes may be in the rig.
+    #[test]
+    fn notes_that_are_not_in_the_line_are_not_made_up() {
+        for text in ["use \"_rig.synth\"\n", "track lead { level 0.4 }\n", "track lead { play riff }\n"] {
+            let err = rewrite(text, "lead", &clause("{...} rev")).unwrap_err();
+            assert!(err.contains("notes written inside it"), "{err}");
+        }
+        // Written since: the line's notes win over the name it had.
+        let out = rewrite("track lead { play { A2 - } }\n", "lead", &clause("riff rev")).unwrap();
+        assert_eq!(out, "track lead { play { A2 - } rev }\n");
+    }
+
+    #[test]
+    fn a_list_that_goes_on_the_next_line_is_replaced_whole() {
+        let out = rewrite("track t { play a,\n    b rev level 1 }\n", "t", &clause("a, b fast 2")).unwrap();
+        assert_eq!(out, "track t { play a, b fast 2 level 1 }\n");
+    }
+
+    /// A scene that only names the track plays the top-level line, so the key
+    /// is heard there.
+    #[test]
+    fn a_track_a_scene_inherits_is_rewritten() {
+        let text = "track t { play p }\nscene s { track t { level 0.2 } }\nscene u extends s { track v { play p } }\n";
+        let out = rewrite(text, "t", &clause("p rev")).unwrap();
+        assert!(out.starts_with("track t { play p rev }\n"), "{out}");
     }
 
     #[test]
