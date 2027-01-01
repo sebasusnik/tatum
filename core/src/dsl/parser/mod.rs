@@ -661,7 +661,7 @@ pub(crate) fn did_you_mean(name: &str, known: &[&str]) -> String {
 fn looks_like(text: &str) -> Option<&'static str> {
     Some(match text {
         "\u{2013}" | "\u{2014}" | "\u{2212}" => "-",
-        "\u{2018}" | "\u{2019}" | "\u{b4}" | "`" => "'",
+        "\u{b4}" | "`" => "'",
         "\u{266f}" => "#",
         "\u{266d}" => "b",
         "\u{2026}" => "..",
