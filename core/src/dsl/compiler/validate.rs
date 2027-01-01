@@ -7,6 +7,7 @@ use alloc::format;
 
 use crate::dsl::ast::*;
 use crate::dsl::error::CompileError;
+use crate::dsl::parser::did_you_mean;
 use crate::params::{self, ModuleKind};
 
 use super::module::unknown_param_message;
@@ -228,11 +229,22 @@ pub(super) fn validate_scale(song: &Song) -> Vec<CompileError> {
     let Some(def) = &song.globals.scale else { return Vec::new() };
     let mut errors = Vec::new();
     if scale::root_pc(&def.root).is_none() {
-        errors.push(CompileError::new(format!("scale: '{}' is not a root; write one like E, F# or Bb", def.root)));
+        errors.push(CompileError::at(
+            def.line.0,
+            format!("scale: '{}' is not a root; write one like E, F# or Bb", def.root),
+        ));
     }
     if scale::intervals(&def.kind).is_none() {
         let known: Vec<&str> = scale::names().collect();
-        errors.push(CompileError::new(format!("scale: '{}' is not a scale; one of {}", def.kind, known.join(", "))));
+        errors.push(CompileError::at(
+            def.line.0,
+            format!(
+                "scale: '{}' is not a scale; one of {}{}",
+                def.kind,
+                known.join(", "),
+                did_you_mean(&def.kind, &known)
+            ),
+        ));
     }
     errors
 }
@@ -501,6 +513,16 @@ pub(super) fn validate_automations(song: &Song) -> Vec<CompileError> {
         let target = auto.target.as_str();
         let unit = |i: usize| auto.units.get(i).and_then(|u| u.as_deref());
         let words = target.replace('.', " ");
+        let at = |message: String| CompileError::at(auto.line.0, message);
+        // Told before anything that is said of its values: a name nobody has
+        // takes no unit either.
+        let owners: Vec<&str> = scene_tracks
+            .iter()
+            .chain(&song.tracks)
+            .map(|t| t.name.as_str())
+            .chain(song.module_defs.iter().map(|m| m.name.as_str()))
+            .chain(song.instruments.iter().map(|i| i.name.as_str()))
+            .collect();
         // An argument of a named node: `bass echo feedback 0.2 > 0.9`.
         match super::reach::reach(song, target, false) {
             Ok(Some(r)) => {
@@ -516,6 +538,19 @@ pub(super) fn validate_automations(song: &Song) -> Vec<CompileError> {
                 continue;
             }
             Ok(None) => {}
+        }
+        let unknown = target
+            .split_once('.')
+            .filter(|(name, param)| *name != "master" && !owners.contains(name) && !param.ends_with(".wet"));
+        if let Some((name, _)) = unknown {
+            errors.push(at(format!(
+                "{}automation target '{}' — no module or track named '{}'{}",
+                owner,
+                words,
+                name,
+                did_you_mean(name, &owners)
+            )));
+            continue;
         }
         // A unit on anything else: a module's parameter takes its own, as
         // its line in the module does; the rest are plain numbers.
@@ -535,6 +570,10 @@ pub(super) fn validate_automations(song: &Song) -> Vec<CompileError> {
                         }
                     }
                 }
+                // A parameter that is not there has its own error, below.
+                None if target.split_once('.').is_some_and(|(name, param)| {
+                    name != "master" && param != "level" && !param.ends_with(".wet")
+                }) => {}
                 None => errors.push(CompileError::at(
                     auto.line.0,
                     format!(
@@ -550,7 +589,7 @@ pub(super) fn validate_automations(song: &Song) -> Vec<CompileError> {
         let (name, param) = match target.find('.') {
             Some(i) => (&target[..i], &target[i + 1..]),
             None => {
-                errors.push(CompileError::new(format!(
+                errors.push(at(format!(
                     "{}automation target '{}' must be reverb_mix, delay_mix, <track> level or <module> <param>",
                     owner, target
                 )));
@@ -561,13 +600,13 @@ pub(super) fn validate_automations(song: &Song) -> Vec<CompileError> {
         // way a knob names it, for a chain with two filters on it.
         if let Some((label, p)) = param.split_once('.').filter(|_| name == "master") {
             if !MASTER_AUTO_PARAMS.contains(&p) {
-                errors.push(CompileError::new(format!(
+                errors.push(at(format!(
                     "{}automation — a master node moves one of {}",
                     owner,
                     MASTER_AUTO_PARAMS.join(", ")
                 )));
             } else if crate::midi::master_node(song, Some(label), p).is_none() {
-                errors.push(CompileError::new(format!(
+                errors.push(at(format!(
                     "{}automation — the master chain has no node named '{}' that takes '{}'; name one with `> lowpass(...) as {}`",
                     owner, label, p, label
                 )));
@@ -577,7 +616,7 @@ pub(super) fn validate_automations(song: &Song) -> Vec<CompileError> {
         if name == "master" {
             let needed = master_auto_node_kinds(param);
             if needed.is_empty() {
-                errors.push(CompileError::new(format!(
+                errors.push(at(format!(
                     "{}automation — master has no parameter '{}' (expected {})",
                     owner,
                     param,
@@ -588,7 +627,7 @@ pub(super) fn validate_automations(song: &Song) -> Vec<CompileError> {
                 .as_ref()
                 .is_some_and(|m| m.chain.iter().any(|n| chain_node_takes(&n.kind, &n.params, param)))
             {
-                errors.push(CompileError::new(format!(
+                errors.push(at(format!(
                     "{}automation — `auto master {}` needs a {} node in the master chain{}",
                     owner,
                     param,
@@ -613,7 +652,7 @@ pub(super) fn validate_automations(song: &Song) -> Vec<CompileError> {
                 Some(r) if r.iter().any(|n| n.label.as_deref() == Some(node)) => continue,
                 Some(_) => {
                     let named: Vec<&str> = routing.into_iter().flatten().filter_map(|n| n.label.as_deref()).collect();
-                    errors.push(CompileError::new(format!(
+                    errors.push(at(format!(
                         "{}automation target '{}' — track '{}' has no node named '{}'{}",
                         owner,
                         target,
@@ -628,10 +667,7 @@ pub(super) fn validate_automations(song: &Song) -> Vec<CompileError> {
                     continue;
                 }
                 None => {
-                    errors.push(CompileError::new(format!(
-                        "{}automation target '{}' — no track named '{}'",
-                        owner, target, name
-                    )));
+                    errors.push(at(format!("{}automation target '{}' — no track named '{}'", owner, target, name)));
                     continue;
                 }
             }
@@ -646,22 +682,49 @@ pub(super) fn validate_automations(song: &Song) -> Vec<CompileError> {
             Some(m) => {
                 if let Some(kind) = ModuleKind::from_str(&m.module_type) {
                     if params::lookup(kind, param).is_none() {
-                        errors.push(CompileError::new(format!(
-                            "{}automation — {}",
-                            owner,
-                            unknown_param_message(kind, name, param)
-                        )));
+                        errors.push(at(format!("{}automation — {}", owner, unknown_param_message(kind, name, param))));
                     }
                 }
             }
-            None if is_graph => errors.push(CompileError::new(format!(
-                "{}automation target '{}' — graph instruments have no named params (only level)",
-                owner, target
-            ))),
-            None => errors.push(CompileError::new(format!(
-                "{}automation target '{}' — no module or track named '{}'",
-                owner, target, name
-            ))),
+            None if is_graph => {
+                let nodes: Vec<&str> = song
+                    .instruments
+                    .iter()
+                    .filter(|i| i.name == name)
+                    .flat_map(|i| i.nodes.iter().filter_map(|n| n.alias.as_deref()))
+                    // The parser's own names for the ones the file left without.
+                    .filter(|n| !n.starts_with('_'))
+                    .collect();
+                let word = param.split('.').next().unwrap_or(param);
+                errors.push(at(format!(
+                    "{}automation target '{}' — graph instruments have no named params: a lane moves its `level`, or an argument of a node that has a name, `auto {} <node> <argument>`{}{}",
+                    owner,
+                    words,
+                    name,
+                    if nodes.is_empty() { String::new() } else { format!(" (nodes: {})", nodes.join(", ")) },
+                    did_you_mean(word, &nodes)
+                )))
+            }
+            None => {
+                let plays = scene_tracks
+                    .iter()
+                    .chain(&song.tracks)
+                    .find(|t| t.name == name && !t.using_instrument.is_empty())
+                    .map(|t| t.using_instrument.as_str());
+                errors.push(at(match plays {
+                    Some(sound) => format!(
+                        "{}automation target '{}' — '{}' is a track, and a lane moves its `level`; what its sound has goes by the sound's name, `auto {} {}`",
+                        owner, words, name, sound, param
+                    ),
+                    None => format!(
+                        "{}automation target '{}' — no module or track named '{}'{}",
+                        owner,
+                        words,
+                        name,
+                        did_you_mean(name, &owners)
+                    ),
+                }))
+            }
         }
     }
     errors

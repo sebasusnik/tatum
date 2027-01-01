@@ -11,7 +11,10 @@ use crate::math;
 use crate::dsl::error::ParseError;
 use crate::dsl::lexer::{Span, Token};
 
-use super::{Parser, describe_token};
+use super::{Parser, describe_token, did_you_mean};
+
+/// The lanes of a drum pattern, as an error lists them.
+const DRUM_LANES: [&str; 9] = ["kick", "snare", "clap", "hat", "openhat", "tom", "tom2", "tom3", "crash"];
 
 /// The most steps a row can have once its groups are written out: 256 bars.
 const MAX_ROW_STEPS: usize = 4096;
@@ -64,6 +67,8 @@ impl Parser {
         let opened = self.tokens.get(self.pos.saturating_sub(1)).map_or((0, 0), |s| (s.line, s.col));
         let mut closed = true;
 
+        let mut dotted = false;
+
         // Skip leading newlines only
         self.skip_newlines();
 
@@ -77,7 +82,7 @@ impl Parser {
             }
             // A block's word here means a brace was never closed; one error
             // at the brace, not one per word of the rest of the file.
-            if self.starts_a_block() && !(groups.is_empty() && matches!(self.peek(), Token::Eof)) {
+            if self.starts_a_block() {
                 let ((line, col), like) = match groups.last() {
                     Some(&(_, at)) => (at, "a group is `{ a b }*2`"),
                     None => (opened, "a pattern is `{ a b }`"),
@@ -85,7 +90,7 @@ impl Parser {
                 self.errors.push(ParseError {
                     line,
                     col,
-                    message: format!("pattern '{}': this `{{` is never closed; {}", name, like),
+                    message: format!("{}: this `{{` is never closed; {}", PatternDef::said(&name), like),
                 });
                 rows.push(current_row);
                 closed = false;
@@ -108,6 +113,20 @@ impl Parser {
                     // lane, and so is `_:0.6` a note.
                     let is_chord = label == "_" || crate::dsl::chords::parse(&label).is_some();
                     if matches!(self.peek(), Token::Colon) && !is_chord {
+                        if crate::dsl::compiler::drum_name_to_midi(&label) == 0 {
+                            let at = &self.tokens[saved_pos];
+                            self.errors.push(ParseError {
+                                line: at.line,
+                                col: at.col,
+                                message: format!(
+                                    "{}: unknown drum lane '{}' ({}){}",
+                                    PatternDef::said(&name),
+                                    label,
+                                    DRUM_LANES.join(", "),
+                                    did_you_mean(&label, &DRUM_LANES)
+                                ),
+                            });
+                        }
                         self.advance(); // consume ':'
                         if first_row {
                             labeled_mode = true;
@@ -120,7 +139,7 @@ impl Parser {
                             self.errors.push(ParseError {
                                 line: s.line,
                                 col: s.col,
-                                message: format!("pattern '{}': mixed labeled/unlabeled rows", name),
+                                message: format!("{}: mixed labeled/unlabeled rows", PatternDef::said(&name)),
                             });
                         }
                         first_row = false;
@@ -137,6 +156,27 @@ impl Parser {
                 }
             }
 
+            // A dot joins names, and in here it joins nothing: `X.X.`, where
+            // the rests were meant, played the hits alone.
+            if self.after_a_dot() && !core::mem::replace(&mut dotted, true) {
+                let (line, col) = (self.span().line, self.span().col - 1);
+                self.errors.push(ParseError { line, col, message: super::stray_message(".") });
+            }
+
+            // A lane is one drum: a chord in it compiled, and played nothing.
+            if labeled_mode {
+                let symbol =
+                    matches!(self.peek(), Token::Ident(w) if w != "_" && crate::dsl::chords::parse(w).is_some());
+                if symbol || self.sized_next() || matches!(self.peek(), Token::LBracket) {
+                    let (line, col) = (self.span().line, self.span().col);
+                    let message = format!(
+                        "{}: a drum lane plays its drum; a chord goes in a pattern of notes",
+                        PatternDef::said(&name)
+                    );
+                    self.errors.push(ParseError { line, col, message });
+                }
+            }
+
             match self.peek().clone() {
                 Token::LBrace => {
                     let (line, col) = (self.span().line, self.span().col);
@@ -145,8 +185,8 @@ impl Parser {
                             line,
                             col,
                             message: format!(
-                                "pattern '{}': `~` slides into one note; write it on the group's first, `{{ ~A2 ... }}`",
-                                name
+                                "{}: `~` slides into one note; write it on the group's first, `{{ ~A2 ... }}`",
+                                PatternDef::said(&name)
                             ),
                         });
                     }
@@ -168,7 +208,13 @@ impl Parser {
                                 self.advance();
                                 break;
                             }
-                            Token::Eof => break,
+                            Token::RBrace | Token::Eof => {
+                                self.never_closed("[", "]");
+                                break;
+                            }
+                            Token::Newline | Token::Comma => {
+                                self.advance();
+                            }
                             Token::Number(_) | Token::Note(_) if self.sized_next() => {
                                 let note = self.sized_note();
                                 let velocity = self.step_velocity();
@@ -201,9 +247,7 @@ impl Parser {
                                 let velocity = self.step_velocity();
                                 notes.push(NoteStep { note, velocity, plock: PLock::default(), slide: false });
                             }
-                            _ => {
-                                self.advance();
-                            } // skip unexpected tokens inside chord
+                            other => self.not_in_a_group(&other, "[ ]"),
                         }
                     }
                     // Optional shared velocity after ]: [A3 C4 E4]:0.35
@@ -234,7 +278,13 @@ impl Parser {
                                 self.advance();
                                 break;
                             }
-                            Token::RBrace | Token::Eof | Token::Newline => break,
+                            Token::RBrace | Token::Eof | Token::Newline => {
+                                self.never_closed("<", ">");
+                                break;
+                            }
+                            Token::Comma => {
+                                self.advance();
+                            }
                             Token::DrumHit | Token::DrumAccent | Token::DrumGhost(_) => {
                                 let default = match self.peek() {
                                     Token::DrumAccent => 1.0,
@@ -254,7 +304,13 @@ impl Parser {
                                 self.advance();
                                 hits.push(0.0);
                             }
-                            _ => {
+                            other => {
+                                let (line, col) = (self.span().line, self.span().col);
+                                let message = format!(
+                                    "unexpected {} in a drum group; `<x - X>` holds hits and gaps",
+                                    describe_token(&other)
+                                );
+                                self.errors.push(ParseError { line, col, message });
                                 self.advance();
                             }
                         }
@@ -278,12 +334,18 @@ impl Parser {
                     let mut subs: Vec<NoteStep> = Vec::new();
                     let mut slide_next = false;
                     loop {
-                        match self.peek() {
+                        match self.peek().clone() {
                             Token::Arrow => {
                                 self.advance();
                                 break;
                             }
-                            Token::RBrace | Token::Eof => break,
+                            Token::RBrace | Token::Eof => {
+                                self.never_closed("<", ">");
+                                break;
+                            }
+                            Token::Newline | Token::Comma => {
+                                self.advance();
+                            }
                             Token::Tilde => {
                                 self.advance();
                                 slide_next = true;
@@ -318,14 +380,12 @@ impl Parser {
                                 subs.push(NoteStep { note, velocity, plock: PLock::default(), slide });
                             }
                             Token::Number(v) => {
-                                let note = self.degree(*v);
+                                let note = self.degree(v);
                                 let velocity = self.step_velocity();
                                 let slide = core::mem::take(&mut slide_next);
                                 subs.push(NoteStep { note, velocity, plock: PLock::default(), slide });
                             }
-                            _ => {
-                                self.advance();
-                            }
+                            other => self.not_in_a_group(&other, "< >"),
                         }
                     }
                     let sp = self.span();
@@ -396,8 +456,8 @@ impl Parser {
                             line,
                             col,
                             message: format!(
-                                "pattern '{}': `_` is a note that `on` gives, and a drum lane plays its drum",
-                                name
+                                "{}: `_` is a note that `on` gives, and a drum lane plays its drum",
+                                PatternDef::said(&name)
                             ),
                         });
                     }
@@ -493,13 +553,25 @@ impl Parser {
                 _ => {
                     let s = self.span();
                     let (l, c) = (s.line, s.col);
+                    // `H4`, `T2`: written like a note, but no note has that letter.
+                    let letter = matches!(self.peek(), Token::Ident(w) if {
+                        let mut c = w.chars();
+                        c.next().is_some_and(|l| ('H'..='Z').contains(&l))
+                            && w.len() > 1
+                            && c.all(|c| c.is_ascii_digit() || c == '#' || c == 'b')
+                    });
                     self.errors.push(ParseError {
                         line: l,
                         col: c,
                         message: format!(
-                            "pattern '{}': unexpected {} (expected a note, degree, chord symbol, `-`, `..` or `~`)",
-                            name,
-                            describe_token(self.peek())
+                            "{}: unexpected {} ({})",
+                            PatternDef::said(&name),
+                            describe_token(self.peek()),
+                            if letter {
+                                "the notes go from A to G"
+                            } else {
+                                "expected a note, degree, chord symbol, `-`, `..` or `~`"
+                            }
                         ),
                     });
                     self.advance();
@@ -513,10 +585,13 @@ impl Parser {
         if !lane_labels.is_empty() && lane_labels.len() != rows.len() {
             let s = self.span();
             self.errors.push(ParseError {
-                line: s.line, col: s.col,
+                line: s.line,
+                col: s.col,
                 message: format!(
-                    "pattern '{}': {} lane labels but {} rows. Every row of a drum pattern needs its own `lane:` label.",
-                    name, lane_labels.len(), rows.len()
+                    "{}: {} lane labels but {} rows. Every row of a drum pattern needs its own `lane:` label.",
+                    PatternDef::said(&name),
+                    lane_labels.len(),
+                    rows.len()
                 ),
             });
         }
@@ -524,6 +599,30 @@ impl Parser {
         match patterns.iter().position(|p| p.name == def.name) {
             Some(i) => patterns[i] = def,
             None => patterns.push(def),
+        }
+    }
+
+    /// A `[` or a `<` with no end.
+    fn never_closed(&mut self, open: &str, close: &str) {
+        let (line, col) = (self.span().line, self.span().col);
+        let message = format!("expected '{}': this '{}' is never closed", close, open);
+        self.errors.push(ParseError { line, col, message });
+    }
+
+    /// Something in `[ ]` or `< >` that is no note, said and gone past.
+    fn not_in_a_group(&mut self, token: &Token, group: &str) {
+        let (line, col) = (self.span().line, self.span().col);
+        let message = match token {
+            Token::Ident(word) if crate::dsl::chords::parse(word).is_some() => {
+                format!("`{}` is a chord by itself; inside `{}` go notes and degrees", word, group)
+            }
+            other => format!("unexpected {} inside `{}`; notes and degrees go there", describe_token(other), group),
+        };
+        self.errors.push(ParseError { line, col, message });
+        self.advance();
+        // `C4*2` in a group: the 2 is its count, not a degree.
+        if matches!(token, Token::Star | Token::Question) && matches!(self.peek(), Token::Number(_)) {
+            self.advance();
         }
     }
 
@@ -1033,7 +1132,12 @@ impl Parser {
                 self.advance();
                 n.clamp(1, crate::dsl::compiler::MAX_SUBDIV)
             }
-            _ => 1,
+            _ => {
+                let (line, col) = (self.span().line, self.span().col);
+                let message = String::from("a `*` after a note says how many times it plays in its step, like `A4*3`");
+                self.errors.push(ParseError { line, col, message });
+                1
+            }
         }
     }
 

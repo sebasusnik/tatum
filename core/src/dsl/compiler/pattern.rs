@@ -31,8 +31,9 @@ pub(super) fn compile_pattern(
             let midi_note = drum_name_to_midi(label);
             if midi_note == 0 {
                 return Err(CompileError::new(format!(
-                    "pattern '{}': unknown drum lane '{}' (kick, snare, clap, hat, openhat, tom, tom2, tom3, crash)",
-                    pat.name, label
+                    "{}: unknown drum lane '{}' (kick, snare, clap, hat, openhat, tom, tom2, tom3, crash)",
+                    PatternDef::said(&pat.name),
+                    label
                 )));
             }
             let steps: Vec<CompiledStep> = row

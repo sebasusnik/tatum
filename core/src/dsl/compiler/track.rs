@@ -8,6 +8,7 @@ use alloc::format;
 
 use crate::dsl::ast::*;
 use crate::dsl::error::CompileError;
+use crate::dsl::parser::did_you_mean;
 use crate::math;
 use crate::graph::node::ChainStep;
 
@@ -38,15 +39,24 @@ pub(super) fn compile_track(
             return Err(CompileError::new(format!("track '{}': has no `{}`, like `{}`", track.name, word, like)));
         }
     }
-    let instrument_idx = inst_names.iter().position(|n| n == &track.using_instrument).ok_or_else(|| CompileError {
-        line: 0,
-        message: format!("track '{}': unknown instrument '{}'", track.name, track.using_instrument),
+    let instrument_idx = inst_names.iter().position(|n| n == &track.using_instrument).ok_or_else(|| {
+        let known: Vec<&str> = inst_names.iter().map(String::as_str).collect();
+        CompileError::new(format!(
+            "track '{}': unknown instrument '{}'{}",
+            track.name,
+            track.using_instrument,
+            did_you_mean(&track.using_instrument, &known)
+        ))
     })?;
 
     let lookup = |name: &str| {
-        patterns.iter().position(|p| p.name == name).ok_or_else(|| CompileError {
-            line: 0,
-            message: format!("track '{}': unknown pattern '{}'", track.name, name),
+        patterns.iter().position(|p| p.name == name).ok_or_else(|| {
+            let known: Vec<&str> =
+                patterns.iter().map(|p| p.name.as_str()).filter(|p| !PatternDef::is_inline(p)).collect();
+            CompileError::at(
+                track.play_line.0,
+                format!("track '{}': unknown pattern '{}'{}", track.name, name, did_you_mean(name, &known)),
+            )
         })
     };
     let base = lookup(&track.play)?;
@@ -110,10 +120,17 @@ pub(super) fn compile_track(
                         insert_fx_labels.push(rnode.label.clone());
                     }
                     Err(e) => {
-                        return Err(CompileError::new(format!(
-                            "track '{}': {} (or declare `bus {}` if it is a bus)",
-                            track.name, e.message, rnode.kind
-                        )))
+                        let bus = nearest_bus(&rnode.kind, buses);
+                        return Err(CompileError::new(match bus {
+                            Some(bus) => format!(
+                                "track '{}': there is no effect or bus called '{}'. Did you mean '{}'?",
+                                track.name, rnode.kind, bus
+                            ),
+                            None => format!(
+                                "track '{}': {} (or declare `bus {}` if it is a bus)",
+                                track.name, e.message, rnode.kind
+                            ),
+                        }));
                     }
                 }
             }
@@ -156,6 +173,17 @@ pub(super) fn compile_track(
         play,
         play_text,
     })
+}
+
+/// The bus that `name`, which is no node, is nearer to than to any effect.
+fn nearest_bus<'a>(name: &str, buses: &'a [CompiledBus]) -> Option<&'a str> {
+    if crate::nodes::lookup(name).is_some() {
+        return None;
+    }
+    let off = |w: &str| crate::params::levenshtein(name, w);
+    let effect = crate::nodes::suggest(name).map_or(3, off);
+    let bus = buses.iter().map(|b| b.name.as_str()).min_by_key(|b| off(b))?;
+    (off(bus) <= effect.min(2) && off(bus) < name.len()).then_some(bus)
 }
 
 /// How a variant pad's line reads, as the two things it can be: the `play`

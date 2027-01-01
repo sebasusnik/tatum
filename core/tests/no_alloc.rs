@@ -354,8 +354,8 @@ instrument lead {
   lad > adsr(0.01, 0.2, 0.7, 0.3) as amp
   amp > out
 }
-pattern chords { [A3 C4 E4] ...  [F3 A3 C4] ...  [A3 C4 E4 G4] ...  [G3 B3 D4] ... }
-pattern line { A1 . A1 A2  . A1 . C2  A1 . A1 A2  . G1 . E1 }
+pattern chords { [A3 C4 E4] .. [F3 A3 C4] .. [A3 C4 E4 G4] .. [G3 B3 D4] .. }
+pattern line { A1 A1 A2 A1 C2 A1 A1 A2 G1 E1 }
 pattern tune { E5 G5 A5 C6  B5 G5 E5 D5  [E5 A5] G5 A5 C6  B5 G5 E5 D5 }
 track k { play chords using pad level 0.5 }
 track b { play line using sub level 0.6 }
@@ -759,7 +759,7 @@ instrument plain {
   f > adsr(0.01, 0.2, 0.7, 0.3) as amp
   amp > out
 }
-pattern chords { [A3 C4 E4] ...  [F3 A3 C4] ...  [A3 C4 E4 G4] ...  [G3 B3 D4] ... }
+pattern chords { [A3 C4 E4] .. [F3 A3 C4] .. [A3 C4 E4 G4] .. [G3 B3 D4] .. }
 pattern tune { E5 G5 A5 C6  B5 G5 E5 D5  [E5 A5] G5 A5 C6  B5 G5 E5 D5 }
 track k { play chords using pad level 0.5 }
 track f { play tune using bell level 0.4 }
@@ -864,7 +864,7 @@ instrument wide {
   amp > chorus(0.4, rate=0.8hz, depth=8ms, bbd=30%) as ch
   ch > out
 }
-pattern p { [A2 C3 E3] ... [F2 A2 C3] ... }
+pattern p { [A2 C3 E3] .. [F2 A2 C3] .. }
 pattern q { E4 G4 A4 C5 }
 track a { play p using pad level 0.4 out > pads }
 track b { play q using wide level 0.3 out > chorus(0.3, bbd=80%) > master }
@@ -912,7 +912,7 @@ instrument wide {
   amp > tape(40%, wow=1, flutter=1) as deck
   deck > out
 }
-pattern p { [A2 C3 E3] ... [F2 A2 C3] ... }
+pattern p { [A2 C3 E3] .. [F2 A2 C3] .. }
 pattern q { E4 G4 A4 C5 }
 track a { play p using pad level 0.4 out > pads }
 track b { play q using wide level 0.3 out > tape(80%, wet=0.5) > master }

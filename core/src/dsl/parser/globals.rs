@@ -25,7 +25,9 @@ impl Parser {
             let s = self.span();
             (s.line, s.col)
         };
-        let n = self.expect_number()?;
+        let before = self.errors.len();
+        // `swing 60%` is told of its unit, and not of 60 as well.
+        let n = self.expect_number().filter(|_| self.errors.len() == before)?;
         if !(lo..=hi).contains(&n) {
             self.errors.push(ParseError {
                 line,
@@ -78,14 +80,22 @@ impl Parser {
     }
 
     pub(super) fn parse_scale(&mut self, globals: &mut Globals) {
+        let (line, col) = (self.span().line, self.span().col);
+        if [0, 1].iter().any(|&n| matches!(self.peek_ahead(n), Token::Newline | Token::Eof)) {
+            let message = String::from("`scale` takes a root and a scale, like `scale A minor`");
+            self.errors.push(ParseError { line, col, message });
+            return;
+        }
+        let line = Line(line);
         if let Some(root) = self.expect_ident() {
             if let Some(kind) = self.expect_ident() {
-                globals.scale = Some(ScaleDef { root, kind });
+                globals.scale = Some(ScaleDef { root, kind, line });
             }
         }
     }
 
     pub(super) fn parse_sidechain(&mut self, globals: &mut Globals) {
+        globals.sidechain_line = Line(self.span().line);
         if let Some(n) = self.expect_number() {
             globals.sidechain = n;
         }

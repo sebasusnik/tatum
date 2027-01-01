@@ -42,6 +42,7 @@ pub(crate) fn with_kits(tokens: Vec<Span>, dots: Dots) -> (Vec<Span>, Dots) {
             ..s
         }));
         all_dots.lone.extend(kit_dots.lone.iter().map(|&(l, c)| (line, col(l, c))));
+        all_dots.strays.extend(kit_dots.strays.into_iter().map(|(l, c, s)| (line, col(l, c), s)));
         all_dots.decimals.extend(kit_dots.decimals.iter().map(|&(l, c, n)| (line, col(l, c), n)));
     }
     if all.is_empty() {
@@ -49,6 +50,7 @@ pub(crate) fn with_kits(tokens: Vec<Span>, dots: Dots) -> (Vec<Span>, Dots) {
     }
     all.extend(tokens);
     all_dots.lone.extend(dots.lone);
+    all_dots.strays.extend(dots.strays);
     all_dots.decimals.extend(dots.decimals);
     // Looked up by place.
     all_dots.decimals.sort_unstable();

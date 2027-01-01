@@ -364,6 +364,8 @@ pub struct Globals {
     pub sidechain: f32,
     /// Track or module whose level drives the ducking. `None` = the kick.
     pub sidechain_source: Option<String>,
+    /// Where the `sidechain` line is.
+    pub sidechain_line: Line,
     /// Shape of the ducking envelope, in milliseconds.
     pub sidechain_attack_ms: Option<f32>,
     pub sidechain_release_ms: Option<f32>,
@@ -416,6 +418,7 @@ impl Default for Globals {
             scale: None,
             sidechain: 0.0,
             sidechain_source: None,
+            sidechain_line: Line::default(),
             sidechain_attack_ms: None,
             sidechain_release_ms: None,
             swing: None,
@@ -432,6 +435,7 @@ impl Default for Globals {
 pub struct ScaleDef {
     pub root: String, // "A", "C#", "Bb", etc
     pub kind: String, // "minor", "major", "dorian", etc
+    pub line: Line,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -642,12 +646,27 @@ impl PatternDef {
     pub fn is_inline(name: &str) -> bool {
         name.starts_with('{')
     }
+
+    /// A pattern in an error's words: `pattern 'riff'`, and for notes written
+    /// in place, whose name nobody wrote, `track 'lead'`.
+    pub fn said(name: &str) -> String {
+        match name.strip_prefix('{').map(|n| n.trim_end_matches('}')) {
+            // `drop.lead 2`: the second of a line, in a scene.
+            Some(own) => {
+                let own = own.rsplit('.').next().unwrap_or(own);
+                alloc::format!("track '{}'", own.split(' ').next().unwrap_or(own))
+            }
+            None => alloc::format!("pattern '{}'", name),
+        }
+    }
 }
 
 /// Track definition.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TrackDef {
     pub name: String,
+    /// Where it is written; where last, if more than once.
+    pub line: Line,
     pub play: String, // pattern name
     /// What the line says it plays, for showing it back and writing it again:
     /// `play` and `play_also` can hold names no file has.
@@ -763,6 +782,7 @@ pub struct RoutingNode {
 pub struct BusChainDef {
     pub bus_name: String,
     pub chain: Vec<ChainNode>,
+    pub line: Line,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -776,6 +796,7 @@ pub struct ChainNode {
 #[derive(Debug, Clone, PartialEq)]
 pub struct MasterDef {
     pub chain: Vec<ChainNode>,
+    pub line: Line,
 }
 
 /// Module-based instrument definition (bass, fm, keys).
@@ -866,4 +887,5 @@ pub struct GrooveLane {
 pub struct ArrangeEntry {
     pub scene_name: String,
     pub repeat: u32,
+    pub line: Line,
 }
