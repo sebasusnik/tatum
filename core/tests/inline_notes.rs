@@ -158,7 +158,7 @@ fn an_error_inside_is_on_its_own_line() {
     };
     let e = errors("track lead {\n  play {\n    A2 - foo -\n  } rev\n  using low\n}\n");
     assert_eq!((e.len(), e[0].0), (1, 3), "{e:?}");
-    assert!(e[0].1.contains("{lead}") && e[0].1.contains("'foo'"), "{e:?}");
+    assert!(e[0].1.contains("track 'lead'") && e[0].1.contains("'foo'"), "{e:?}");
 
     let e = errors("tempo 120\ntrack kick {\n  play { X - - - }\n}\n");
     assert_eq!((e.len(), e[0].0), (1, 3), "{e:?}");

@@ -106,6 +106,10 @@ pub struct Dots {
     /// and how many. As numbers `1.1` and `1.10` are one, and as degrees of
     /// the scale they are not. In the order of the source.
     pub decimals: Vec<(usize, usize, usize)>,
+    /// What no token could be made of: `;`, `1.2.4`. Line, column and the
+    /// text. The parser says so; left out in silence, the notes around it
+    /// would play as if it had never been written.
+    pub strays: Vec<(usize, usize, String)>,
 }
 
 /// The tokens, and what the dots said.
@@ -296,6 +300,8 @@ pub fn tokenize_with_dots(source: &str) -> (Vec<Span>, Dots) {
                 }
                 let token = if suffix.is_empty() { Token::Number(n) } else { Token::Quantity(n, suffix) };
                 tokens.push(Span { token, line, col: start_col });
+            } else {
+                dots.strays.push((line, start_col, s));
             }
             col += i - start;
             continue;
@@ -395,9 +401,19 @@ pub fn tokenize_with_dots(source: &str) -> (Vec<Span>, Dots) {
             continue;
         }
 
-        // Unknown character — skip
         if ch == '.' {
             dots.lone.push((line, col));
+            // It joins the two halves of a name, `f.gain`, and nothing else.
+            let part = |c: Option<&char>| c.is_some_and(|c| c.is_alphanumeric() || *c == '_');
+            // `{...}` and `{_...}` are how a line shows notes written in place
+            // (`TrackDef::play_words`), and it reads them back.
+            let shown = chars.get(i + 1) == Some(&'}')
+                && (chars[..i].ends_with(&['{', '.', '.']) || chars[..i].ends_with(&['_', '.', '.']));
+            if !shown && (!part(i.checked_sub(1).and_then(|b| chars.get(b))) || !part(chars.get(i + 1))) {
+                dots.strays.push((line, col, String::from(ch)));
+            }
+        } else if !passes_unsaid(ch) {
+            dots.strays.push((line, col, String::from(ch)));
         }
         i += 1;
         col += 1;
@@ -405,6 +421,12 @@ pub fn tokenize_with_dots(source: &str) -> (Vec<Span>, Dots) {
 
     tokens.push(Span { token: Token::Eof, line, col });
     (tokens, dots)
+}
+
+/// Spaces an editor or a web page puts in, and `|`, which reads as a bar line
+/// between notes: nothing is lost by going past them.
+fn passes_unsaid(ch: char) -> bool {
+    ch == '|' || ch.is_whitespace() || matches!(ch, '\u{feff}' | '\u{200b}' | '\u{200c}' | '\u{200d}')
 }
 
 /// Check if a word looks like a note name: A-G, optional #/b, followed by a digit.

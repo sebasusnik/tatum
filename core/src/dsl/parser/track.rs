@@ -7,9 +7,40 @@ use alloc::format;
 
 use crate::dsl::ast::*;
 use crate::dsl::error::ParseError;
-use crate::dsl::lexer::Token;
+use crate::dsl::lexer::{tokenize, Span, Token};
 
-use super::{Parser, describe_token};
+use super::{Parser, describe_token, did_you_mean};
+
+/// The words of a track's options, for suggestions.
+const OPTIONS: [&str; 13] = [
+    "play",
+    "using",
+    "level",
+    "pan",
+    "gate",
+    "velocity",
+    "delay_send",
+    "reverb_send",
+    "sidechain",
+    "arp",
+    "choke",
+    "out",
+    "on",
+];
+
+/// The names of the modules, instruments and tracks of a source.
+fn names_in(tokens: &[Span]) -> Vec<&str> {
+    let name = |i: usize| match tokens.get(i).map(|s| &s.token) {
+        Some(Token::Ident(n)) => Some(n.as_str()),
+        _ => None,
+    };
+    let said = |(i, s): (usize, &Span)| match s.token {
+        Token::Module => name(i + 2),
+        Token::Instrument | Token::Track => name(i + 1),
+        _ => None,
+    };
+    tokens.iter().enumerate().filter_map(said).collect()
+}
 
 impl Parser {
     // ── Track ──
@@ -24,6 +55,7 @@ impl Parser {
         new.inherit_play(old);
         TrackDef {
             name: new.name,
+            line: new.line,
             play: new.play,
             play_also: new.play_also,
             written: new.written,
@@ -72,7 +104,7 @@ impl Parser {
             "fast" | "slow" | "ply" | "iter" => {
                 self.advance();
                 let (lo, hi) = if word == "iter" { (2, 8) } else { (2, 4) };
-                let n = self.signed_int().unwrap_or(0);
+                let n = self.count_after(track, &word, 2)?;
                 if n < lo || n > hi {
                     err(self, format!("`{} {}`: takes {} to {}", word, n, lo, hi));
                 }
@@ -86,11 +118,11 @@ impl Parser {
             }
             "shift" => {
                 self.advance();
-                Transform::Shift(self.signed_int().unwrap_or(0))
+                Transform::Shift(self.count_after(track, &word, 2)?)
             }
             "octave" => {
                 self.advance();
-                Transform::Octave(self.signed_int().unwrap_or(0))
+                Transform::Octave(self.count_after(track, &word, -1)?)
             }
             "up" | "transpose" => {
                 self.advance();
@@ -121,7 +153,7 @@ impl Parser {
             }
             "every" => {
                 self.advance();
-                let n = self.signed_int().unwrap_or(0);
+                let n = self.count_after(track, "every", 4)?;
                 if n < 2 {
                     err(self, format!("`every {}`: takes 2 or more loops", n));
                 }
@@ -145,10 +177,13 @@ impl Parser {
                 }
             }
             other => {
-                if let Some(close) = crate::dsl::transform_words::closest(other) {
+                // `levl` is nearer to `level` than to any of these.
+                let off = |w: &str| crate::params::levenshtein(other, w);
+                let an_option = |t: &str| OPTIONS.iter().any(|o| off(o) < off(t) && off(o) < o.len());
+                if let Some(close) = crate::dsl::transform_words::closest(other).filter(|t| !an_option(t)) {
                     err(self, format!("unknown transform '{}'. Did you mean '{}'?", other, close));
                     self.advance();
-                    self.recover_to_line_end();
+                    self.skip_line_of_block();
                 }
                 return None;
             }
@@ -163,6 +198,19 @@ impl Parser {
             );
         }
         Some(t)
+    }
+
+    /// The number a transform takes, `fast 2`. One that is missing is said
+    /// once, and ends the line: `like` is one to show.
+    fn count_after(&mut self, track: &str, word: &str, like: i32) -> Option<i32> {
+        if matches!(self.peek_past_newlines(), Token::Number(_) | Token::Quantity(..) | Token::Rest) {
+            return Some(self.signed_int().unwrap_or(0));
+        }
+        let (line, col) = (self.span().line, self.span().col);
+        let message = format!("track '{}': `{}` takes a number after it, like `{} {}`", track, word, word, like);
+        self.errors.push(ParseError { line, col, message });
+        self.skip_line_of_block();
+        None
     }
 
     /// An integer, with a leading `-` allowed.
@@ -190,6 +238,7 @@ impl Parser {
     fn blank_track(name: String) -> TrackDef {
         TrackDef {
             name,
+            line: Line::default(),
             play: String::new(),
             play_also: Vec::new(),
             written: Vec::new(),
@@ -211,6 +260,7 @@ impl Parser {
     }
 
     pub(super) fn parse_track(&mut self, tracks: &mut Vec<TrackDef>) {
+        let line = Line(self.span().line);
         let name = match self.expect_ident() {
             Some(n) => n,
             None => return,
@@ -219,7 +269,7 @@ impl Parser {
             return;
         }
 
-        let mut track = Self::blank_track(name);
+        let mut track = TrackDef { line, ..Self::blank_track(name) };
 
         loop {
             self.skip_newlines();
@@ -251,7 +301,24 @@ impl Parser {
                 let first = rest.by_ref().find(|t| !matches!(t, Token::Newline));
                 match (first, rest.next()) {
                     (Some(Token::Ident(word)), after) => {
-                        matches!(after, Some(Token::Colon)) || word == "_" || crate::dsl::chords::parse(word).is_some()
+                        // A chain never has one of these after a word, so the
+                        // word is a note with a mistake in it: `{ H4 - }`.
+                        let a_step = |t: &Token| {
+                            matches!(
+                                t,
+                                Token::Colon
+                                    | Token::Rest
+                                    | Token::Tie
+                                    | Token::Note(_)
+                                    | Token::Number(_)
+                                    | Token::LBracket
+                                    | Token::LAngle
+                                    | Token::DrumHit
+                                    | Token::DrumAccent
+                                    | Token::DrumGhost(_)
+                            )
+                        };
+                        after.is_some_and(a_step) || word == "_" || crate::dsl::chords::parse(word).is_some()
                     }
                     (Some(Token::In | Token::Arrow | Token::Out | Token::Master | Token::RBrace | Token::Eof), _) => {
                         false
@@ -280,7 +347,14 @@ impl Parser {
                 .filter(|(d, w)| *d <= 2 && *d < w.len().min(name.len()))
                 .min_by_key(|(d, _)| *d)
                 .map(|(_, w)| format!(". Did you mean '{}'?", w))
-                .unwrap_or_default();
+                .or_else(|| {
+                    // `kick four` with the `use` line still to write.
+                    let kit = crate::kits::KITS
+                        .iter()
+                        .find(|(_, text)| names_in(&tokenize(text)).contains(&name.as_str()))?;
+                    Some(format!(". The kit {} has one: put `use {}` first", kit.0, kit.0))
+                })
+                .unwrap_or_else(|| format!(". A new one starts with `track {} {{ ... }}`", name));
             self.errors.push(ParseError {
                 line,
                 col,
@@ -291,23 +365,11 @@ impl Parser {
                     near
                 ),
             });
-            // As far as the line goes, but not past the end of its scene.
-            let mut open = 0;
-            loop {
-                match self.peek() {
-                    Token::Newline | Token::Eof => break,
-                    Token::RBrace if open == 0 && self.scene.is_some() => break,
-                    Token::LBrace => open += 1,
-                    Token::RBrace => open -= 1,
-                    _ => {}
-                }
-                self.advance();
-            }
+            self.skip_line_of_block();
             return;
         }
         self.advance();
-        let mut track = Self::blank_track(name);
-        track.play_line = Line(line);
+        let mut track = TrackDef { line: Line(line), play_line: Line(line), ..Self::blank_track(name) };
         let option = matches!(self.peek(), Token::Ident(w)
             if matches!(w.as_str(), "gate" | "delay_send" | "reverb_send" | "arp" | "choke"));
         if !option && matches!(self.peek(), Token::Ident(_) | Token::LBrace) {
@@ -324,19 +386,37 @@ impl Parser {
         matches!(self.peek_ahead(1), Token::Newline | Token::RBrace) && self.names_to_play().contains(&name)
     }
 
+    /// What to say of a line that starts with the name of a track and is none:
+    /// `bass` alone, or `kick X - - -`.
+    pub(super) fn not_a_track_line(&self, name: &str) -> Option<String> {
+        if !self.names_to_play().contains(&name) {
+            return None;
+        }
+        Some(match self.peek_ahead(1) {
+            Token::Newline | Token::Eof => {
+                format!(
+                    "'{}' needs something to play: a pattern's name after it, or its notes, `{} {{ ... }}`",
+                    name, name
+                )
+            }
+            Token::DrumHit
+            | Token::DrumAccent
+            | Token::DrumGhost(_)
+            | Token::Rest
+            | Token::Tie
+            | Token::Tilde
+            | Token::Note(_)
+            | Token::Number(_)
+            | Token::LBracket
+            | Token::LAngle => format!("the notes of '{}' go in braces: `{} {{ ... }}`", name, name),
+            _ => return None,
+        })
+    }
+
     /// The names of the file's modules, instruments and tracks, above and
     /// below.
     fn names_to_play(&self) -> Vec<&str> {
-        let name = |i: usize| match self.tokens.get(i).map(|s| &s.token) {
-            Some(Token::Ident(n)) => Some(n.as_str()),
-            _ => None,
-        };
-        let said = |(i, s): (usize, &crate::dsl::lexer::Span)| match s.token {
-            Token::Module => name(i + 2),
-            Token::Instrument | Token::Track => name(i + 1),
-            _ => None,
-        };
-        self.tokens.iter().enumerate().filter_map(said).collect()
+        names_in(&self.tokens)
     }
 
     /// One option of a track: `play ...`, `using ...`, `level 0.5`.
@@ -422,15 +502,25 @@ impl Parser {
             other => {
                 let sp = self.span();
                 let (l, c) = (sp.line, sp.col);
-                self.errors.push(ParseError {
-                    line: l, col: c,
-                    message: format!(
+                let word = if let Token::Ident(w) = &other { w.as_str() } else { "" };
+                let message = if crate::dsl::transform_words::WORDS.contains(&word) || word == "palindrome" {
+                    format!(
+                        "track '{}': `{}` changes the pattern, so it goes right after its name, before `level` and the rest",
+                        track.name, word
+                    )
+                } else if let Some(near) =
+                    Some(did_you_mean(word, &OPTIONS)).filter(|n| !word.is_empty() && !n.is_empty())
+                {
+                    format!("track '{}': there is no option '{}'{}", track.name, word, near)
+                } else {
+                    format!(
                         "track '{}': unexpected {} (a track takes play, using, level, pan, gate, velocity, delay_send, reverb_send, sidechain, arp, choke or `out > ...`)",
                         track.name, describe_token(&other)
-                    ),
-                });
+                    )
+                };
+                self.errors.push(ParseError { line: l, col: c, message });
                 self.advance();
-                self.recover_to_line_end();
+                self.skip_line_of_block();
             }
         }
     }

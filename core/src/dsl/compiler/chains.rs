@@ -97,12 +97,20 @@ pub(super) fn compile_scene(
         // Look up matching global track by name for default inheritance
         let defaults = global_tracks.iter().find(|gt| gt.name == track_def.name);
         if defaults.is_none() {
-            return Err(CompileError::new(format!(
-                "scene '{}': track '{}' is not declared at top level; scenes can only reconfigure existing tracks",
-                scene.name, track_def.name
-            )));
+            // Declared, and with an error of its own: that one is the one to tell.
+            if song.tracks.iter().any(|t| t.name == track_def.name) {
+                continue;
+            }
+            return Err(CompileError::at(
+                track_def.line.0,
+                format!(
+                    "scene '{}': track '{}' is not declared at top level; scenes can only reconfigure existing tracks",
+                    scene.name, track_def.name
+                ),
+            ));
         }
-        let t = compile_track(track_def, inst_names, patterns, plays, ctx, buses, defaults, samples_per_bar)?;
+        let t = compile_track(track_def, inst_names, patterns, plays, ctx, buses, defaults, samples_per_bar)
+            .map_err(|e| e.or_at(track_def.line))?;
         // A scene track's own `out > ...` parses and compiles and is
         // then never applied: insert chains are built once per track
         // and the engine does not rebuild them on a scene change.
@@ -110,7 +118,7 @@ pub(super) fn compile_scene(
         // it used to change nothing in silence.
         if let Some(d) = defaults {
             if !track_def.routing.is_empty() && t.insert_fx != d.insert_fx {
-                return Err(CompileError::new(format!(
+                return Err(CompileError::at(track_def.line.0, format!(
                     "scene '{}': track '{}' cannot change its `out > ...` chain. Insert chains are fixed per track for the whole song; move the chain to the top-level `track {}` block, or add a second track with the other chain and swap which one plays.",
                     scene.name, track_def.name, track_def.name
                 )));
@@ -119,7 +127,7 @@ pub(super) fn compile_scene(
         // Which track chokes which is wired once, like the chains.
         if let Some(d) = defaults {
             if track_def.choke.is_some() && track_def.choke != d.choke {
-                return Err(CompileError::new(format!(
+                return Err(CompileError::at(track_def.line.0, format!(
                     "scene '{}': track '{}' cannot set `choke` in a scene. It holds for the whole song; write it in the top-level `track {}` block.",
                     scene.name, track_def.name, track_def.name
                 )));

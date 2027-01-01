@@ -258,7 +258,7 @@ pub(crate) fn closest<'a>(name: &str, known: &[&'a str]) -> Option<&'a str> {
             .iter()
             .copied()
             .map(|k| (crate::params::levenshtein(name, k), k))
-            .filter(|(d, _)| *d <= 2)
+            .filter(|(d, k)| *d <= 2 && *d < k.len().max(name.len()))
             .min_by_key(|(d, _)| *d)
             .map(|(_, k)| k)
     })

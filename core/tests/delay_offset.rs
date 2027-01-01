@@ -90,7 +90,7 @@ fn the_offset_is_a_share_of_the_division_at_every_tempo() {
 fn the_same_inside_an_instrument() {
     let src = "tempo 120\ninstrument blip {\n  osc sine as tone\n  tone > adsr(0.001, 0.02, 0, 0.01) as amp\n  \
                amp > delay(1/8, 0.5, offset=4%) as echo\n  amp > out\n  echo > out\n}\n\
-               pattern p { C4 . . . . . . . . . . . . . . . }\ntrack t { play p using blip }\n";
+               pattern p { C4 }\ntrack t { play p using blip }\n";
     let compiled = compiler::compile(&dsl::parse(src).expect("parse")).expect("compile");
     let offset = compiled.instruments.iter().find_map(|i| match i {
         compiler::CompiledInstrumentKind::Graph(t) => {

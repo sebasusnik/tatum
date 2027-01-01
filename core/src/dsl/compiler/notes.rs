@@ -62,7 +62,7 @@ pub fn drum_note(name: &str) -> Option<u8> {
 }
 
 /// Map drum lane label to MIDI note number.
-pub(super) fn drum_name_to_midi(name: &str) -> u8 {
+pub(crate) fn drum_name_to_midi(name: &str) -> u8 {
     match name {
         "kick" | "bd" => 36,
         "snare" | "sd" => 38,

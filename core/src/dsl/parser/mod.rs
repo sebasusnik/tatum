@@ -115,7 +115,7 @@ impl Parser {
             self.errors.push(ParseError {
                 line: s.line,
                 col: s.col,
-                message: format!("expected {:?}, got {:?}", expected, self.peek()),
+                message: format!("expected {}, got {}", describe_token(expected), describe_token(self.peek())),
             });
             false
         }
@@ -137,6 +137,7 @@ impl Parser {
     }
 
     fn expect_ident(&mut self) -> Option<String> {
+        let from = self.pos;
         self.skip_newlines();
         match self.peek().clone() {
             Token::Ident(s) => {
@@ -168,6 +169,8 @@ impl Parser {
                 Some(name)
             }
             _ => {
+                // Missing from the line that wanted it, not from the next.
+                self.pos = from;
                 let s = self.span();
                 self.errors.push(ParseError {
                     line: s.line,
@@ -180,6 +183,7 @@ impl Parser {
     }
 
     fn expect_number(&mut self) -> Option<f32> {
+        let from = self.pos;
         self.skip_newlines();
         if let Token::Number(n) = self.peek() {
             let n = *n;
@@ -198,11 +202,12 @@ impl Parser {
             self.advance();
             Some(n)
         } else {
+            self.pos = from;
             let s = self.span();
             self.errors.push(ParseError {
                 line: s.line,
                 col: s.col,
-                message: format!("expected number, got {:?}", self.peek()),
+                message: format!("expected number, got {}", describe_token(self.peek())),
             });
             None
         }
@@ -366,6 +371,54 @@ impl Parser {
         }
     }
 
+    /// A line that sets one thing, `tempo 120`. One that went wrong says so
+    /// once: what is left of it is not read as a line of its own.
+    fn one_line(&mut self, read: impl FnOnce(&mut Self)) {
+        let (line, before) = (self.span().line, self.errors.len());
+        self.advance();
+        read(self);
+        if self.errors.len() > before && self.span().line == line {
+            self.recover_to_line_end();
+        }
+    }
+
+    /// What the lexer could make nothing of, where the line has no other
+    /// error: one there most likely comes from the same slip. A character that
+    /// passes for another is the slip itself, and goes in place of the rest.
+    fn report_strays(&mut self) {
+        let is_use = |line: usize| {
+            self.tokens.iter().any(|s| s.line == line && matches!(&s.token, Token::Ident(w) if w == "use"))
+        };
+        for (line, col, text) in core::mem::take(&mut self.dots.strays) {
+            // `use "techno"`, a kit's name in the quotes of a file's.
+            if text == "\"" && is_use(line) {
+                continue;
+            }
+            if let Some(meant) = looks_like(&text) {
+                self.errors.retain(|e| e.line != line);
+                let message = format!("'{}' is not the character it looks like; write `{}`", text, meant);
+                self.errors.push(ParseError { line, col, message });
+            } else if !self.errors.iter().any(|e| e.line == line) {
+                self.errors.push(ParseError { line, col, message: stray_message(&text) });
+            }
+        }
+    }
+
+    /// To the end of the line, but not past the end of the block it is in.
+    fn skip_line_of_block(&mut self) {
+        let mut open = 0;
+        loop {
+            match self.peek() {
+                Token::Newline | Token::Eof => break,
+                Token::RBrace if open == 0 => break,
+                Token::LBrace => open += 1,
+                Token::RBrace => open -= 1,
+                _ => {}
+            }
+            self.advance();
+        }
+    }
+
     fn parse_expr_value(&mut self) -> Option<f32> {
         // Handles negative values and simple arithmetic
         let negative = if matches!(self.peek(), Token::Rest) {
@@ -417,35 +470,20 @@ impl Parser {
         // Where the first top-level `auto` is, for the error if the song
         // turns out to have scenes.
         let mut first_auto: Option<(usize, usize)> = None;
+        // Kits that are not there. Every name the song takes from one would
+        // be an error too, and is not one.
+        let mut no_kit: Vec<ParseError> = Vec::new();
 
         loop {
             self.skip_newlines();
             match self.peek().clone() {
                 Token::Eof => break,
-                Token::Tempo => {
-                    self.advance();
-                    self.parse_tempo(&mut song.globals);
-                }
-                Token::Meter => {
-                    self.advance();
-                    self.parse_meter(&mut song.globals);
-                }
-                Token::Scale => {
-                    self.advance();
-                    self.parse_scale(&mut song.globals);
-                }
-                Token::Sidechain => {
-                    self.advance();
-                    self.parse_sidechain(&mut song.globals);
-                }
-                Token::Swing => {
-                    self.advance();
-                    self.parse_swing(&mut song.globals);
-                }
-                Token::Humanize => {
-                    self.advance();
-                    self.parse_humanize(&mut song.globals);
-                }
+                Token::Tempo => self.one_line(|p| p.parse_tempo(&mut song.globals)),
+                Token::Meter => self.one_line(|p| p.parse_meter(&mut song.globals)),
+                Token::Scale => self.one_line(|p| p.parse_scale(&mut song.globals)),
+                Token::Sidechain => self.one_line(|p| p.parse_sidechain(&mut song.globals)),
+                Token::Swing => self.one_line(|p| p.parse_swing(&mut song.globals)),
+                Token::Humanize => self.one_line(|p| p.parse_humanize(&mut song.globals)),
                 Token::Bus => {
                     self.advance();
                     self.parse_bus_decl(&mut song.buses);
@@ -528,14 +566,15 @@ impl Parser {
                     let kit = self.expect_ident().unwrap_or_default();
                     if crate::kits::named(&kit).is_none() {
                         let has: Vec<&str> = crate::kits::KITS.iter().map(|(n, _)| *n).collect();
-                        self.errors.push(ParseError {
+                        no_kit.push(ParseError {
                             line,
                             col,
                             message: format!(
-                                "there is no kit called '{}' (there is: {}). A file goes with its name in quotes, `use \"{}.synth\"`",
+                                "there is no kit called '{}' (there is: {}). A file goes with its name in quotes, `use \"{}.synth\"`{}",
                                 kit,
                                 has.join(", "),
-                                kit
+                                kit,
+                                did_you_mean(&kit, &has)
                             ),
                         });
                     }
@@ -549,6 +588,13 @@ impl Parser {
                 {
                     self.advance();
                     song.chords = self.parse_roots("`chords`", "`chords 1'9 4'9` or `chords Am9 Dm9`");
+                    if matches!(self.peek(), Token::Comma) {
+                        let (line, col) = (self.span().line, self.span().col);
+                        let message =
+                            String::from("`chords` takes them with a space between, no commas: `chords 1'9 4'9`");
+                        self.errors.push(ParseError { line, col, message });
+                        self.recover_to_line_end();
+                    }
                 }
                 Token::Ident(_) if self.short_track_next() => self.parse_short_track(&mut song.tracks),
                 Token::Ident(_) => {
@@ -591,6 +637,10 @@ impl Parser {
             }
         }
 
+        if !no_kit.is_empty() {
+            return Err(no_kit);
+        }
+        self.report_strays();
         if !self.errors.is_empty() {
             return Err(self.errors);
         }
@@ -598,6 +648,35 @@ impl Parser {
             errors if errors.is_empty() => Ok(song),
             errors => Err(errors),
         }
+    }
+}
+
+/// `. Did you mean 'four'?`, or nothing when no name of `known` is near.
+pub(crate) fn did_you_mean(name: &str, known: &[&str]) -> String {
+    crate::dsl::compiler::reach::closest(name, known).map(|n| format!(". Did you mean '{}'?", n)).unwrap_or_default()
+}
+
+/// The character of the language that one a phone or an editor puts in its
+/// place passes for.
+fn looks_like(text: &str) -> Option<&'static str> {
+    Some(match text {
+        "\u{2013}" | "\u{2014}" | "\u{2212}" => "-",
+        "\u{2018}" | "\u{2019}" | "\u{b4}" | "`" => "'",
+        "\u{266f}" => "#",
+        "\u{266d}" => "b",
+        "\u{2026}" => "..",
+        _ => return None,
+    })
+}
+
+/// What to say of something else no token could be made of.
+fn stray_message(text: &str) -> String {
+    if text == "." {
+        String::from("a `.` by itself means nothing: a rest is `-`, and a note held is `..`")
+    } else if text.starts_with(|c: char| c.is_ascii_digit() || c == '.') {
+        format!("'{}' is not a number: it has more than one point", text)
+    } else {
+        format!("'{}' means nothing in a song; take it out", text)
     }
 }
 
@@ -616,6 +695,24 @@ fn describe_token(t: &Token) -> String {
         Token::RBrace => String::from("'}'"),
         Token::Newline => String::from("end of line"),
         Token::Eof => String::from("end of file"),
-        other => format!("{:?}", other).to_lowercase(),
+        Token::LBracket => String::from("'['"),
+        Token::RBracket => String::from("']'"),
+        Token::LParen => String::from("'('"),
+        Token::RParen => String::from("')'"),
+        Token::LAngle => String::from("'<'"),
+        Token::Arrow => String::from("'>'"),
+        Token::Comma => String::from("','"),
+        Token::Colon => String::from("':'"),
+        Token::Eq => String::from("'='"),
+        Token::Star => String::from("'*'"),
+        Token::Slash => String::from("'/'"),
+        Token::Plus => String::from("'+'"),
+        Token::Question => String::from("'?'"),
+        Token::Rest => String::from("'-'"),
+        Token::Tie => String::from("'..'"),
+        Token::Tilde => String::from("'~'"),
+        Token::Repeat(n) => format!("'x{}'", n),
+        // What is left are the language's own words: `Tempo` is `tempo`.
+        other => format!("'{}'", format!("{:?}", other).to_lowercase()),
     }
 }

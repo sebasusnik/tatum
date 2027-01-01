@@ -728,11 +728,12 @@ impl Parser {
             let s = self.span().clone();
             match s.token.clone() {
                 Token::Scale => {
+                    let line = Line(s.line);
                     self.advance();
                     let root = self.expect_ident();
                     let kind = self.expect_ident();
                     if let (Some(root), Some(kind)) = (root, kind) {
-                        def.scale = Some(ScaleDef { root, kind });
+                        def.scale = Some(ScaleDef { root, kind, line });
                     } else {
                         self.recover_to_line_end();
                     }
@@ -1219,18 +1220,37 @@ impl Parser {
         }
         self.pos = saved_pos;
         let s = self.span().clone();
+        let said = if let Token::Ident(name) = &s.token { self.not_a_track_line(name) } else { None };
         self.errors.push(ParseError {
             line: s.line,
             col: s.col,
-            message: format!(
-                "unexpected {} at top level (expected tempo, scale, module, pattern, track, scene, arrange, ...)",
-                describe_token(&s.token)
-            ),
+            message: said.unwrap_or_else(|| {
+                format!(
+                    "unexpected {} at top level (expected tempo, scale, module, pattern, track, scene, arrange, ...)",
+                    describe_token(&s.token)
+                )
+            }),
         });
         self.recover_to_line_end();
     }
 
+    /// A number or a stray sign between the nodes of a chain. Gone past in
+    /// silence, `> lowpass 800` played at the default.
+    fn not_in_a_chain(&mut self, token: &Token) {
+        let (line, col) = (self.span().line, self.span().col);
+        let hint = match token {
+            Token::Number(_) | Token::Quantity(..) => {
+                "; what an effect takes goes in its parentheses, `> lowpass(800)`"
+            }
+            _ => "",
+        };
+        let message = format!("unexpected {} in a chain of effects{}", describe_token(token), hint);
+        self.errors.push(ParseError { line, col, message });
+        self.skip_line_of_block();
+    }
+
     fn parse_bus_chain_body(&mut self, bus_name: String, chains: &mut Vec<BusChainDef>) {
+        let line = Line(self.span().line);
         let mut chain: Vec<ChainNode> = Vec::new();
 
         // Parse: in > effect(params) > ... > out/master
@@ -1268,14 +1288,14 @@ impl Parser {
                     };
                     chain.push(ChainNode { kind: name, params, label });
                 }
-                _ => {
-                    self.advance();
+                other => {
+                    self.not_in_a_chain(&other);
                 }
             }
         }
 
         self.expect(&Token::RBrace);
-        let def = BusChainDef { bus_name, chain };
+        let def = BusChainDef { bus_name, chain, line };
         match chains.iter().position(|c| c.bus_name == def.bus_name) {
             Some(i) => chains[i] = def,
             None => chains.push(def),
@@ -1285,6 +1305,7 @@ impl Parser {
     // ── Master ──
 
     pub(super) fn parse_master(&mut self, song: &mut Song) {
+        let line = Line(self.span().line);
         if !self.expect(&Token::LBrace) {
             return;
         }
@@ -1303,7 +1324,7 @@ impl Parser {
                 Token::Arrow => {
                     self.advance();
                 }
-                Token::Out => {
+                Token::Out | Token::Master => {
                     self.advance();
                 }
                 Token::Ident(ref name) => {
@@ -1323,14 +1344,14 @@ impl Parser {
                     };
                     chain.push(ChainNode { kind: name, params, label });
                 }
-                _ => {
-                    self.advance();
+                other => {
+                    self.not_in_a_chain(&other);
                 }
             }
         }
 
         self.expect(&Token::RBrace);
-        song.master = Some(MasterDef { chain });
+        song.master = Some(MasterDef { chain, line });
     }
 
     // ── Scene ──
@@ -1463,18 +1484,28 @@ impl Parser {
                             scene.overrides.push(Override { target, value: val });
                         }
                     } else {
+                        self.pos -= 1;
+                        let said = self.not_a_track_line(&target);
                         self.errors.push(ParseError {
                             line,
                             col,
-                            message: format!(
+                            message: said.unwrap_or_else(|| format!(
                                 "scene '{}': unexpected '{}' (expected track, auto, tempo, <override> = value, or a track's name and what it plays)",
                                 scene.name, target
-                            ),
+                            )),
                         });
+                        self.skip_line_of_block();
                     }
                 }
-                _ => {
-                    self.advance();
+                other => {
+                    let (line, col) = (self.span().line, self.span().col);
+                    let message = format!(
+                        "scene '{}': unexpected {} (expected track, auto, tempo, <override> = value, or a track's name and what it plays)",
+                        scene.name,
+                        describe_token(&other)
+                    );
+                    self.errors.push(ParseError { line, col, message });
+                    self.skip_line_of_block();
                 }
             }
         }

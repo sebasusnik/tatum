@@ -171,9 +171,14 @@ impl Parser {
     // ── Arrange ──
 
     pub(super) fn parse_arrange(&mut self, arrangement: &mut Vec<ArrangeEntry>) {
-        if !self.expect(&Token::LBrace) {
+        if !matches!(self.peek_past_newlines(), Token::LBrace) {
+            let (line, col) = (self.span().line, self.span().col);
+            let message = String::from("`arrange` lists the scenes in braces: `arrange { intro x4 drop x8 }`");
+            self.errors.push(ParseError { line, col, message });
+            self.recover_to_line_end();
             return;
         }
+        self.expect(&Token::LBrace);
 
         loop {
             self.skip_newlines();
@@ -181,6 +186,7 @@ impl Parser {
                 break;
             }
 
+            let line = Line(self.span().line);
             if let Some(scene_name) = self.expect_ident() {
                 let repeat = if let Token::Repeat(n) = self.peek() {
                     let n = *n;
@@ -189,7 +195,7 @@ impl Parser {
                 } else {
                     1
                 };
-                arrangement.push(ArrangeEntry { scene_name, repeat });
+                arrangement.push(ArrangeEntry { scene_name, repeat, line });
             } else {
                 self.advance();
             }
