@@ -405,7 +405,11 @@ pub fn tokenize_with_dots(source: &str) -> (Vec<Span>, Dots) {
             dots.lone.push((line, col));
             // It joins the two halves of a name, `f.gain`, and nothing else.
             let part = |c: Option<&char>| c.is_some_and(|c| c.is_alphanumeric() || *c == '_');
-            if !part(i.checked_sub(1).and_then(|b| chars.get(b))) || !part(chars.get(i + 1)) {
+            // `{...}` and `{_...}` are how a line shows notes written in place
+            // (`TrackDef::play_words`), and it reads them back.
+            let shown = chars.get(i + 1) == Some(&'}')
+                && (chars[..i].ends_with(&['{', '.', '.']) || chars[..i].ends_with(&['_', '.', '.']));
+            if !shown && (!part(i.checked_sub(1).and_then(|b| chars.get(b))) || !part(chars.get(i + 1))) {
                 dots.strays.push((line, col, String::from(ch)));
             }
         } else if !passes_unsaid(ch) {

@@ -319,8 +319,8 @@ instrument pad {
   f > adsr(0.01, 0.1, 0.8, 0.05) as amp
   amp > out
 }
-pattern rests { . . . . }
-pattern line { C3 . . . }
+pattern rests { }
+pattern line { C3 }
 "#;
 const KEYS: &str = "track keys { play rests using pad level 0.5 out > CHAIN > master }\n";
 const LINE: &str = "track b { play line using pad level 0.5 out > CHAIN > master }\n";
@@ -476,7 +476,7 @@ instrument tone {
   a > adsr(0.01, 0.1, 1.0, 0.05) as amp
   amp > out
 }
-pattern rests { . . . . }
+pattern rests { }
 track keys { play rests using tone level 0.5 out > CHAIN > master }
 "#;
 
@@ -641,7 +641,7 @@ instrument deck {
   amp > tape(100%, hiss=-20db) as t
   t > out
 }
-pattern rests { . . . . }
+pattern rests { }
 track keys { play rests using deck level 0.5 out > master }
 "#;
     let mut e = SongEngine::from_source(src).unwrap_or_else(|e| panic!("{e}"));

@@ -761,9 +761,9 @@ instrument lead {
   lp > adsr(0.01, 0.2, 0.7, 0.3) as amp
   amp > out
 }
-pattern chords { [A3 C4 E4] ...  ...  [F3 A3 C4] ...  ... }
-pattern line { A1 . A1 A2  . A1 . C2  A1 . A1 A2  . G1 . E1 }
-pattern tune { E5 . G5 . A5 . . C6  B5 . G5 . E5 . . . }
+pattern chords { [A3 C4 E4] .. .. [F3 A3 C4] .. .. }
+pattern line { A1 A1 A2 A1 C2 A1 A1 A2 G1 E1 }
+pattern tune { E5 G5 A5 C6 B5 G5 E5 }
 track k { play chords using pad level 0.5 }
 track b { play line using sub level 0.6 }
 track f { play tune using bell level 0.4 }

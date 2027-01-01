@@ -145,7 +145,7 @@ fn song(chain: &str) -> String {
     format!(
         "tempo 120\n\
          instrument pad {{\n  osc saw(220) as a\n  a > lowpass(4000hz, 0.1) as f\n  f > adsr(0.01, 0.2, 0.8, 0.3) as amp\n  amp > {} out\n}}\n\
-         pattern p {{ [A2 C4 E4] ... .... [F2 A3 C4] ... .... }}\n\
+         pattern p {{ [A2 C4 E4] .. .. .. [F2 A3 C4] .. .. .. }}\n\
          track t {{ play p using pad level 0.5 out > {} master }}\n",
         if chain.starts_with("in:") { format!("{} >", &chain[3..]) } else { String::new() },
         if chain.starts_with("in:") || chain.is_empty() { String::new() } else { format!("{chain} >") },
