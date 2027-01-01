@@ -4,6 +4,8 @@ use alloc::vec::Vec;
 use core::fmt;
 use alloc::format;
 
+use super::ast::Line;
+
 #[derive(Debug, Clone)]
 pub struct ParseError {
     pub line: usize,
@@ -31,6 +33,11 @@ impl CompileError {
 
     pub fn at(line: usize, message: String) -> Self {
         Self { message, line }
+    }
+
+    /// The same error, on `line` if it does not know its own.
+    pub fn or_at(self, line: Line) -> Self {
+        Self { line: if self.line == 0 { line.0 } else { self.line }, ..self }
     }
 }
 

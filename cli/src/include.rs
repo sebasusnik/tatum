@@ -52,8 +52,8 @@ impl Source {
         let dir = canonical.parent().map(Path::to_path_buf).unwrap_or_default();
         for (i, line) in text.lines().enumerate() {
             match use_target(line) {
-                // `use techno`: the core has it.
-                Some(Ok(target)) if tatum_core::kits::named(&target).is_some() && !dir.join(&target).is_file() => {
+                // `use techno`: the core has it, or says which kits there are.
+                Some(Ok(target)) if names_a_kit(line, &target) && !dir.join(&target).is_file() => {
                     self.text.push_str(line);
                     self.text.push('\n');
                     self.lines.push((file_idx, i + 1));
@@ -130,6 +130,13 @@ impl Source {
         }
         out
     }
+}
+
+/// A kit's name, and not a file's: a word with no quotes and no extension. In
+/// quotes it is one only if there is a kit of that name.
+fn names_a_kit(line: &str, target: &str) -> bool {
+    let a_word = target.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    tatum_core::kits::named(target).is_some() || (a_word && !line.contains('"'))
 }
 
 /// `use "file"` or `use file` on a line of its own. Anything else after the

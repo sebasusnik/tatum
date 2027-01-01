@@ -12,6 +12,7 @@ use alloc::format;
 
 use crate::dsl::ast::*;
 use crate::dsl::error::{CompileError, CompileResult};
+use crate::dsl::parser::did_you_mean;
 
 mod chains;
 mod compiled;
@@ -38,7 +39,7 @@ pub use validate::{chain_node_takes, master_auto_node_kinds, MASTER_AUTO_PARAMS}
 use chains::{compile_fx_chain, compile_scene, without_limiter};
 use graph::compile_instrument;
 use module::compile_module_def;
-use notes::drum_name_to_midi;
+pub(crate) use notes::drum_name_to_midi;
 use pattern::compile_pattern;
 use track::compile_track;
 pub use track::variant_key;
@@ -114,7 +115,7 @@ pub fn compile(song: &Song) -> CompileResult<CompiledSong> {
             Some(bc) => match compile_fx_chain(&format!("bus '{}'", bus_def.name), &bc.chain, samples_per_bar) {
                 Ok(c) => c,
                 Err(e) => {
-                    errors.push(e);
+                    errors.push(e.or_at(bc.line));
                     Vec::new()
                 }
             },
@@ -130,16 +131,19 @@ pub fn compile(song: &Song) -> CompileResult<CompiledSong> {
         match bc.bus_name.as_str() {
             "reverb_return" => match compile_fx_chain("reverb_return", &bc.chain, samples_per_bar) {
                 Ok(c) => reverb_return = c,
-                Err(e) => errors.push(e),
+                Err(e) => errors.push(e.or_at(bc.line)),
             },
             "delay_return" => match compile_fx_chain("delay_return", &bc.chain, samples_per_bar) {
                 Ok(c) => delay_return = c,
-                Err(e) => errors.push(e),
+                Err(e) => errors.push(e.or_at(bc.line)),
             },
-            name if !song.buses.iter().any(|b| b.name == name) => errors.push(CompileError::new(format!(
-                "chain '{}' has no `bus {}` declaration (or use reverb_return / delay_return for the global sends)",
-                name, name
-            ))),
+            name if !song.buses.iter().any(|b| b.name == name) => errors.push(CompileError::at(
+                bc.line.0,
+                format!(
+                    "chain '{}' has no `bus {}` declaration (or use reverb_return / delay_return for the global sends)",
+                    name, name
+                ),
+            )),
             // Names that do match a declared bus were already compiled in step 3.
             _ => {}
         }
@@ -163,7 +167,7 @@ pub fn compile(song: &Song) -> CompileResult<CompiledSong> {
             samples_per_bar,
         ) {
             Ok(t) => tracks.push(t),
-            Err(e) => errors.push(e),
+            Err(e) => errors.push(e.or_at(track_def.line)),
         }
     }
 
@@ -173,30 +177,42 @@ pub fn compile(song: &Song) -> CompileResult<CompiledSong> {
     {
         let known =
             |name: &str| song.tracks.iter().any(|t| t.name == name) || instrument_names.iter().any(|n| n == name);
-        let mut check = |amount: Option<f32>, source: &Option<String>, owner: &str| {
+        let names: Vec<&str> =
+            song.tracks.iter().map(|t| t.name.as_str()).chain(instrument_names.iter().map(String::as_str)).collect();
+        let mut check = |amount: Option<f32>, source: &Option<String>, owner: &str, line: Line| {
             let Some(name) = source else { return };
             if !known(name) {
-                errors
-                    .push(CompileError::new(format!("{}: sidechain from='{}' names no track or module", owner, name)));
+                errors.push(CompileError::at(
+                    line.0,
+                    format!(
+                        "{}: sidechain from='{}' names no track or module{}",
+                        owner,
+                        name,
+                        did_you_mean(name, &names)
+                    ),
+                ));
             } else if owner == name {
-                errors.push(CompileError::new(format!(
-                    "{}: sidechain from='{}' would duck the track against itself",
-                    owner, name
-                )));
+                errors.push(CompileError::at(
+                    line.0,
+                    format!("{}: sidechain from='{}' would duck the track against itself", owner, name),
+                ));
             } else if amount.unwrap_or(song.globals.sidechain) <= 0.0 {
-                errors.push(CompileError::new(format!(
-                    "{}: sidechain from='{}' has no amount, so it does nothing. Write `sidechain 0.4 from={}`",
-                    owner, name, name
-                )));
+                errors.push(CompileError::at(
+                    line.0,
+                    format!(
+                        "{}: sidechain from='{}' has no amount, so it does nothing. Write `sidechain 0.4 from={}`",
+                        owner, name, name
+                    ),
+                ));
             }
         };
-        check(Some(song.globals.sidechain), &song.globals.sidechain_source, "song");
+        check(Some(song.globals.sidechain), &song.globals.sidechain_source, "song", song.globals.sidechain_line);
         for t in &song.tracks {
-            check(t.sidechain, &t.sidechain_source, &t.name);
+            check(t.sidechain, &t.sidechain_source, &t.name, t.line);
         }
         for scene in &song.scenes {
             for t in &scene.tracks {
-                check(t.sidechain, &t.sidechain_source, &t.name);
+                check(t.sidechain, &t.sidechain_source, &t.name, t.line);
             }
         }
     }
@@ -207,12 +223,15 @@ pub fn compile(song: &Song) -> CompileResult<CompiledSong> {
     for t in &song.tracks {
         let Some(target) = &t.choke else { continue };
         let Some(other) = song.tracks.iter().find(|o| &o.name == target) else {
-            errors.push(CompileError::new(format!(
-                "track '{}': choke '{}' names no track (tracks: {})",
-                t.name,
-                target,
-                song.tracks.iter().map(|o| o.name.as_str()).collect::<Vec<_>>().join(", ")
-            )));
+            errors.push(CompileError::at(
+                t.line.0,
+                format!(
+                    "track '{}': choke '{}' names no track (tracks: {})",
+                    t.name,
+                    target,
+                    song.tracks.iter().map(|o| o.name.as_str()).collect::<Vec<_>>().join(", ")
+                ),
+            ));
             continue;
         };
         for end in [t, other] {
@@ -241,7 +260,7 @@ pub fn compile(song: &Song) -> CompileResult<CompiledSong> {
             match compile_fx_chain("master", &chain, samples_per_bar) {
                 Ok(c) => CompiledMaster { fx_chain: c, labels },
                 Err(e) => {
-                    errors.push(e);
+                    errors.push(e.or_at(m.line));
                     CompiledMaster { fx_chain: Vec::new(), labels: Vec::new() }
                 }
             }
@@ -280,10 +299,18 @@ pub fn compile(song: &Song) -> CompileResult<CompiledSong> {
         if let Some(idx) = scene_names.iter().position(|&n| n == entry.scene_name) {
             arrangement.push((idx, entry.repeat));
         } else {
-            errors.push(CompileError {
-                line: 0,
-                message: format!("unknown scene '{}' in arrangement", entry.scene_name),
-            });
+            // One that did not compile has its own error.
+            let known: Vec<&str> = song.scenes.iter().map(|s| s.name.as_str()).collect();
+            if !known.contains(&entry.scene_name.as_str()) {
+                errors.push(CompileError::at(
+                    entry.line.0,
+                    format!(
+                        "unknown scene '{}' in arrangement{}",
+                        entry.scene_name,
+                        did_you_mean(&entry.scene_name, &known)
+                    ),
+                ));
+            }
         }
     }
 
