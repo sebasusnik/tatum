@@ -142,11 +142,11 @@ async function load(song) {
     return got;
   }
   if (got.crash) return { crash: true, why: `El motor se cayó con este cambio y volvió a arrancar. (${got.crash})` };
-  const e = got.errors[0], [, who, figure] = /^track '(\w+)'(?:: unknown pattern '(\w+)')?/.exec(e.msg) ?? [];
+  const e = got.errors[0], [, who, figure, near] = /^track '(\w+)'(?:: unknown pattern '(\w+)'(?:\. Did you mean '(\w+)'\?)?)?/.exec(e.msg) ?? [];
   // Some of what the engine says is of a track and not of a line: the one that plays it.
   let { doc, line } = whose[e.line - 1] ?? {};
   if (!doc) { const at = song.split("\n").findLastIndex((l) => l.trim().startsWith(who ? who + " " : e.msg.split(":")[0] + " ")); if (at >= 0) { doc = "song"; line = at + 1; } }
-  const said = figure ? `${who} no tiene la figura ${figure}. Elegí una de estas.` : e.msg.replace(/\.?$/, ".");
+  const said = figure ? `${who} no tiene la figura ${figure}. ${near ? `¿Quisiste decir ${near}?` : "Elegí una de estas."}` : e.msg.replace(/[.?]?$/, (end) => end || ".");
   return { doc, line, why: doc ? `${DOCS[doc]}${doc === "song" ? "L" : "l"}ínea ${line}: ${said}` : said };
 }
 // A browser's first seconds with the engine are its slowest: they go by unheard.
