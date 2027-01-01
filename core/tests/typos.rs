@@ -133,8 +133,8 @@ fn a_character_that_means_nothing_is_an_error() {
     one("kick four rev;", 2, "';' means nothing");
     // What a phone or an editor types by itself.
     one("lead { C4 \u{2013} E4 }", 2, "write `-`");
-    one("lead { 1\u{2019}9 - }", 2, "write `'`");
-    one("lead riff on 1\u{2019}m9 4'9", 2, "write `'`");
+    one("lead { 1\u{b4}9 - }", 2, "write `'`");
+    one("lead riff on 1\u{b4}m9 4'9", 2, "write `'`");
     // A dot is a rest in other places.
     one("lead { C4...E4... }", 2, "a rest is `-`");
     one("lead { C4.E4. }", 2, "a rest is `-`");
@@ -147,6 +147,8 @@ fn what_loses_nothing_is_still_let_by() {
     fine("lead { C4 - | E4 - }");
     fine("lead { C4\u{a0}- }");
     fine("lead { [A3\n C4] - }");
+    // What an iPhone types for `1'9`.
+    fine("chords 1\u{2019}9 4\u{2019}9");
     fine("use \"techno\"\nkick four");
     fine("auto stab.filt.cutoff 200hz > 4khz over 4");
     fine("lead { c4 - Am9:.5 }");

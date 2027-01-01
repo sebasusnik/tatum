@@ -389,7 +389,8 @@ pub fn tokenize_with_dots(source: &str) -> (Vec<Span>, Dots) {
             continue;
         }
 
-        if ch == '\'' {
+        // A phone's keyboard puts the curly one in place of the straight.
+        if matches!(ch, '\'' | '\u{2018}' | '\u{2019}') {
             let start = i + 1;
             i = start;
             while i < len && chars[i].is_ascii_alphanumeric() {
