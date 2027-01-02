@@ -1,0 +1,131 @@
+# psytrance: a hard short kick, a rolling bass, a squelch and a robot that says
+# vowels.
+#
+# The sounds have the names they have in `use techno`; `lead` is the robot. It
+# goes from an `o` to an `i` every bar, and says others with a line of its own:
+# `lead talk out > vowel(a, u, bars=2) > lowpass(7khz)`.
+#
+# Songs depend on this file: a sound or a figure here does not change once it
+# is out. Something new gets a new name.
+tempo 143
+scale F phrygian
+chords 1'1
+humanize 0.02 timing 0.001
+sidechain 0.35 attack=1ms release=70ms
+delay sync=dotted_eighth feedback=0.42 filter=0.4
+reverb size=0.5 damp=0.6 predelay=12 sidechain=0.6
+delay_return  { in > highpass(600hz, 0.05) > lowpass(5500hz, 0.05) > autopan(0.6, bars=1) > out }
+reverb_return { in > highpass(500hz, 0.05) > lowpass(5500hz, 0.05) > out }
+
+# Sounds.
+instrument kick {
+    kick(F1, start=1800hz, knee=210hz, snap=4ms, body=46ms, hold=30ms, release=95ms, drive=0.45, click=-22db, tone=4200hz) as k
+    k > out
+}
+instrument hat { hat(decay=30ms, band=9400hz, floor=7200hz, noise=0.4, vary=0.08) as h
+    h > out }
+instrument openhat { hat(decay=130ms, band=8600hz, floor=6200hz, noise=0.35) as h
+    h > out }
+instrument clap { clap(bursts=3, spacing=9ms, tail=120ms, band=1500hz, vary=0.05) as c
+    c > out }
+instrument perc { snare(500hz, snap=1ms, body=22ms, wires=16ms, band=4200hz, balance=0.2, drive=0.3) as s
+    s > out }
+# Dry and short: three notes of it fit between one kick and the next.
+instrument bass {
+    osc saw(55) as a
+    osc sine(55) as sub
+    a > gain(0.6) > filt
+    ladder(300hz, 0.3, ea=0.001, ed=0.055, es=0.05, edepth=1900) as filt
+    vel(1.0) > filt.cutoff
+    filt > highpass(90hz, 0.05) > todo
+    sub > gain(0.6) > todo
+    adsr(0.001, 0.12, 0.45, 0.02) as todo
+    todo > out
+}
+# An elastic squelch: the filter sweeps fast, and rings.
+instrument stab {
+    analog 15%
+    osc square(110) as a
+    a > filt
+    ladder(700hz, 0.66, ea=0.001, ed=0.12, es=0.02, edepth=4200) as filt
+    vel(1.4) > filt.cutoff
+    filt > adsr(0.001, 0.14, 0.02, 0.08) as amp
+    amp > out
+}
+# The robot. It is full of harmonics for `vowel`, in its track below, to let
+# through the ones that make a vowel.
+module fm lead {
+    algorithm two_op  level 2.2  mod_index 58%  feedback 62%
+    op0_ratio 1x  op1_ratio 1x
+    op0_envelope 0.003 0.3 0.55 0.05
+    op1_envelope 0.001 0.2 0.45 0.05
+    lfo_target mod_index  lfo_sync bars_4  lfo_waveform triangle  lfo_depth 25%
+}
+instrument pad {
+    gain 0.25
+    analog 30%
+    spread 90%
+    osc saw(110, pitch=0.1) as a
+    osc saw(110, pitch=-0.1) as b
+    a > filt
+    b > filt
+    svf(900hz, 0.3) as filt
+    lfo(1, 1.0, bars=4) > filt.cutoff
+    filt > adsr(0.5, 0.8, 0.8, 0.7) as amp
+    amp > out
+}
+
+# Figures. A `_` takes its note from `on` or from `chords`.
+# Those of the bass play an octave under the one it is given, where this bass
+# lives, and those of the squelch and the pad one over it. They are made for one
+# root, `chords 1'1`.
+pattern rest     { -*16 }
+
+pattern four     { kick: {X - - -}*4 }
+
+pattern offbeat  { hat: {- - x -}*4 }
+pattern ghost    { hat: {- o x -}*4 }
+pattern shuffle  { hat: {- - x -  - - x o}*2 }
+pattern sixteen  { hat: {o x X x}*4 }
+
+pattern backbeat { clap: {- - - -  X - - -}*2 }
+pattern late     { clap: - - - -  X - - -  - - - -  X - - o }
+
+pattern scatter  { snare: - - - x:0.7  - - x -  - - - -  - x:0.5 - - }
+pattern clave    { snare: x(5,16,2) }
+
+pattern rolling  { {- _-12:0.95 _-12:0.7 _-12:0.85}*4 }
+pattern hop      { {- _-12:0.95 _-12:0.7 _-12:0.85}*3  - _-12:0.95 _:0.6 _-12:0.8 }
+pattern gallop   { {- _-12:0.95 _-12:0.7 _-12:0.85  - _-12:0.95 _:0.55 _-12:0.8}*2 }
+pattern lean     { {- _-12:0.95 _-12:0.7 _-12:0.85}*3  - _-12:0.9 _-11:0.7 _-12:0.85 }
+
+pattern bounce   { {_+12:0.85 - - _+12:0.6  - - _+12:0.75 -}*2 }
+pattern skip     { - - _+12:0.85 _+12:0.5  - - - _+12:0.7  - _+12:0.6 - -  _+12:0.8 - - - }
+pattern flick    { - - - _+12:0.85  - - _+12:0.6 -  - _+12:0.8 - -  _+12*3 - - - }
+
+pattern hold     { _+12:0.6 ..*15 }
+
+pattern talk     { - - 1:0.9 ..  .. - 1:0.6 -  - - 1:0.85 ..  .. - - 1:0.7 }
+pattern answer   { - - 1:0.9 ..  .. - 1:0.6 -  2:0.9 .. - 1:0.7  1*3 - 1*4 - }
+pattern jump     { 1:0.9 .. - 1:0.6  - - 1:0.8 ..  - - 1:0.7 -  8:0.8 .. - - }
+pattern sing     { 1:0.9 ..*31  2:0.9 ..*15  1:0.9 ..*15 }
+
+# The mix: each sound at its level and in its place, silent for now.
+bus kit
+bus low
+kit { in > compressor(-14, ratio=3, attack=8, release=60, makeup=1.5db) > saturate(0.4) > master }
+low { in > compressor(-14, ratio=3, attack=12, release=50, makeup=2db) > mono(140) > master }
+
+track kick { play rest level 0.95 out > low }
+track hat { play rest level 1.5 pan 0.3 out > kit }
+track openhat { play rest level 1.0 pan -0.2 out > kit }
+track clap { play rest level 0.8 pan 0.05 reverb_send 0.15 out > highpass(420hz, 0.05) > kit }
+track perc { play rest level 0.7 pan -0.45 delay_send 0.12 out > highpass(500hz, 0.05) > panenv(0.5, release=120) > kit }
+track bass { play rest level 0.95 gate 0.6 sidechain 0.3 from=kick out > lowpass(2400hz, 0.05) as lp > low }
+track stab { play rest level 0.55 gate 0.4 pan -0.3 delay_send 0.35 reverb_send 0.12 sidechain 0.35 from=kick
+    out > highpass(320hz, 0.05) > lowpass(7khz, 0.05) as lp > phaser(0.4, bars=4) > autopan(0.6, bars=2) > master }
+track lead { play rest level 0.6 gate 0.92 pan 0.12 delay_send 0.16 reverb_send 0.1 sidechain 0.3 from=kick
+    out > highpass(180hz, 0.05) > vowel(o, i, bars=1, mix=0.9) as mouth > saturate(0.35) > lowpass(8khz, 0.05) as lp > autopan(0.25, bars=2) > master }
+track pad { play rest level 0.08 gate 1.0 reverb_send 0.4 sidechain 0.6 from=kick
+    out > highpass(350hz, 0.05) > lowpass(6khz, 0.05) as lp > phaser(0.4, bars=8) > autopan(0.7, bars=4) > master }
+master { in > lowpass(20khz, 0.05) as dj > highpass(24hz, 0.05) > glue(0.3) > clip(1, ceiling=-3db) > out }

@@ -50,11 +50,11 @@ fn everything_in_it_sounds() {
                 "offbeat" => "openhat",
                 "ghost" | "shuffle" | "sixteen" => "hat",
                 "backbeat" | "late" => "clap",
-                "tumble" | "climb" => "perc",
-                "rolling" | "root" | "pulse" | "run" => "bass",
-                "chase" | "push" | "early" => "stab",
+                "tumble" | "climb" | "scatter" | "clave" => "perc",
+                "rolling" | "root" | "pulse" | "run" | "hop" | "gallop" | "lean" => "bass",
+                "chase" | "push" | "early" | "bounce" | "skip" | "flick" => "stab",
                 "hold" => "pad",
-                "riff" | "answer" => "lead",
+                "riff" | "answer" | "talk" | "jump" | "sing" => "lead",
                 other => panic!("say here who plays {other}"),
             };
             let out = render(&format!("use {name}\n{track} {figure}"), 1);
@@ -62,6 +62,43 @@ fn everything_in_it_sounds() {
             assert!(out.iter().any(|s| s.abs() > 0.02), "{track} {figure} is silent");
         }
     }
+}
+
+/// The sounds are called the same in all of them, so a song changes kit by its
+/// `use`, and keeps the lines whose figures the other has too.
+#[test]
+fn every_kit_has_the_same_sounds() {
+    for (name, text) in KITS {
+        let tracks: Vec<_> = dsl::parse(text).unwrap().tracks.iter().map(|t| t.name.clone()).collect();
+        assert_eq!(tracks, ["kick", "hat", "openhat", "clap", "perc", "bass", "stab", "lead", "pad"], "{name}");
+    }
+}
+
+/// The loudest pitch of a track's first bar.
+fn pitch(src: &str) -> f32 {
+    let mut engine = SongEngine::from_source(src).unwrap();
+    let (l, _) = engine.render(1);
+    let power = |hz: f32| {
+        let w = core::f32::consts::TAU * hz / 44100.0;
+        let (s, c) = l.iter().enumerate().fold((0.0, 0.0), |(s, c), (i, x)| {
+            let a = w * i as f32;
+            (s + x * a.sin(), c + x * a.cos())
+        });
+        s * s + c * c
+    };
+    (36..1000).map(|hz| hz as f32).max_by(|a, b| power(*a).total_cmp(&power(*b))).unwrap()
+}
+
+/// A psytrance bass lives in octave 1, its squelch over the robot.
+#[test]
+fn psytrance_plays_in_its_octaves() {
+    let near = |line: &str, want: f32| {
+        let hz = pitch(&format!("use psytrance\n{line}"));
+        assert!((12.0 * (hz / want).log2()).abs() < 3.0, "{line}: {hz} Hz, not near {want}");
+    };
+    near("bass { _-12 ..*15 }", 43.65);
+    near("bass rolling", 43.65);
+    near("pad hold", 349.2);
 }
 
 /// What a song does not take from a kit is not a loose end of the song.
@@ -79,7 +116,8 @@ fn a_mistake_is_told_where_the_song_makes_it() {
     let e = error("tempo 120\nuse tecno\n");
     assert_eq!((e.len(), e[0].0), (1, 2));
     assert!(
-        e[0].1.contains("no kit called 'tecno' (there is: techno)") && e[0].1.contains("`use \"tecno.synth\"`"),
+        e[0].1.contains("no kit called 'tecno' (there is: techno, psytrance)")
+            && e[0].1.contains("`use \"tecno.synth\"`"),
         "{e:?}"
     );
     let e = error("use techno\nkick four\nbas rolling\n");
