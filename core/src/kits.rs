@@ -7,7 +7,8 @@ use alloc::vec::Vec;
 use crate::dsl::lexer::{tokenize_with_dots, Dots, Span, Token};
 
 /// Every kit by name. Songs depend on what is in one: see its first lines.
-pub const KITS: &[(&str, &str)] = &[("techno", include_str!("kits/techno.synth"))];
+pub const KITS: &[(&str, &str)] =
+    &[("techno", include_str!("kits/techno.synth")), ("psytrance", include_str!("kits/psytrance.synth"))];
 
 pub fn named(name: &str) -> Option<&'static str> {
     KITS.iter().find(|(n, _)| *n == name).map(|(_, text)| *text)

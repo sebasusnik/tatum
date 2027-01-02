@@ -49,10 +49,38 @@ A figure is a pattern like any other, so any sound can play any of them. Nothing
 until a line says so. A song that says nothing else is at `tempo 128` in `scale A minor` on
 `chords 1'9`.
 
+`use psytrance` is the other one: a hard short kick, a rolling bass, a squelch on `stab` and,
+on `lead`, a robot that says vowels. Its sounds have the same nine names, and it is at
+`tempo 143` in `scale F phrygian` on one root, `chords 1'1`.
+
+```
+use psytrance
+
+kick four
+hat ghost
+clap backbeat
+bass rolling
+stab bounce
+lead talk, answer
+```
+
+| sound | figures for it |
+|---|---|
+| `kick`, `hat`, `openhat`, `clap`, `pad` | those of `techno` |
+| `perc` | `scatter` `clave` |
+| `bass` | `rolling` `hop` `gallop` `lean` |
+| `stab` | `bounce` `skip` `flick` |
+| `lead` | `talk` `answer` `jump` `sing` |
+
+Those of its bass are an octave under the root they are given, and those of its stab and pad
+an octave over. The robot goes from an `o` to an `i` every bar; for other vowels, its line
+takes its own: `lead talk out > vowel(a, u, bars=2) > lowpass(7khz)`.
+
 The song has the last word wherever its `use` is: `bass rolling level 0.8` keeps the rest of
 the kit's track, and an `instrument bass { ... }` or a `pattern rolling { ... }` of the song
-replaces the kit's. The kick is tuned to A1 and stays there in any scale. To see or copy
-what is in the kit, it is [one file](../core/src/kits/techno.synth).
+replaces the kit's. The kick is tuned, to A1 in `techno` and F1 in `psytrance`, and stays
+there in any scale. To see or copy what is in a kit, each is one file:
+[techno](../core/src/kits/techno.synth), [psytrance](../core/src/kits/psytrance.synth).
 
 The name has no quotes. `use "file.synth"` is [a file of yours](#livecoding-semantics).
 
