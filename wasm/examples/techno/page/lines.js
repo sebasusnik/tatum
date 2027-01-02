@@ -2,7 +2,7 @@
 // track, its figure and what is done to it. Nothing here changes what the engine
 // gets, which is the text as it stands: this is for drawing it, and for swapping
 // the name of a figure for its notes and back, both of which are tatum. It takes
-// `lanes` and `pastBrace` from code.js and `isOff` from moves.js.
+// `lanes` and `pastBrace` from code.js, `isOff` from moves.js and KITS from kit.js.
 
 const flat = (s) => s.trim().replace(/\s+/g, " ");
 // The same text with its comments as spaces: `#` opens one, but in F# or #2.
@@ -37,6 +37,8 @@ function halves(kit) {
   const head = kit.slice(0, at).split("\n").filter((l) => !/^(#|tempo\b|scale\b|chords\b)/.test(l)).join("\n").trim();
   return { figs: kit.slice(figs, mix).trim(), sound: `${kit.slice(at, figs).trim()}\n\n${kit.slice(mix).trim()}\n\n# The room.\n${head}` };
 }
+// The kit a song uses, if it is one there is. The last one said has the last word.
+const kitIn = (song) => song.split("\n").map((l) => /^\s*use\s+(\w+)\s*(#.*)?$/.exec(l)?.[1]).filter((k) => Object.hasOwn(KITS, k)).at(-1);
 // The song with those blocks in it, right under its `use`: the kit comes first and
 // what the song says after them still wins. `whose` tells a line of it back.
 function whole(song, extra) {

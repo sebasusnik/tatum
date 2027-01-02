@@ -117,15 +117,39 @@ test("a chord written twice lights up in its turn", () => {
   assert.deepEqual(chords, [...at, at[0]]);
 });
 
-// ---- mini.html: songs of `use techno`, as a file has them
+// ---- mini.html: songs of `use techno` and the other kits, as a file has them
 const mini = vm.runInContext(["code.js", "moves.js", "kit.js", "lines.js", "songs.js"].map(read).join("\n") +
-  "\n;({ TRACKS, KIT, compose, writing, blocks, changed, halves, whole, figuresIn, parse, opened, closed, eachLine, named, itemAt, chordIn, drawn, scaleOf, chordName, noteName, chordOf, lanes })", vm.createContext({ console, JSON, Math }));
+  "\n;({ TRACKS, KITS, kitOf, kitIn, moved, newSeed, compose, writing, blocks, changed, halves, whole, figuresIn, parse, opened, closed, eachLine, named, itemAt, chordIn, drawn, scaleOf, chordName, noteName, chordOf, lanes })", vm.createContext({ console, JSON, Math }));
 const kitSongs = Array.from({ length: 200 }, (_, i) => mini.compose(((i * 40503 + 17) % 65536).toString(16)));
-const figs = mini.figuresIn(mini.KIT.text), WHO = Object.keys(mini.TRACKS), textsOf = (s) => s.steps.flatMap((x) => x.texts);
-const open = (t) => mini.eachLine(t, mini.opened, figs, WHO), close = (t) => mini.eachLine(t, mini.closed, figs, WHO);
-const loadKit = (engine, text) => engine.load(encoder.encode(text), mini.KIT.gain), same = (a, b, why) => assert.deepEqual(JSON.parse(JSON.stringify(a)), b, why);
+const kitNames = Object.keys(mini.KITS), figsOf = Object.fromEntries(kitNames.map((k) => [k, mini.figuresIn(mini.KITS[k].text)])), figs = figsOf.techno;
+const WHO = Object.keys(mini.TRACKS.techno), textsOf = (s) => s.steps.flatMap((x) => x.texts);
+const open = (t) => mini.eachLine(t, mini.opened, figsOf[mini.kitIn(t)], WHO), close = (t) => mini.eachLine(t, mini.closed, figsOf[mini.kitIn(t)], WHO);
+const loadKit = (engine, text) => engine.load(encoder.encode(text), mini.KITS[mini.kitIn(text)].gain), same = (a, b, why) => assert.deepEqual(JSON.parse(JSON.stringify(a)), b, why);
 
-test("200 songs over the kit compile as they are written, by name and by note", () => {
+test("every kit comes up, each with the same sounds, and never twice in a row", () => {
+  same(Object.keys(mini.TRACKS), kitNames);
+  for (const k of kitNames) {
+    assert.ok(kitSongs.filter((s) => s.kit === k).length > 40, k);
+    same(Object.keys(mini.TRACKS[k]), WHO);
+  }
+  for (const s of kitSongs) for (const t of textsOf(s)) assert.equal(mini.kitIn(t), s.kit);
+  let was = null;
+  for (let i = 0; i < 50; i++) { const k = mini.kitOf(mini.newSeed()); assert.notEqual(k, was); was = k; }
+  same([mini.kitIn("use techno\n  use psytrance # the other"), mini.kitIn("# use techno\nuse \"techno\"\nuse nope") ?? null], ["psytrance", null]);
+});
+
+test("a song goes to another kit and plays there", () => {
+  const engine = new Engine(wasm);
+  for (const s of kitSongs.slice(0, 60)) for (const to of kitNames) for (const t of [s.full, open(s.full)]) {
+    const there = mini.moved(t, s.kit, to), got = loadKit(engine, there);
+    assert.ok(got.ok && mini.kitIn(there) === to, `${s.title} to ${to}: ${JSON.stringify(got)}\n${there}`);
+    if (to === s.kit) assert.equal(there, t);
+  }
+  const mine = mini.moved("use techno\nbass rolling, root every 4 rev level 0.5\n# stab chase\nlead mine\npattern mine { 1 - }", "techno", "psytrance", { mine: "1 -" });
+  assert.equal(mine, "use psytrance\nbass rolling, rolling every 4 rev level 0.5\n# stab bounce\nlead mine\npattern mine { 1 - }");
+});
+
+test("200 songs over the kits compile as they are written, by name and by note", () => {
   const engine = new Engine(wasm);
   same(mini.compose("7A3C"), JSON.parse(JSON.stringify(mini.compose("7a3c"))));
   for (const s of kitSongs) for (const text of new Set(textsOf(s))) for (const t of [text, open(text)]) {
@@ -137,10 +161,10 @@ test("200 songs over the kit compile as they are written, by name and by note", 
 test("a figure goes to its notes and back without a change, and plays the same", () => {
   for (const s of kitSongs) for (const t of textsOf(s)) {
     assert.equal(close(open(t)), t);
-    assert.ok(!/\b(four|offbeat|rolling|chase|hold)\b/.test(open(t)), open(t));
+    assert.ok(!/\b(four|offbeat|rolling|chase|bounce|talk|hold)\b/.test(open(t)), open(t));
   }
   const left = new Float32Array(128), right = new Float32Array(128);
-  const render = (how) => kitSongs.slice(0, 4).flatMap((s) => {
+  const render = (how) => kitNames.flatMap((k) => kitSongs.filter((s) => s.kit === k).slice(0, 2)).flatMap((s) => {
     const engine = new Engine(wasm), out = [];
     assert.ok(loadKit(engine, how(s.full)).ok);
     engine.play(true);
@@ -161,31 +185,37 @@ test("the kit's songs leave time to hear each change, and never evaluate the sam
   }
 });
 
-test("every figure of the kit is on the page, and any of a track's plays on it", () => {
-  const engine = new Engine(wasm), listed = Object.values(mini.TRACKS).flat();
-  same(Object.keys(figs).filter((n) => n !== "rest" && !listed.includes(n)), []);
-  for (const [who, set] of Object.entries(mini.TRACKS)) for (const f of set) {
-    assert.ok(loadKit(engine, `use techno\n${who} ${f}`).ok, `${who} ${f}`);
-    assert.ok(mini.drawn(figs[f]).length === 16 && mini.drawn(figs[f]).some((x) => x.v > 0), f);
+test("every figure of a kit is on the page, and any of a track's plays on it", () => {
+  const engine = new Engine(wasm);
+  for (const kit of kitNames) {
+    const figs = figsOf[kit], listed = Object.values(mini.TRACKS[kit]).flat();
+    same(Object.keys(figs).filter((n) => n !== "rest" && !listed.includes(n)), []);
+    for (const [who, set] of Object.entries(mini.TRACKS[kit])) for (const f of set) {
+      assert.ok(loadKit(engine, `use ${kit}\n${who} ${f}`).ok, `${kit}: ${who} ${f}`);
+      assert.ok(mini.drawn(figs[f]).length % 16 === 0 && mini.drawn(figs[f]).some((x) => x.v > 0), f);
+    }
   }
 });
 
-test("what is changed in the kit goes in the song, and the song still has the last word", () => {
-  const engine = new Engine(wasm), { figs: patterns, sound } = mini.halves(mini.KIT.text), song = kitSongs[0].full;
-  same([patterns, sound].flatMap((t) => mini.changed(t, mini.KIT.text)), []);
-  const count = [patterns, sound].flatMap(mini.blocks).length;
-  assert.equal(count, mini.blocks(mini.KIT.text).filter((b) => !/^(tempo|scale|chords)$/.test(b.key)).length);
-  // Every block of it, one at a time, said again.
-  for (const b of [patterns, sound].flatMap(mini.blocks)) {
-    const { text } = mini.whole(song, [{ ...b, doc: "sound" }]), got = loadKit(engine, text);
-    assert.ok(got.ok, `${b.text}: ${JSON.stringify(got)}`);
+test("what is changed in a kit goes in the song, and the song still has the last word", () => {
+  const engine = new Engine(wasm);
+  for (const name of kitNames) {
+    const kit = mini.KITS[name].text, { figs: patterns, sound } = mini.halves(kit), song = kitSongs.find((s) => s.kit === name).full;
+    same([patterns, sound].flatMap((t) => mini.changed(t, kit)), []);
+    const count = [patterns, sound].flatMap(mini.blocks).length;
+    assert.equal(count, mini.blocks(kit).filter((b) => !/^(tempo|scale|chords)$/.test(b.key)).length);
+    // Every block of it, one at a time, said again.
+    for (const b of [patterns, sound].flatMap(mini.blocks)) {
+      const { text } = mini.whole(song, [{ ...b, doc: "sound" }]), got = loadKit(engine, text);
+      assert.ok(got.ok, `${b.text}: ${JSON.stringify(got)}`);
+    }
+    const quiet = patterns.replace(/^pattern four .*/m, "pattern four { kick: X -*15 }"), extra = mini.changed(quiet, kit).map((b) => ({ ...b, doc: "figs" }));
+    assert.equal(extra.length, 1);
+    const { text, whose } = mini.whole(`use ${name}\nkick four\nhat nope(`, extra), got = loadKit(engine, text);
+    same(whose[text.split("\n").indexOf("kick four")], { doc: "song", line: 2 });
+    same(whose[got.errors[0].line - 1], { doc: "song", line: 3 }, JSON.stringify(got));
+    assert.equal(quiet.split("\n")[whose.find((w) => w.doc === "figs").line - 1], "pattern four { kick: X -*15 }");
   }
-  const quiet = patterns.replace(/^pattern four .*/m, "pattern four { kick: X -*15 }"), extra = mini.changed(quiet, mini.KIT.text).map((b) => ({ ...b, doc: "figs" }));
-  assert.equal(extra.length, 1);
-  const { text, whose } = mini.whole("use techno\nkick four\nhat nope(", extra), got = loadKit(engine, text);
-  same(whose[text.split("\n").indexOf("kick four")], { doc: "song", line: 2 });
-  same(whose[got.errors[0].line - 1], { doc: "song", line: 3 }, JSON.stringify(got));
-  assert.equal(quiet.split("\n")[whose.find((w) => w.doc === "figs").line - 1], "pattern four { kick: X -*15 }");
 });
 
 test("what sounds is found in the line that says it", () => {

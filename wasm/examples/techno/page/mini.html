@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="es"><head><meta charset="utf-8">
 <title>Techno en tatum</title>
-<meta name="claude:search" content="A minimal live coding page for tatum, a language for writing music as text. A techno track is a few lines over a kit, one instrument a line, and each line draws its own rhythm beside it: hollow while it is only written, solid once it is evaluated and sounds. The page plays by itself, and anyone can take over by typing or by picking words. A switch opens the notes behind each word, lit up as they sound, and two more tabs show the patterns and the sounds, all of it editable. What is on the screen is a tatum file as it stands. A plain relative of Strudel and TidalCycles.">
+<meta name="claude:search" content="A minimal live coding page for tatum, a language for writing music as text. A techno or psytrance track is a few lines over a kit, one instrument a line, and each line draws its own rhythm beside it: hollow while it is only written, solid once it is evaluated and sounds. The page plays by itself, and anyone can take over by typing or by picking words. A switch opens the notes behind each word, lit up as they sound, and two more tabs show the patterns and the sounds, all of it editable. What is on the screen is a tatum file as it stands. A plain relative of Strudel and TidalCycles.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&display=swap">
 <style>
@@ -82,7 +82,9 @@ header{padding-block:12px 4px;gap:4px 14px;font-size:15px}header h1,header butto
 const $ = (id) => document.getElementById(id);
 const el = (tag, props, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
 const BAR = 16, calm = matchMedia("(prefers-reduced-motion: reduce)").matches, touch = matchMedia("(pointer: coarse)").matches, small = matchMedia("(max-width: 760px)").matches; // there is no room there for an empty line
-const cmd = /Mac|iP/.test(navigator.platform) ? "Cmd" : "Ctrl", WHO = Object.keys(TRACKS), CAME = halves(KIT.text), KITFIGS = figuresIn(KIT.text);
+const cmd = /Mac|iP/.test(navigator.platform) ? "Cmd" : "Ctrl", WHO = Object.keys(TRACKS.techno); // every kit has the same sounds
+for (const k of Object.values(KITS)) Object.assign(k, { came: halves(k.text), figs: figuresIn(k.text) });
+let kit = "techno", kept = {}; // the kit the song uses, and what was changed in the others
 $("eval").title = cmd + "+Enter";
 // What is written: the song, and the figures and sounds of the kit it uses. Of
 // each, the text, the last one evaluated and the one that sounds. The song is
@@ -128,11 +130,19 @@ async function wake() {
 }
 const pos = () => (where?.step ?? 0) / BAR;
 const play = async (yes) => { await warm; if (rolling !== yes) { rolling = false; await ask({ play: yes }); plays++; where = null; rolling = yes; } };
-const post = (text) => ask({ load: utf8.encode(text), gain: KIT.gain });
+const post = (text) => ask({ load: utf8.encode(text), gain: KITS[kit].gain });
 // The figures within reach of a song, the kit's and its own, as of one of the texts.
 const reach = (which = "text") => ({ ...figuresIn(D.figs[which]), ...figuresIn(D.song[which]) });
 // All that a song is, as a file has it.
-const file = (t) => whole(t.song, ["figs", "sound"].flatMap((doc) => changed(t[doc], KIT.text).map((b) => ({ ...b, doc }))));
+const file = (t) => whole(t.song, ["figs", "sound"].flatMap((doc) => changed(t[doc], KITS[kit].text).map((b) => ({ ...b, doc }))));
+// The two tabs go with the kit that the song names, and keep what was changed in each.
+function follow(song) {
+  const to = kitIn(song);
+  if (!to || to === kit) return;
+  kept[kit] = { figs: D.figs.text, sound: D.sound.text };
+  kit = to;
+  Object.assign(D.figs, { text: kept[kit]?.figs ?? KITS[kit].came.figs }); Object.assign(D.sound, { text: kept[kit]?.sound ?? KITS[kit].came.sound });
+}
 // Evaluates: { ok } and it enters on the next bar line, or { why }.
 async function load(song) {
   await warm;
@@ -163,6 +173,7 @@ let map = null, places = new Map(); // where each step of a pattern is written, 
 const esc = (s) => s.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]);
 function set(doc, t, caret, pick) {
   D[doc].text = t;
+  if (doc === "song") follow(t);
   if (doc === tab) draw(caret, pick); else marks();
 }
 function draw(caret = -1, pick = []) {
@@ -363,6 +374,7 @@ $("notes").onchange = () => {
 };
 
 // ---- the demo
+const ROBOT = { kick: "El bombo, corto y duro: le deja lugar al bajo.", bass: "El bajo: tres notas entre bombo y bombo, siempre sobre la misma.", stab: "Un chirrido elástico que rebota en el eco.", lead: "El robot: dice vocales, de la o a la i. 1 es la nota del tema.", perc: "Un golpe seco que cae fuera del pulso.", pad: "Un fondo que sostiene la nota del tema." };
 const SAYS = {
   kick: "El bombo. four es un golpe en cada tiempo.", hat: "Los platillos, en la figura que dice la palabra.", openhat: "El platillo abierto, entre bombo y bombo.",
   clap: "El aplauso, en el 2 y el 4.", perc: "Un tambor que llena los huecos.", bass: "El bajo. La figura es el ritmo; las notas salen de chords.",
@@ -378,7 +390,7 @@ function about(a, b) {
   if (l.endsWith("fast 2")) return "clap: fast 2 lo toca al doble: viene la vuelta.";
   const was = had.find((h) => h.startsWith(w[0] + " "));
   if (was && !isOff(l) && w[0] !== "auto") return w[1] === "{" ? `${w[0]}: Mismo instrumento, otra frase.` : was.split(" ")[1] === w[1] ? `${w[0]}: La misma figura, con un cambio al final de la línea.` : `${w[0]}: Mismo instrumento, otra figura: ${w[1].replace(",", "")}.`;
-  return `${w[0]}: ${SAYS[w[0]] ?? ""}`;
+  return `${w[0]}: ${(w[1] === "sing" ? "La voz sola, larga: así se escuchan las vocales." : kit === "psytrance" && ROBOT[w[0]]) || SAYS[w[0]] || ""}`;
 }
 const alive = async (me) => { while (me === run && !on) await sleep(60); return me === run; };
 const until = async (bar, me) => { while (pos() < bar) { if (!(await alive(me))) return false; await sleep(40); } return me === run; };
@@ -427,8 +439,8 @@ async function demo(from) {
 }
 function face(s) {
   run++;
-  now = s; k = shift = 0; where = coming = null;
-  for (const k in DOCS) D[k] = { text: { song: "", ...CAME }[k], good: "", heard: "" };
+  now = s; k = shift = 0; where = coming = null; kit = s.kit; kept = {};
+  for (const k in DOCS) D[k] = { text: { song: "", ...KITS[kit].came }[k], good: "", heard: "" };
   parts = s.steps.map((p) => ({ ...p, texts: p.texts.map(tight) }));
   $("name").textContent = s.title; $("at").textContent = "";
 }
@@ -496,7 +508,7 @@ function line(change) {
   box.setSelectionRange(a + to.length, a + to.length); words();
 }
 // A figure goes to the song from the list of patterns, to the track it is for.
-const whoFor = (name, body) => WHO.find((w) => TRACKS[w].includes(name)) ?? ({ kick: "kick", hat: "hat", openhat: "openhat", clap: "clap" })[/^(\w+):/.exec(body)?.[1]] ?? (/_/.test(body) ? "bass" : "lead");
+const whoFor = (name, body) => WHO.find((w) => TRACKS[kit][w].includes(name)) ?? ({ kick: "kick", hat: "hat", openhat: "openhat", clap: "clap" })[/^(\w+):/.exec(body)?.[1]] ?? (/_/.test(body) ? "bass" : "lead");
 function use(who, name) {
   if (mode !== "mine") hands();
   const all = D.song.text.split("\n"), its = (l) => bare(l).startsWith(who + " "), at = [all.findIndex((l) => its(l) && !isOff(l)), all.findIndex(its)].find((i) => i >= 0) ?? all.length;
@@ -519,20 +531,26 @@ function words() {
     const name = /^\s*pattern\s+(\w+)/.exec(l)?.[1];
     if (tab === "figs" && Object.hasOwn(figs, name)) {
       act(figure, "usar en el tema", () => use(whoFor(name, figs[name]), name), playing(D.song.text, figs).some(([, , o]) => o.items.some((x) => (x.name ?? named(x.body, figs)) === name)));
-      const was = CAME.figs.split("\n").find((x) => x.startsWith(`pattern ${name} `));
+      const was = KITS[kit].came.figs.split("\n").find((x) => x.startsWith(`pattern ${name} `));
       if (was && was !== l) act(more, "deshacer esta línea", () => line(() => was));
     }
-    if (D[tab].text !== CAME[tab]) act(more, "volver al original", () => { if (mode !== "mine") hands(); set(tab, CAME[tab]); words(); });
+    if (D[tab].text !== KITS[kit].came[tab]) act(more, "volver al original", () => { if (mode !== "mine") hands(); set(tab, KITS[kit].came[tab]); words(); });
   } else if (WHO.includes(who)) {
-    const o = parse(plain, figs, WHO), items = o?.items ?? [], rest = o ? o.rest : "", own = Object.keys(figs).filter((n) => !Object.hasOwn(KITFIGS, n)), noted = items.length > 0 && items.every((x) => x.open);
+    const o = parse(plain, figs, WHO), items = o?.items ?? [], rest = o ? o.rest : "", own = Object.keys(figs).filter((n) => !Object.hasOwn(KITS[kit].figs, n)), noted = items.length > 0 && items.every((x) => x.open);
     const say = (played, rest) => off + [who, played, rest].filter(Boolean).join(" "), now = items.map((x) => (x.open ? `{ ${x.body} }` : x.name)).join(", ");
-    for (const f of [...TRACKS[who], ...own]) add(figure, f, () => say(open ? `{ ${figs[f]} }` : f, rest), items.length === 1 && (items[0].name ?? named(items[0].body, figs)) === f);
+    for (const f of [...TRACKS[kit][who], ...own]) add(figure, f, () => say(open ? `{ ${figs[f]} }` : f, rest), items.length === 1 && (items[0].name ?? named(items[0].body, figs)) === f);
     if (items.length && items.every((x) => x.body !== undefined) && (!noted || items.every((x) => named(x.body, figs))) && !open) add(more, "notas", () => off + (noted ? closed : opened)(plain, figs, WHO), noted, "Las notas de esta línea en lugar de su palabra, o al revés");
     add(more, "callar", () => (off ? plain : "# " + plain), !!off, `Pone o saca el # de adelante (${cmd}+/)`);
     if (items.length === 1) for (const w of ["every 4 rev", "shift 2", "fast 2", "degrade 30%"]) {
       const has = rest.includes(w);
       add(more, w, () => say(now, has ? flat(rest.replace(w, "")) : `${w} ${rest}`.trim()), has);
     }
+  } else if (who === "use") {
+    for (const k of Object.keys(KITS)) act(figure, k, () => {
+      const at = $("text").selectionStart, own = figuresIn(D.song.text);
+      set("song", moved(D.song.text, kit, k, own)); $("text").setSelectionRange(at, at); words();
+      say(`${k}: Cambian todos los sonidos, y las figuras que no tiene por una de las suyas. Suena al evaluar.`);
+    }, k === kit, "Cambia todos los sonidos");
   } else if (who === "scale") {
     const [, root, kind] = plain.split(/\s+/);
     for (const n of ROOT) add(figure, n, () => `scale ${n} ${kind ?? "minor"}`, /^[A-G][#b]?$/.test(root) && pitchOf(n) === pitchOf(root), "Muda todo el tema a este tono");
@@ -551,7 +569,7 @@ function words() {
     const [, track, node] = plain.split(/\s+/);
     for (const w of ["300hz > 5khz", "5khz > 300hz"]) if (node === "lp") add(figure, w, () => `${off}auto ${track} lp cutoff ${w} over 8`, plain.includes(w));
     add(more, "callar", () => (off ? plain : "# " + plain), !!off);
-  } else if (!plain) for (const t of WHO) if (!D.song.text.split("\n").some((x) => bare(x).startsWith(t + " "))) add(figure, "+ " + t, () => opened(`${t} ${TRACKS[t][0]}`, open ? figs : {}, WHO));
+  } else if (!plain) for (const t of WHO) if (!D.song.text.split("\n").some((x) => bare(x).startsWith(t + " "))) add(figure, "+ " + t, () => opened(`${t} ${TRACKS[kit][t][0]}`, open ? figs : {}, WHO));
   if (touch) act(more, "teclado", () => { const b = $("text"); b.blur(); b.inputMode = "text"; b.focus(); });
   const slid = [...box.children].map((e) => e.scrollLeft);
   box.replaceChildren(...[figure, more].filter((x) => x.length).map((x) => el("div", {}, ...x)));
@@ -579,7 +597,7 @@ $("play").onclick = () => {
 $("resume").onclick = () => start(() => demo(k));
 $("other").onclick = () => change(compose(newSeed()));
 $("copy").onclick = async () => {
-  try { await navigator.clipboard.writeText(file({ song: D.song.text, figs: D.figs.text, sound: D.sound.text }).text.trimEnd() + "\n"); say((["figs", "sound"].some((d) => D[d].text !== CAME[d]) ? "Copiado, con lo que cambiaste en patrones y sonidos." : "Copiado, tal como se ve.") + " Guardalo como tema.synth y corré: tatum watch tema.synth"); }
+  try { await navigator.clipboard.writeText(file({ song: D.song.text, figs: D.figs.text, sound: D.sound.text }).text.trimEnd() + "\n"); say((["figs", "sound"].some((d) => D[d].text !== KITS[kit].came[d]) ? "Copiado, con lo que cambiaste en patrones y sonidos." : "Copiado, tal como se ve.") + " Guardalo como tema.synth y corré: tatum watch tema.synth"); }
   catch { say("Este navegador no dejó copiar.", true); }
 };
 files.then(() => {

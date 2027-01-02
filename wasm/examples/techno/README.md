@@ -34,17 +34,19 @@ python3 -m http.server -d dist                     # http://localhost:8000
 - `page/index.html`: the screen. `code.js` finds in the text the step that
   sounds, `themes.js` has the colours.
 - `page/mini.html`: the same idea with little more than the text, and the text is
-  a tatum file as it stands: `use techno`, `chords 1'9 6'9/2`, `bass rolling`.
+  a tatum file as it stands: `use techno`, `chords 1'9 6'9/2`, `bass rolling`. It
+  goes over the kits of tatum, techno and psytrance, and changes the other two
+  tabs when the `use` line changes.
   Nothing is translated on the way to the engine, so what is on the screen can be
   pasted in a `.synth`. Each line draws its rhythm, hollow until it sounds, and
   each degree has its note written small under it. A switch puts the notes of
   every figure in place of its name, which is tatum too and plays the same samples
   (`test.mjs` checks it); a tab each has the kit's patterns and sounds, and what is
   changed there goes in the song under its `use`, as "Copiar" gives it.
-  `page/songs.js` writes a song out of a number over the kit, and `page/lines.js`
+  `page/songs.js` writes a song out of a number over one of the kits, and `page/lines.js`
   reads a line enough to draw it. It is an experiment beside `index.html`, which
   does not use it.
-- `rigs.mjs` writes `dist/rigs.js`, and `dist/kit.js` out of the kit in `core/`, and
+- `rigs.mjs` writes `dist/rigs.js`, and `dist/kit.js` out of the kits in `core/`, and
   measures the gain that levels each, so the page does not have to: finding it
   means rendering a song.
 - `page/engine.head.js`, `page/engine.tail.js`: the engine in an AudioWorklet, or
